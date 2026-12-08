@@ -146,8 +146,9 @@ def main():
                 break
             time.sleep(0.5)
     finally:
-        stop = call(base, "/api/captures/stop", "POST", {"session_id": sid})
+        call(base, "/api/captures/stop", "POST", {"session_id": sid})
         call(base, "/api/permission", "POST", {"dut_id": args.dut, "level": "readonly"})
+    stop = call(base, f"/api/captures/{sid}")  # finished run snapshot: has gaps + raw_files
 
     verify = call(base, f"/api/log/verify?session_id={sid}")
     # Read the captured stream back through the API (paged lines, like any client).
