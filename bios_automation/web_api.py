@@ -216,6 +216,16 @@ class Api:
                                           qs_int(query, "after_index", 0),
                                           qs_int(query, "limit", 200)))
 
+        # ----- audit (MCP server records every tool call here) -----
+        if method == "POST" and path == "/api/audit":
+            from bios_automation.core.names import is_valid_dut_id
+            dut_id = body.get("dut_id")
+            if not isinstance(dut_id, str) or not is_valid_dut_id(dut_id):
+                dut_id = "mcp"  # global tools audit to a pseudo-DUT timeline
+            self.service.storage.append_event(dut_id, body_str(body, "type"),
+                                              body.get("data") if isinstance(body.get("data"), dict) else {})
+            return ok({})
+
         raise HttpError(404, "ROUTE_NOT_FOUND", f"沒有這個 API 路徑：{path}")
 
     # ------------------------------------------------------------------

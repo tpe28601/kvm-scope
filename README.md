@@ -9,11 +9,11 @@
 
 | 功能 | 開發 | 模擬測試 | 實機驗證 |
 |---|---|---|---|
-| UART Log 收集／查詢／等待／匯出 | 進行中（M1） | — | — |
-| Serial Console（讀取預設；TX 需授權） | 進行中（M1） | — | — |
-| DUT 管理＋Event Timeline | 進行中（M1） | — | — |
-| MCP 15+ 工具（OpenCode／Codex／Claude Code／Strata） | 進行中（M1） | — | — |
-| Web UI（Log／Console／AI Activity） | 進行中（M1） | — | — |
+| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合） | 開埠／列舉／錯誤映射 ✅（COM10 FT232RL）；完整往復待 TX-RX loopback 接線 |
+| Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | 待 loopback 接線 |
+| DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | — |
+| MCP 27 工具（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7） | 綠（子程式端到端） | 待 agent 實測 |
+| Web UI（Log／Console／AI Activity） | 佔位 shell（M1-8 進行中） | — | — |
 | Video（UVC 擷取） | 預留（M2） | — | — |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |
 | OCR | 預留（M3） | — | — |
@@ -39,8 +39,8 @@ Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。
 
 ## 安全與離線政策
 
-- 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Origin 檢查（TOOL-SPEC 安全規則全套）
-- 本地 API 驗證（token 於 listener.json，僅本機檔案可見）
+- 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Host／Origin／Content-Type 檢查＋1 MB 上限＋JSON reject_constant（TOOL-SPEC 安全規則全套）
+- 本機行程即操作者信任邊界：AI 一律經 MCP 工具；提權只能由本機 Web UI／CLI 明確操作
 - 硬體輸出（log／console／畫面文字）一律視為**資料**，不作為指令解讀
 - 依賴：Python stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
 
