@@ -13,7 +13,7 @@
 | Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | 待 loopback 接線 |
 | DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | — |
 | MCP 27 工具（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7） | 綠（子程式端到端） | 待 agent 實測 |
-| Web UI（Log／Console／AI Activity） | 佔位 shell（M1-8 進行中） | — | — |
+| Web UI（Log／Console／AI Activity） | 完成（M1-8） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集 ✅ |
 | Video（UVC 擷取） | 預留（M2） | — | — |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |
 | OCR | 預留（M3） | — | — |

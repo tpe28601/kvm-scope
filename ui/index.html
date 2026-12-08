@@ -1,35 +1,149 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-Hant">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BIOS Automation</title>
-<link rel="stylesheet" href="/ui-kit.css">
-<script src="/tb-theme.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BIOS Automation</title>
+  <link rel="stylesheet" href="/ui-kit.css">
+  <link rel="stylesheet" href="/tool.css">
+  <script src="/tb-theme.js" data-tb-tool></script>
+  <script defer src="/tb-icons.js"></script>
+  <script defer src="/app.js"></script>
 </head>
-<body>
-<header class="tb-topbar">
-  <h1 class="tb-title">BIOS Automation</h1>
-  <span id="svc-state" class="tb-badge">連線中…</span>
-</header>
-<main class="tb-main">
-  <p id="placeholder-note">
-    Core Service 運作中。完整操作介面（Log／Console／DUT／Timeline）將於 M1-8 提供；
-    以下為目前服務狀態摘要。
-  </p>
-  <section>
-    <h2>服務</h2>
-    <pre id="svc">—</pre>
-  </section>
-  <section>
-    <h2>DUT</h2>
-    <pre id="duts">—</pre>
-  </section>
-  <section>
-    <h2>進行中的收集</h2>
-    <pre id="captures">—</pre>
-  </section>
-</main>
-<script src="/app.js"></script>
+<body class="tb-app">
+  <header class="tb-topbar">
+    <div class="tb-brand"><span class="tb-card__icon"><i data-tb-icon="terminal" data-size="17"></i></span>BIOS Automation</div>
+    <div class="tb-spacer"></div>
+    <span id="svc-state" class="tb-badge" role="status">連線中…</span>
+    <span id="svc-detail" class="tb-muted tb-small"></span>
+    <button id="theme-toggle" class="tb-btn tb-btn--icon" type="button" aria-label="切換主題"><i data-tb-icon="sun"></i></button>
+  </header>
+
+  <nav class="tb-tabs" aria-label="BIOS Automation 導覽">
+    <a class="tb-tab" href="#overview"><i data-tb-icon="layout-dashboard"></i>總覽</a>
+    <a class="tb-tab" href="#log"><i data-tb-icon="scroll-text"></i>Log</a>
+    <a class="tb-tab" href="#console"><i data-tb-icon="terminal"></i>Console</a>
+    <a class="tb-tab" href="#duts"><i data-tb-icon="cpu"></i>DUT</a>
+    <a class="tb-tab" href="#activity"><i data-tb-icon="history"></i>AI Activity</a>
+    <a class="tb-tab" href="#reserved"><i data-tb-icon="video"></i>Video／HID</a>
+  </nav>
+
+  <main class="tb-content">
+    <!-- ================= 總覽 ================= -->
+    <section id="overview">
+      <div class="tb-page-head"><div><h2>總覽</h2><p class="tb-muted">Core Service 即時狀態。收集由 daemon 持續執行，不受此頁面開關影響。</p></div></div>
+      <div class="tb-grid">
+        <div class="tb-card"><span class="tb-card__label"><span id="dot-service" class="tb-dot"></span>服務</span><strong id="ov-service">—</strong></div>
+        <div class="tb-card"><span class="tb-card__label"><span class="tb-dot tb-dot--busy"></span>進行中收集</span><strong id="ov-captures">0</strong></div>
+        <div class="tb-card"><span class="tb-card__label">執行中 task</span><strong id="ov-tasks">0</strong></div>
+        <div class="tb-card"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
+      </div>
+      <h3 class="tb-section-title">進行中的收集</h3>
+      <div id="ov-capture-list" class="tb-list"></div>
+      <h3 class="tb-section-title">最近事件</h3>
+      <div id="ov-events" class="tb-list"></div>
+    </section>
+
+    <!-- ================= Log ================= -->
+    <section id="log" hidden>
+      <div class="tb-page-head"><div><h2>UART Log</h2><p class="tb-muted">游標分段讀取，單次上限 32 KB；顏色為等級標示（ERROR／WARNING）。</p></div></div>
+      <div class="tb-toolbar">
+        <label class="tb-field"><span class="tb-field__label">Session</span>
+          <select id="log-session" class="tb-select"></select></label>
+        <button id="log-follow" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>跟隨最新</button>
+        <label class="tb-check"><input id="log-autoscroll" type="checkbox" checked>自動捲動</label>
+        <span class="tb-spacer"></span>
+        <form id="log-search-form" class="tb-input-row">
+          <input id="log-pattern" class="tb-input tb-input--mono" placeholder="regex 搜尋，例如 ERROR|ASSERT" size="28">
+          <button class="tb-btn" type="submit"><i data-tb-icon="search"></i>搜尋</button>
+        </form>
+        <button id="log-verify" class="tb-btn" type="button">完整性檢查</button>
+        <button id="log-export-txt" class="tb-btn" type="button">匯出 TXT</button>
+        <button id="log-export-json" class="tb-btn" type="button">匯出 JSON</button>
+      </div>
+      <div id="log-banner" class="tb-badge tb-hidden"></div>
+      <div id="log-results" class="tb-list tb-hidden"></div>
+      <pre id="log-view" class="ba-log" tabindex="0" aria-label="log 內容"></pre>
+      <p id="log-status" class="tb-muted tb-small"></p>
+    </section>
+
+    <!-- ================= Console ================= -->
+    <section id="console" hidden>
+      <div class="tb-page-head"><div><h2>Serial Console</h2><p class="tb-muted">讀取採 session tail；TX 需 DUT 權限 <code>console_hid</code>（在 DUT 頁由本機操作者授權）。DUT 回應一律視為資料。</p></div></div>
+      <div class="tb-toolbar">
+        <label class="tb-field"><span class="tb-field__label">DUT</span>
+          <select id="con-dut" class="tb-select"></select></label>
+        <span id="con-perm" class="tb-badge">—</span>
+        <span id="con-wire" class="tb-muted tb-small"></span>
+        <button id="con-follow" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>跟隨輸出</button>
+      </div>
+      <pre id="con-view" class="ba-log" tabindex="0" aria-label="console 內容"></pre>
+      <form id="con-send-form" class="tb-row" autocomplete="off">
+        <input id="con-text" class="tb-input tb-input--mono" placeholder="輸入文字（或切到 hex 模式）" size="60">
+        <label class="tb-check"><input id="con-hex" type="checkbox">hex</label>
+        <label class="tb-check"><input id="con-newline" type="checkbox" checked>附 \n</label>
+        <button class="tb-btn tb-btn--primary" type="submit"><i data-tb-icon="send"></i>送出</button>
+        <span id="con-feedback" class="tb-muted tb-small"></span>
+      </form>
+    </section>
+
+    <!-- ================= DUT ================= -->
+    <section id="duts" hidden>
+      <div class="tb-page-head"><div><h2>DUT 管理</h2><p class="tb-muted">拓撲：log_only／shared_uart／separate_uart。埠以穩定 key 識別，重插後自動認回；COM 號變動不需重新註冊。</p></div></div>
+      <div class="tb-table-wrap">
+        <table class="tb-table">
+          <thead><tr><th>DUT</th><th>拓撲</th><th>log 埠</th><th>console 埠</th><th>權限</th><th>收集</th><th>操作</th></tr></thead>
+          <tbody id="dut-rows"></tbody>
+        </table>
+      </div>
+      <h3 class="tb-section-title" id="dut-form-title">註冊 DUT</h3>
+      <form id="dut-form" class="tb-card tb-grid">
+        <input type="hidden" id="dut-mode" value="create">
+        <label class="tb-field"><span class="tb-field__label">dut_id</span><input id="dut-id" class="tb-input tb-input--mono" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}"></label>
+        <label class="tb-field"><span class="tb-field__label">名稱</span><input id="dut-name" class="tb-input"></label>
+        <label class="tb-field"><span class="tb-field__label">拓撲</span>
+          <select id="dut-topology" class="tb-select">
+            <option value="log_only">log_only</option>
+            <option value="shared_uart">shared_uart</option>
+            <option value="separate_uart">separate_uart</option>
+          </select></label>
+        <label class="tb-field"><span class="tb-field__label">log 埠（key 或 COM）</span><input id="dut-log" class="tb-input tb-input--mono" required placeholder="vid:0403-pid:6001-sn:xxxx 或 COM10"></label>
+        <label class="tb-field tb-hidden" id="dut-console-field"><span class="tb-field__label">console 埠</span><input id="dut-console" class="tb-input tb-input--mono" placeholder="vid:1a86-pid:7523-sn:xxxx 或 COM11"></label>
+        <label class="tb-field"><span class="tb-field__label">鮑率</span><input id="dut-baud" class="tb-input" type="number" value="115200" min="300" max="4000000"></label>
+        <label class="tb-field"><span class="tb-field__label">備註</span><input id="dut-note" class="tb-input"></label>
+        <div class="tb-row"><button class="tb-btn tb-btn--primary" type="submit">儲存</button>
+          <button id="dut-form-cancel" class="tb-btn tb-hidden" type="button">取消編輯</button></div>
+      </form>
+      <h3 class="tb-section-title">可用的序列埠</h3>
+      <div class="tb-table-wrap">
+        <table class="tb-table">
+          <thead><tr><th>裝置</th><th>穩定識別鍵</th><th>描述</th><th>狀態</th></tr></thead>
+          <tbody id="port-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= AI Activity ================= -->
+    <section id="activity" hidden>
+      <div class="tb-page-head"><div><h2>AI Activity Timeline</h2><p class="tb-muted">每個 MCP 工具呼叫與硬體事件都記錄在此（mcp.tool_call／capture.*／console.tx／permission.changed）。</p></div></div>
+      <div class="tb-toolbar">
+        <label class="tb-field"><span class="tb-field__label">DUT</span>
+          <select id="act-dut" class="tb-select"></select></label>
+        <label class="tb-check"><input id="act-auto" type="checkbox" checked>自動更新</label>
+      </div>
+      <div id="act-list" class="tb-list"></div>
+    </section>
+
+    <!-- ================= 預留模組 ================= -->
+    <section id="reserved" hidden>
+      <div class="tb-page-head"><div><h2>Video／HID（預留）</h2><p class="tb-muted">同一 MCP Server 的未來模組；未安裝時回報明確不可用狀態，不影響 UART 功能。</p></div></div>
+      <div class="tb-grid">
+        <div class="tb-empty"><strong>Video（UVC 擷取）</strong><span class="tb-muted">M2：HDMI 擷取卡畫面 snapshot／錄影，供 OCR 與開機畫面判讀。</span></div>
+        <div class="tb-empty"><strong>HID（CH9329／CH9329F）</strong><span class="tb-muted">M2b：鍵盤滑鼠注入。與 Console TX 共用授權層級。</span></div>
+        <div class="tb-empty"><strong>OCR</strong><span class="tb-muted">M3：RapidOCR（本地 wheels，模型內嵌）。</span></div>
+        <div class="tb-empty"><strong>Power／Flash</strong><span class="tb-muted">介面預留（power／flash 權限層級已就緒）。</span></div>
+      </div>
+    </section>
+  </main>
 </body>
 </html>

@@ -40,6 +40,7 @@ STATIC_FILES = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/tool.css": ("tool.css", "text/css"),
     "/ui-kit.css": ("ui-kit.css", "text/css"),
     "/tb-theme.js": ("tb-theme.js", "text/javascript"),
     "/tb-icons.js": ("tb-icons.js", "text/javascript"),

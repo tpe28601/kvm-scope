@@ -1,0 +1,31 @@
+/* BIOS Automation 專屬樣式（ui-kit 之外僅 log 檢視與等級著色）。 */
+
+.ba-log {
+  margin: 0;
+  padding: 10px 12px;
+  height: 52vh;
+  overflow: auto;
+  background: var(--tb-surface-2);
+  border: 1px solid var(--tb-border);
+  border-radius: var(--tb-radius-lg);
+  font-family: var(--tb-mono);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ba-log__ts { color: var(--tb-muted); margin-right: 8px; user-select: none; }
+.ba-lv-error .ba-log__text { color: var(--tb-danger); font-weight: 600; }
+.ba-lv-warn .ba-log__text { color: var(--tb-warn); }
+.ba-lv-info .ba-log__text { color: var(--tb-accent); }
+.ba-match { background: var(--tb-accent-ring); border-radius: 3px; }
+
+.ba-event { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px;
+  border: 1px solid var(--tb-border); border-radius: var(--tb-radius);
+  background: var(--tb-surface); font-size: 0.85rem; }
+.ba-event__t { color: var(--tb-muted); font-family: var(--tb-mono); font-size: 0.78rem; flex: none; }
+.ba-event__d { color: var(--tb-muted); overflow-wrap: anywhere; }
+
+.tb-toolbar { padding-left: 0; padding-right: 0; }
+#log-banner { margin-bottom: 8px; }
