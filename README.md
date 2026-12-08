@@ -11,10 +11,10 @@
 
 | 功能 | 開發 | 模擬測試 | 實機驗證 |
 |---|---|---|---|
-| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | 開埠／列舉／錯誤映射 ✅（COM10 FT232RL）；完整往復待 TX-RX loopback 接線後跑 `Run-Soak.bat` |
-| Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | 待 loopback 接線 |
-| DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | — |
-| MCP 27 工具（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7） | 綠（子程式端到端） | 待 agent 實測 |
+| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | ✅ COM10 loopback 5 分鐘 3.4 MB：54000/54000 records 零缺失／零重複／零順序異常／零 gap、CRC ok |
+| Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | ✅ TX 3.4 MB 經本機授權（console_hid）由 daemon 路由送出，loopback 全數收回 |
+| DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | ✅ 穩定 key 註冊認回 COM10；事件鏈與審計完整 |
+| MCP 27 工具（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
 | Web UI（Log／Console／AI Activity） | 完成（M1-8） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集 ✅ |
 | Video（UVC 擷取） | 預留（M2） | — | — |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |
