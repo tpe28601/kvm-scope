@@ -1,0 +1,217 @@
+"""Unified DUT registry: every DUT, its UART topology and port bindings.
+
+All MCP / CLI / Web calls address hardware through a dut_id (plus session_id
+once capturing). A DUT survives daemon restarts (persisted as one JSON file
+per DUT) and re-identifies its adapters across re-plug via stable device keys
+so the operator is not forced to re-register when Windows hands out a new COM
+number.
+
+Topologies (project requirement 2):
+    log_only       one wire, capture only (no console channel)
+    shared_uart    one wire shared by debug output and console (bidirectional)
+    separate_uart  dedicated log port + dedicated console port
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+
+from . import uart
+from .errors import ToolError
+
+TOPOLOGIES = ("log_only", "shared_uart", "separate_uart")
+_DUT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+DEFAULT_SERIAL = {"baudrate": 115200, "bytesize": 8, "parity": "none", "stopbits": 1, "flow": []}
+
+
+def _validate_serial(cfg: dict) -> dict:
+    merged = dict(DEFAULT_SERIAL)
+    merged.update({k: v for k, v in cfg.items()
+                   if k in ("baudrate", "bytesize", "parity", "stopbits", "flow")})
+    merged["flow"] = tuple(merged.get("flow") or ())
+    uart.PortConfig(device="RESERVE", baudrate=merged["baudrate"], bytesize=merged["bytesize"],
+                    parity=merged["parity"], stopbits=merged["stopbits"],
+                    flow=merged["flow"]).validate()
+    merged["flow"] = list(merged["flow"])
+    return merged
+
+
+class DutManager:
+    def __init__(self, storage, capture, permissions):
+        self.storage = storage
+        self.capture = capture
+        self.permissions = permissions
+        self.duts_dir = os.path.join(str(storage.root), "duts")
+        os.makedirs(self.duts_dir, exist_ok=True)
+        self._cache: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    # ----- persistence -----
+    def _path(self, dut_id):
+        return os.path.join(self.duts_dir, f"{dut_id}.json")
+
+    def _load_disk(self, dut_id):
+        try:
+            with open(self._path(dut_id), encoding="utf-8") as fh:
+                return json.load(fh)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return None
+
+    def _save_disk(self, meta):
+        meta["updated_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        tmp = self._path(meta["dut_id"]) + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, self._path(meta["dut_id"]))
+        with self._lock:
+            self._cache[meta["dut_id"]] = meta
+        return meta
+
+    # ----- CRUD -----
+    def register(self, dut_id, name, topology, ports, permission="readonly", note="") -> dict:
+        if not isinstance(dut_id, str) or not _DUT_RE.match(dut_id):
+            raise ToolError("DUT_ID_INVALID",
+                            "dut_id 只能包含字母、數字、. _ -，開頭為字母或數字，最長 64。")
+        if topology not in TOPOLOGIES:
+            raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}，收到 {topology!r}")
+        if self._load_disk(dut_id) is not None:
+            raise ToolError("DUT_EXISTS", f"{dut_id} 已註冊；請改用更新或換一個 dut_id。", 409)
+        if permission not in ("readonly", "console_hid", "power", "flash"):
+            raise ToolError("INVALID_REQUEST", "未知權限等級。")
+        bindings = self._normalize_ports(topology, ports)
+        meta = {"dut_id": dut_id, "name": name or dut_id, "topology": topology,
+                "permission": permission, "ports": bindings, "note": note,
+                "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        self._save_disk(meta)
+        self.storage.append_event(dut_id, "dut.registered",
+                                  {"topology": topology, "ports": bindings})
+        return meta
+
+    def update(self, dut_id, **changes) -> dict:
+        meta = self.get(dut_id, live=False)
+        for field in ("name", "note", "topology", "permission"):
+            if field in changes and changes[field] is not None:
+                meta[field] = changes[field]
+        if meta["topology"] not in TOPOLOGIES:
+            raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}。")
+        if "ports" in changes and changes["ports"] is not None:
+            meta["ports"] = self._normalize_ports(meta["topology"], changes["ports"])
+        self._save_disk(meta)
+        self.storage.append_event(dut_id, "dut.updated", {"fields": list(changes)})
+        return meta
+
+    def remove(self, dut_id) -> dict:
+        meta = self.get(dut_id, live=False)
+        active = [r for r in self.capture.list_active()
+                  if r["dut_id"] == dut_id and r["state"] not in ("stopped", "error")]
+        if active:
+            raise ToolError("DUT_BUSY", f"{dut_id} 仍有進行中的收集，先停止再移除。", 409)
+        os.remove(self._path(dut_id))
+        with self._lock:
+            self._cache.pop(dut_id, None)
+        self.storage.append_event(dut_id, "dut.removed", {})
+        return meta
+
+    def get(self, dut_id, live=True) -> dict:
+        with self._lock:
+            cached = self._cache.get(dut_id)
+        meta = cached or self._load_disk(dut_id)
+        if meta is None:
+            raise ToolError("DUT_NOT_FOUND", f"未註冊的 dut_id：{dut_id}", 404)
+        if not live:
+            return dict(meta)
+        return self._with_live(meta)
+
+    def list(self) -> list[dict]:
+        ids = set()
+        for name in os.listdir(self.duts_dir):
+            if name.endswith(".json"):
+                ids.add(name[:-5])
+        return [self.get(dut_id) for dut_id in sorted(ids)]
+
+    # ----- port normalization + live resolution -----
+    def _normalize_ports(self, topology, ports):
+        ports = ports or {}
+        if "log" not in ports:
+            raise ToolError("INVALID_REQUEST", "至少要綁一個 log 埠。")
+        log = self._normalize_binding(ports["log"], "log")
+        console = None
+        if topology == "separate_uart":
+            if "console" not in ports:
+                raise ToolError("INVALID_REQUEST", "separate_uart 需要另外綁 console 埠。")
+            console = self._normalize_binding(ports["console"], "console")
+        elif "console" in ports and ports["console"]:
+            # shared_uart / log_only reuse the log port; ignore a separate console binding
+            raise ToolError("INVALID_REQUEST", f"{topology} 不應另外綁 console 埠。")
+        return {"log": log, "console": console}
+
+    def _normalize_binding(self, binding, role):
+        if not isinstance(binding, dict):
+            raise ToolError("INVALID_REQUEST", f"{role} 埠綁定必須是物件。")
+        serial = _validate_serial(binding.get("serial", {}))
+        key = binding.get("key")
+        hint = binding.get("device_hint")
+        if not key and not hint:
+            raise ToolError("INVALID_REQUEST", f"{role} 埠需要 key 或 device_hint 之一。")
+        return {"device_hint": hint, "key": key, "serial": serial}
+
+    def _resolve_binding(self, binding, owned):
+        device = uart.resolve_device(binding["key"]) if binding.get("key") else None
+        if device is None and binding.get("device_hint"):
+            present = {row["device"] for row in uart.list_ports_info()}
+            if binding["device_hint"] in present:
+                device = binding["device_hint"]
+        return {"configured_key": binding.get("key"), "device_hint": binding.get("device_hint"),
+                "current_device": device, "present": device is not None,
+                "open_by_us": device in owned if device else False, "serial": binding["serial"]}
+
+    def _with_live(self, meta):
+        owned = self.capture.active_port_devices()
+        live = dict(meta)
+        live["ports"] = {
+            "log": self._resolve_binding(meta["ports"]["log"], owned),
+            "console": self._resolve_binding(meta["ports"]["console"], owned)
+                       if meta["ports"].get("console") else None,
+        }
+        live["effective_permission"] = self.permissions.level(meta["dut_id"])
+        live["sessions"] = self.storage.list_sessions(meta["dut_id"])[-3:]
+        return live
+
+    # ----- capture helpers (topology aware) -----
+    def open_log(self, dut_id):
+        """Return (port_factory, port_info) for the DUT's log channel."""
+        meta = self.get(dut_id, live=False)
+        log = meta["ports"]["log"]
+        return self._factory_for(log, role="log")
+
+    def open_console(self, dut_id):
+        """Return (port_factory, port_info) for the console channel (shared or separate)."""
+        meta = self.get(dut_id, live=False)
+        if meta["topology"] == "log_only":
+            raise ToolError("TOPOLOGY_NO_CONSOLE",
+                            f"{dut_id} 是 log_only 拓撲，沒有 console 通道。", 409)
+        binding = meta["ports"]["console"] or meta["ports"]["log"]
+        return self._factory_for(binding, role="console")
+
+    def _factory_for(self, binding, role):
+        info = self._resolve_binding(binding, self.capture.active_port_devices())
+        if not info["present"]:
+            raise ToolError("PORT_NOT_FOUND",
+                            f"{role} 埠未偵測到（key={binding.get('key')}, "
+                            f"上次={binding.get('device_hint')}）；請確認接線。", 404)
+        device = info["current_device"]
+        serial = binding["serial"]
+
+        def factory():
+            cfg = uart.PortConfig(device=device, baudrate=serial["baudrate"],
+                                  bytesize=serial["bytesize"], parity=serial["parity"],
+                                  stopbits=serial["stopbits"], flow=tuple(serial["flow"]))
+            return uart.open_port(cfg)
+
+        return factory, {"device": device, "key": binding.get("key"), "serial": serial, "role": role}
