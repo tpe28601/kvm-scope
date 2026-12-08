@@ -59,7 +59,8 @@ async function pollState() {
     const st = await get("/api/state");
     $("svc-state").textContent = "運作中";
     $("svc-state").className = "tb-badge tb-badge--ok";
-    $("svc-detail").textContent = `pid ${st.service.pid} · port ${st.service.port || ""} · 上線 ${Math.round(st.service.uptime_sec)}s`;
+    // The page itself is served by the daemon, so location.port is its port.
+    $("svc-detail").textContent = `pid ${st.service.pid} · port ${location.port} · 上線 ${Math.round(st.service.uptime_sec)}s`;
     $("dot-service").className = "tb-dot tb-dot--ok";
     $("ov-service").textContent = "ok";
     $("ov-captures").textContent = st.captures.filter((c) => c.state === "running" || c.state === "reconnecting").length;
@@ -77,11 +78,13 @@ async function pollState() {
       row.append(el("span", "tb-spacer"), stop);
       list.append(row);
     }
-    $("ov-duts").textContent = (await get("/api/duts")).length;
-    await refreshOverviewEvents();
+    // One /api/duts call per poll; the selectors below reuse this result.
+    const duts = await get("/api/duts");
+    $("ov-duts").textContent = duts.length;
+    await refreshOverviewEvents(duts);
     fillSessionSelect();
-    fillConsoleDutSelect();
-    fillActivityDutSelect();
+    fillConsoleDutSelect(duts);
+    fillActivityDutSelect(duts);
   } catch (err) {
     $("svc-state").textContent = "無法連線";
     $("svc-state").className = "tb-badge tb-badge--danger";
@@ -89,9 +92,7 @@ async function pollState() {
   }
 }
 
-let ovEventsSeen = null;
-async function refreshOverviewEvents() {
-  const duts = await get("/api/duts");
+async function refreshOverviewEvents(duts) {
   const targets = [...duts.map((d) => d.dut_id), "mcp"].slice(0, 6);
   const all = [];
   for (const d of targets) {
@@ -100,7 +101,7 @@ async function refreshOverviewEvents() {
       for (const e of ev.events) all.push({ ...e, dut_id: d });
     } catch { /* dut may vanish mid-poll */ }
   }
-  all.sort((a, b) => (a.t_ms || 0) - (b.t_ms || 0));
+  all.sort((a, b) => (a.t || 0) - (b.t || 0));  // storage event key is "t" (ms)
   const list = $("ov-events");
   list.replaceChildren();
   for (const e of all.slice(-12).reverse()) list.append(eventRow(e));
@@ -110,7 +111,7 @@ function eventRow(e) {
   const row = el("div", "ba-event");
   const kind = e.type.includes("error") ? "danger" : e.type.includes("gap") ? "warn"
     : e.type === "mcp.tool_call" ? "accent" : "";
-  row.append(el("span", "ba-event__t", fmtTime(e.t_ms)), badge(e.type, kind || undefined));
+  row.append(el("span", "ba-event__t", fmtTime(e.t)), badge(e.type, kind || undefined));
   if (e.data) {
     const keys = ["dut_id", "tool", "outcome", "session_id", "level", "kind", "bytes", "message"];
     const parts = keys.filter((k) => e.data[k] !== undefined).map((k) => `${k}=${String(e.data[k]).slice(0, 60)}`);
@@ -288,19 +289,18 @@ $("log-export-json").addEventListener("click", () => exportLog("json"));
 /* ---------- console ---------- */
 const conView = { session: null, cursor: 0, follow: false };
 
-function fillConsoleDutSelect() {
+function fillConsoleDutSelect(duts) {
   const sel = $("con-dut");
-  get("/api/duts").then((rows) => {
-    const usable = rows.filter((d) => d.topology !== "log_only");
-    const current = sel.value;
-    sel.replaceChildren(...usable.map((d) => {
-      const o = el("option", "", `${d.dut_id}（${d.topology}）`);
-      o.value = d.dut_id;
-      return o;
-    }));
-    if (current && usable.some((d) => d.dut_id === current)) sel.value = current;
-    if (usable.length) refreshConsoleTarget().catch(() => {});
-  }).catch(() => {});
+  const rows = duts || [];
+  const usable = rows.filter((d) => d.topology !== "log_only");
+  const current = sel.value;
+  sel.replaceChildren(...usable.map((d) => {
+    const o = el("option", "", `${d.dut_id}（${d.topology}）`);
+    o.value = d.dut_id;
+    return o;
+  }));
+  if (current && usable.some((d) => d.dut_id === current)) sel.value = current;
+  if (usable.length) refreshConsoleTarget().catch(() => {});
 }
 
 async function refreshConsoleTarget() {
@@ -311,8 +311,10 @@ async function refreshConsoleTarget() {
   perm.textContent = "權限：" + t.permission;
   perm.className = "tb-badge" + (t.permission === "readonly" ? "" : " tb-badge--ok");
   $("con-wire").textContent = `通道：${t.channel_kind} · ${t.connected ? "已連線（session " + t.session_id + "）" : "未開始收集"}`;
-  conView.session = t.session_id;
-  conView.cursor = 0;
+  if (conView.session !== t.session_id) {  // keep the follow cursor while the session is unchanged
+    conView.session = t.session_id;
+    conView.cursor = 0;
+  }
 }
 $("con-dut").addEventListener("change", () => { conView.follow = false; $("con-view").replaceChildren(); refreshConsoleTarget(); });
 
@@ -467,16 +469,15 @@ $("dut-form").addEventListener("submit", async (e) => {
 
 /* ---------- AI Activity ---------- */
 let actCursor = 0;
-function fillActivityDutSelect() {
+function fillActivityDutSelect(duts) {
   const sel = $("act-dut");
-  get("/api/duts").then((rows) => {
-    const opts = [el("option", "", "mcp（全域工具）")];
-    opts[0].value = "mcp";
-    for (const d of rows) { const o = el("option", "", d.dut_id); o.value = d.dut_id; opts.push(o); }
-    const current = sel.value;
-    sel.replaceChildren(...opts);
-    if (current && opts.some((o) => o.value === current)) sel.value = current;
-  }).catch(() => {});
+  const rows = duts || [];
+  const opts = [el("option", "", "mcp（全域工具）")];
+  opts[0].value = "mcp";
+  for (const d of rows) { const o = el("option", "", d.dut_id); o.value = d.dut_id; opts.push(o); }
+  const current = sel.value;
+  sel.replaceChildren(...opts);
+  if (current && opts.some((o) => o.value === current)) sel.value = current;
 }
 async function refreshActivity(reset) {
   const dut = $("act-dut").value;

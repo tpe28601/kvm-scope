@@ -52,7 +52,7 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 | 服務／埠 | `service_status` `list_ports` |
 | DUT | `list_duts` `get_dut` `register_dut` `update_dut` `remove_dut` |
 | 收集 | `start_log_capture` `start_console_capture` `stop_capture` `list_captures` `capture_status` `list_sessions` |
-| 查詢 | `tail_log` `read_log_range` `search_log` `log_stats` `verify_session` `export_log` |
+| 查詢 | `tail_log` `read_log_range` `search_log` `log_stats` `compare_sessions` `verify_session` `export_log` |
 | Console | `console_status` `console_send`（需本機授權 `console_hid`） |
 | 非同步 | `wait_for_log` `get_task` `cancel_task` `list_tasks` |
 | 時間線 | `get_events` |

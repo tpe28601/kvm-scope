@@ -164,7 +164,8 @@ class _Run(threading.Thread):
                             break
                         attempt += 1
                         continue
-                    attempt = 0
+                    # NOTE: attempt is reset further below only once data actually
+                    # flows, so an open-but-read-fails device backs off exponentially.
                     if self._stop_event.is_set():
                         break  # stopped while opening: never overwrite "stopping"
                     if self._reconnects or self._gaps:
@@ -191,6 +192,12 @@ class _Run(threading.Thread):
                         self._set(state="error", error_code="RECONNECT_GAVE_UP",
                                   error_message=f"重連 {self._reconnects} 次後放棄：{exc}")
                         break
+                    # Same exponential backoff as the open-failure path: a device
+                    # that opens fine but fails every read() must not reconnect at
+                    # full speed (open/read-fail/gap storm burns CPU and events log).
+                    if not self._wait_backoff(attempt):
+                        break
+                    attempt += 1
                     continue
                 if data:
                     ts = now_ms()
@@ -207,6 +214,7 @@ class _Run(threading.Thread):
                         self._chunks += 1
                         self._last_data_ms = ts
                         self._files = self._writer.files()
+                    attempt = 0  # link confirmed healthy: end any backoff ladder
                 else:
                     # read() timed out with no data: cheap poll tick
                     if self._stop_event.is_set():
@@ -276,7 +284,12 @@ class _Run(threading.Thread):
         self._set(state="error", error_code=code, error_message=message)
 
     def request_stop(self):
-        self._set(state="stopping")
+        # Conditional transition: never regress a terminal ("error") or already
+        # stopping state -- an unconditional "stopping" here races with the run
+        # thread's _fail() and can strand a finished run forever (CAPTURE_ACTIVE).
+        with self._lock:
+            if self._state in ("starting", "running", "reconnecting"):
+                self._state = "stopping"
         self._stop_event.set()
 
     def write(self, data: bytes) -> int:

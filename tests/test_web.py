@@ -89,6 +89,39 @@ class HealthAndStaticTests(WebCase):
         self.assertEqual(status, 404)
         self.assertEqual(body["error"]["code"], "ROUTE_NOT_FOUND")
 
+    def test_wait_bad_timeout_is_400(self):
+        # body_int validation: bad types must map to 400, not HTTP 500.
+        for bad in ("abc", [1], {"n": 1}, 4):  # 4 < minimum 500
+            status, body = self.request("POST", "/api/wait", {"session_id": "s", "pattern": "p",
+                                                              "timeout_ms": bad})
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
+
+    def test_audit_type_and_size_guards(self):
+        status, body = self.request("POST", "/api/audit", {"dut_id": "dut-a", "type": "evil.type"})
+        self.assertEqual(status, 400)
+        status, body = self.request("POST", "/api/audit", {"type": "mcp.tool_call",
+                                                           "data": {"x": "y" * 5000}})
+        self.assertEqual(status, 400)
+        status, body = self.request("POST", "/api/audit", {"dut_id": "dut-a", "type": "mcp.tool_call",
+                                                           "data": {"tool": "ok"}})
+        self.assertEqual(status, 200)
+        events = self.service.storage.read_events("dut-a", 0, 10)["events"]
+        self.assertTrue(any(e["type"] == "mcp.tool_call" for e in events))
+        # No dut_id (or an invalid one) audits to the pseudo-DUT "mcp".
+        status, body = self.request("POST", "/api/audit", {"type": "mcp.tool_call",
+                                                           "data": {"tool": "list_ports"}})
+        self.assertEqual(status, 200)
+        mcp_events = self.service.storage.read_events("mcp", 0, 10)["events"]
+        self.assertTrue(any(e["type"] == "mcp.tool_call" for e in mcp_events))
+
+    def test_captures_status_route_shape(self):
+        # Arbitrary trailing segments must not reach capture_status.
+        for sneaky in ("/api/captures/start", "/api/captures/", "/api/captures/x"):
+            status, body = self.request("GET", sneaky, headers={})
+            self.assertEqual(status, 404, sneaky)
+            self.assertEqual(body["error"]["code"], "ROUTE_NOT_FOUND")
+
     def test_security_headers_on_static(self):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("GET", "/", headers={})
@@ -193,7 +226,7 @@ class ApiFlowTests(WebCase):
         meta = self.service.storage.create_session("dut-a", "log", "t", {"device": "FAKE"})
         status, body = self.request("POST", "/api/wait",
                                     {"session_id": meta["session_id"], "pattern": "X",
-                                     "timeout_ms": 300})
+                                     "timeout_ms": 600})
         self.assertEqual(status, 202)
         task_id = body["result"]["task_id"]
         status, body = self.request("GET", f"/api/tasks/{task_id}", headers={})
@@ -201,6 +234,22 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/tasks/" + "0" * 32, headers={})
         self.assertEqual(status, 404)
         self.assertEqual(body["error"]["code"], "TASK_NOT_FOUND")
+
+    def test_log_compare_route(self):
+        store = self.service.storage
+        meta_a = store.create_session("dut-a", "log", "a", {"device": "FAKE"})
+        meta_b = store.create_session("dut-a", "log", "b", {"device": "FAKE"})
+        w = _RawWriter(store, meta_a["session_id"], 1 << 20)
+        w.append(b"boot\nREADY\n", 1)
+        w.close()
+        w = _RawWriter(store, meta_b["session_id"], 1 << 20)
+        w.append(b"boot\nFAIL\n", 1)
+        w.close()
+        status, body = self.request("GET", f"/api/log/compare?session_a={meta_a['session_id']}"
+                                           f"&session_b={meta_b['session_id']}", headers={})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["result"]["identical"])
+        self.assertIn("FAIL", "\n".join(body["result"]["diff"]))
 
     def test_exports_guard(self):
         status, body = self.request("GET", "/api/exports/..%5C..%5Cwindows.txt", headers={})

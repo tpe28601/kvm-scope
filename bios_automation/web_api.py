@@ -7,6 +7,7 @@ an explicit operator click (POST /api/permission is the local grant path and
 is never exposed as an MCP tool).
 """
 
+import json
 import os
 import re
 import threading
@@ -16,6 +17,9 @@ from pathlib import Path
 from bios_automation.core.errors import ToolError
 
 EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
+# /api/audit only appends tool/UI provenance events, never arbitrary timeline
+# types: the append path is shared with the daemon's own capture events.
+AUDIT_TYPE_RE = re.compile(r"(?:mcp|ui)\.[a-z0-9_.]{1,40}")
 
 
 class HttpError(Exception):
@@ -62,6 +66,15 @@ def body_bool(body, field, default=False):
     value = body.get(field, default)
     if not isinstance(value, bool):
         raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是布林值。")
+    return value
+
+
+def body_int(body, field, default, minimum, maximum):
+    value = body.get(field, default)
+    if value is None:
+        return default
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是 {minimum}..{maximum} 的整數。")
     return value
 
 
@@ -117,18 +130,22 @@ class Api:
             ports = body.get("ports")
             if not isinstance(ports, dict):
                 raise HttpError(400, "INVALID_REQUEST", "ports 必須是物件。")
+            # permission is deliberately not accepted here: granting goes only
+            # through POST /api/permission (the single local operator path).
             meta = self.service.register_dut(
-                body_str(body, "dut_id"), body.get("name", ""),
+                body_str(body, "dut_id"), body_opt_str(body, "name") or "",
                 body_str(body, "topology"), ports,
-                body.get("permission", "readonly"), body.get("note", ""))
+                "readonly", body_opt_str(body, "note") or "")
             return ok(meta, 201)
         match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove)", path)
         if match and method == "POST":
             dut_id = match[1]
             if match[2] == "remove":
                 return ok(self.service.remove_dut(dut_id))
-            changes = {k: body[k] for k in
-                       ("name", "note", "topology", "permission", "ports") if k in body}
+            changes = {k: body[k] for k in ("name", "note", "topology", "ports") if k in body}
+            for text_field in ("name", "note"):
+                if text_field in changes:
+                    changes[text_field] = body_str(body, text_field, required=False)
             return ok(self.service.update_dut(dut_id, **changes))
 
         # ----- permission grant (local operator only, never via MCP) -----
@@ -150,8 +167,9 @@ class Api:
                                                  body.get("name", ""), options), 201)
         if method == "POST" and path == "/api/captures/stop":
             return ok(self.service.stop_capture(body_str(body, "session_id")))
-        if method == "GET" and path.startswith("/api/captures/"):
-            return ok(self.service.capture_status(path.rsplit("/", 1)[1]))
+        match = re.fullmatch(r"/api/captures/([A-Za-z0-9][A-Za-z0-9._-]{7,63})", path)
+        if match and method == "GET":
+            return ok(self.service.capture_status(match[1]))
         if method == "GET" and path == "/api/sessions":
             dut_id = query.get("dut_id", [None])[0]
             return ok(self.service.list_sessions(dut_id))
@@ -185,6 +203,10 @@ class Api:
                 end_ms=None if query.get("end_ms", [""])[0] == "" else qs_int(query, "end_ms", 0)))
         if method == "GET" and path == "/api/log/stats":
             return ok(self.service.stats(qs_str(query, "session_id")))
+        if method == "GET" and path == "/api/log/compare":
+            return ok(self.service.compare(
+                qs_str(query, "session_a"), qs_str(query, "session_b"),
+                max_lines=qs_int(query, "max_lines", 2000)))
         if method == "GET" and path == "/api/log/verify":
             return ok(self.service.verify(qs_str(query, "session_id")))
         if method == "POST" and path == "/api/log/export":
@@ -200,7 +222,8 @@ class Api:
         if method == "POST" and path == "/api/wait":
             task = self.service.wait_for(
                 body_str(body, "session_id"), body_str(body, "pattern"),
-                body.get("timeout_ms", 30000), body.get("from_cursor", 0))
+                body_int(body, "timeout_ms", 30000, 500, 300000),
+                body_int(body, "from_cursor", 0, 0, 2 ** 62))
             return ok(task, 202)
         if method == "GET" and path == "/api/tasks":
             return ok(self.service.list_tasks())
@@ -212,9 +235,9 @@ class Api:
 
         # ----- event timeline -----
         if method == "GET" and path == "/api/events":
-            return ok(self.service.events(qs_dut(query),
-                                          qs_int(query, "after_index", 0),
-                                          qs_int(query, "limit", 200)))
+            after = max(0, qs_int(query, "after_index", 0))
+            limit = min(500, max(1, qs_int(query, "limit", 200)))  # same cap as the MCP tool
+            return ok(self.service.events(qs_dut(query), after, limit))
 
         # ----- audit (MCP server records every tool call here) -----
         if method == "POST" and path == "/api/audit":
@@ -222,8 +245,16 @@ class Api:
             dut_id = body.get("dut_id")
             if not isinstance(dut_id, str) or not is_valid_dut_id(dut_id):
                 dut_id = "mcp"  # global tools audit to a pseudo-DUT timeline
-            self.service.storage.append_event(dut_id, body_str(body, "type"),
-                                              body.get("data") if isinstance(body.get("data"), dict) else {})
+            audit_type = body_str(body, "type")
+            if not AUDIT_TYPE_RE.fullmatch(audit_type):
+                raise HttpError(400, "INVALID_REQUEST",
+                                f"audit type 不合法：{audit_type[:64]!r}（僅限 mcp.*／ui.*）。")
+            data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            # The timeline is append-only shared state: cap one record so no
+            # local caller can inflate it without bound.
+            if len(json.dumps(data, ensure_ascii=False, default=str)) > 4096:
+                raise HttpError(400, "INVALID_REQUEST", "audit data 序列化後超過 4096 字元。")
+            self.service.storage.append_event(dut_id, audit_type, data)
             return ok({})
 
         raise HttpError(404, "ROUTE_NOT_FOUND", f"沒有這個 API 路徑：{path}")

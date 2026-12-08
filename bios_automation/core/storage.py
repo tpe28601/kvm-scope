@@ -152,15 +152,39 @@ class Storage:
 
     # ----- Event Timeline --------------------------------------------------
 
+    _EVENTS_TRIM_BYTES = 8 * 1024 * 1024  # keep the timeline file bounded on long-running daemons
+
     def append_event(self, dut_id: str, event_type: str, data: dict | None = None) -> dict:
         self._check_dut(dut_id)
         event = {"t": now_ms(), "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "type": event_type, "data": data or {}}
         line = json.dumps(event, ensure_ascii=False)
         with self._event_lock:
-            with open(self.events_dir / f"{dut_id}.jsonl", "a", encoding="utf-8") as fh:
+            path = self.events_dir / f"{dut_id}.jsonl"
+            if path.exists() and path.stat().st_size > self._EVENTS_TRIM_BYTES:
+                self._trim_events(path)
+            with open(path, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         return event
+
+    @staticmethod
+    def _trim_events(path: Path) -> None:
+        """Drop the oldest half of a huge timeline (keep newest ~4 MB).
+
+        Cursor-based readers (read_events) may skip past trimmed lines; that is
+        acceptable for a UI timeline and prevents unbounded growth from the
+        per-call audit trail.
+        """
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+            keep = lines[len(lines) // 2:]
+            tmp = path.with_suffix(".jsonl.trim")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(keep) + "\n")
+            os.replace(tmp, path)
+        except OSError:
+            pass  # trimming is best-effort; appending must never fail because of it
 
     def read_events(self, dut_id: str, after_index: int = 0, limit: int = 200) -> dict:
         """Cursor is the absolute line number to start from (0-based).

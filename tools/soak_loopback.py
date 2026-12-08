@@ -126,7 +126,9 @@ def main():
 
     sent = 0
     t0 = time.monotonic()
-    pace_bytes_per_req = max(RECORD, int(args.baud / 10 / 5))  # ~200 ms of wire per request
+    # ~200 ms of wire per request, but never above the daemon's 4 KB TX cap.
+    pace_bytes_per_req = max(RECORD, min(4096, int(args.baud / 10 / 5)))
+    pace_bytes_per_req -= pace_bytes_per_req % RECORD
     try:
         while sent < total:
             blob = make_records(sent // RECORD, min(pace_bytes_per_req, total - sent) // RECORD)

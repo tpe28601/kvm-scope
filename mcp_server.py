@@ -93,6 +93,9 @@ TOOLS = {
                         "from_cursor": integer(0, 2**62)}, ["session_id", "pattern"]),
     "log_stats": tool("Line count and error/warning/info level histogram of a session log.",
                       {"session_id": ID}, ["session_id"]),
+    "compare_sessions": tool("Unified diff between two session logs (line based, capped output).",
+                             {"session_a": ID, "session_b": ID, "max_lines": integer(1, 20000)},
+                             ["session_a", "session_b"]),
     "verify_session": tool("Replay index against raw files: CRC-32 per chunk and offset continuity.",
                            {"session_id": ID}, ["session_id"]),
     "export_log": tool("Export a session to <data>/exports as txt or json; returns path and sha256.",
@@ -204,6 +207,12 @@ class DaemonClient:
         return None
 
     def _spawn(self):
+        # Second look before spawning: another MCP client may have brought the
+        # daemon up in the meantime; two spawns would leave an idle orphan on
+        # the fallback port (SO_EXCLUSIVEADDRUSE keeps them apart).
+        url = self._from_listener()
+        if url:
+            return url
         cmd = [sys.executable, str(ROOT / "bios_automation" / "web.py")]
         if self.data_dir:
             cmd += ["--data-dir", self.data_dir]
@@ -388,6 +397,12 @@ class Server:
 
     def tool_log_stats(self, session_id):
         return self._get("/api/log/stats", {"session_id": session_id})
+
+    def tool_compare_sessions(self, session_a, session_b, max_lines=None):
+        params = {"session_a": session_a, "session_b": session_b}
+        if max_lines is not None:
+            params["max_lines"] = max_lines
+        return self._get("/api/log/compare", params)
 
     def tool_verify_session(self, session_id):
         return self._get("/api/log/verify", {"session_id": session_id})

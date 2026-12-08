@@ -181,6 +181,29 @@ class ResilienceTests(_EngineCase):
         kinds = [e["type"] for e in self.store.read_events("dut-a")["events"]]
         self.assertIn("capture.stopped", kinds)
 
+    def test_stop_after_error_does_not_regress_to_stopping(self):
+        # Regression (reviewer severe): request_stop() unconditionally wrote
+        # "stopping"; racing a run that had just failed (or already exited)
+        # stranded the session forever -- CAPTURE_ACTIVE 409 on the channel and
+        # a ghost entry in active_port_devices().
+        class DeadPort(FakePort):
+            def read(self, n):
+                raise OSError("device vanished")
+
+        meta = self.mgr.start("dut-a", "log", "err", lambda: DeadPort([]), {"device": "FAKE"},
+                              {"max_reconnects": 1, "backoff_max": 0.01})
+        sid = meta["session_id"]
+        self._wait_state(sid, ("error",), timeout=5)
+        snap = self.mgr.stop(sid)  # stop on a finished errored run
+        self.assertEqual(snap["state"], "error")
+        run = self.mgr._runs[sid]
+        run.request_stop()  # the raw race: must not overwrite the terminal state
+        self.assertEqual(run.snapshot()["state"], "error")
+        # Channel is immediately reusable again (no CAPTURE_ACTIVE).
+        port = FakePort([b"zz"])
+        meta2 = self.mgr.start("dut-a", "log", "again", lambda: port, {"device": "FAKE"})
+        self.assertNotEqual(meta2["session_id"], sid)
+
     def test_disk_full_stops_with_marker(self):
         def boom(self_writer, data, ts):
             raise OSError(errno.ENOSPC, "No space left on device")
