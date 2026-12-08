@@ -146,7 +146,10 @@ class McpProtocolTests(unittest.TestCase):
         for required in ("list_ports", "register_dut", "start_log_capture", "search_log",
                          "wait_for_log", "get_task", "cancel_task", "console_send", "get_events",
                          "list_video_devices", "open_video_device", "close_video_device",
-                         "video_status", "capture_frame"):
+                         "video_status", "capture_frame",
+                         "get_session_state", "update_session_state", "search_memory",
+                         "get_device_profile", "get_ui_map", "save_observation",
+                         "save_verified_procedure", "list_procedures", "invalidate_memory"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):
@@ -198,6 +201,50 @@ class McpProtocolTests(unittest.TestCase):
         self.mcp.proc.stdin.flush()
         resp = self.mcp._recv()
         self.assertEqual(resp["error"]["code"], -32700)
+
+    def test_08_memory_session_checkpoint_roundtrip(self):
+        is_err, cp = self.mcp.call("update_session_state", {
+            "dut_id": "dut-m", "goal": "memory e2e", "progress": ["step1 done"],
+            "next": ["step2"], "last_verified": "tools/list ok"})
+        self.assertFalse(is_err, cp)
+        is_err, got = self.mcp.call("get_session_state", {"dut_id": "dut-m"})
+        self.assertFalse(is_err, got)
+        self.assertEqual(got["task_id"], cp["task_id"])
+        self.assertEqual(got["state"]["next"], ["step2"])
+        self.assertEqual(got["state"]["progress"], ["step1 done"])
+        is_err, lst = self.mcp.call("get_session_state", {})
+        self.assertFalse(is_err)
+        self.assertEqual(lst["state"], "list")
+
+    def test_09_memory_learning_rules_end_to_end(self):
+        # A flow without proof must never enter memory (§12.3).
+        is_err, payload = self.mcp.call("save_verified_procedure", {
+            "name": "no proof", "steps": [{"action": "press F2", "expected": "menu"}],
+            "evidence": [], "validation_method": "retried"})
+        self.assertTrue(is_err)
+        self.assertEqual(payload["code"], "EVIDENCE_REQUIRED")
+        is_err, obs = self.mcp.call("save_observation", {
+            "kind": "session_note", "summary": "MCP e2e note", "verified": "candidate"})
+        self.assertFalse(is_err, obs)
+        is_err, r = self.mcp.call("search_memory", {"query": "MCP e2e note", "verified_only": False})
+        self.assertFalse(is_err, r)
+        self.assertGreaterEqual(r["count"], 1)
+        is_err, r = self.mcp.call("search_memory", {"query": "MCP e2e note"})
+        self.assertFalse(is_err, r)
+        self.assertEqual(r["count"], 0)  # candidate hidden by verified_only default
+        is_err, r = self.mcp.call("invalidate_memory",
+                                  {"id": obs["id"], "reason": "e2e cleanup"})
+        self.assertFalse(is_err, r)
+
+    def test_10_memory_argument_validation(self):
+        resp = self.mcp.rpc("tools/call", {"name": "update_session_state", "arguments":
+                                           {"dut_id": "dut-m", "progress": "not-a-list"}})
+        self.assertTrue(resp["result"]["isError"])
+        self.assertEqual(json.loads(resp["result"]["content"][0]["text"])["code"],
+                         "INVALID_ARGUMENTS")
+        resp = self.mcp.rpc("tools/call", {"name": "get_session_state", "arguments":
+                                           {"task_id": "bad id/../x"}})
+        self.assertTrue(resp["result"]["isError"])
 
 
 class McpWaitTaskTests(unittest.TestCase):

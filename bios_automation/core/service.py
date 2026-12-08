@@ -18,6 +18,7 @@ import uuid
 from . import analysis, uart
 from .capture import CaptureManager
 from .dut import DutManager
+from .memory import MemoryManager
 from .video import VideoManager
 from .errors import ToolError
 from .permissions import PermissionStore
@@ -106,6 +107,7 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
+        self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
         self._started = time.monotonic()
 
@@ -121,6 +123,10 @@ class Service:
                 "active_captures": len([r for r in self.capture.list_active()
                                         if r["state"] in ("running", "reconnecting", "starting")]),
                 "video_opened": self.video.status()["state"] != "closed",
+                "memory_available": self.memory.available(),
+                # active_sessions can raise MEMORY_UNAVAILABLE mid-request when
+                # the DB dies at runtime — /api/state must not lose captures.
+                "session_active": self._session_active_safe(),
                 "running_tasks": len([t for t in self.tasks.list() if t["state"] == "running"])}
 
     def list_ports(self):
@@ -189,6 +195,56 @@ class Service:
 
     def video_frame(self, wait_ms=0):
         return self.video.frame(wait_ms)
+
+    # ----- operational memory (plan §12; data only — never touches permissions) -----
+    def _session_active_safe(self):
+        try:
+            return self.memory.active_sessions()
+        except ToolError:
+            return 0
+
+    def memory_status(self):
+        return self.memory.status()
+
+    def session_get(self, dut_id=None, task_id=None):
+        return self.memory.get_session_state(dut_id=dut_id, task_id=task_id)
+
+    def session_update(self, dut_id, task_id=None, goal=None, status=None,
+                       progress=None, current=None, next_step=None, last_verified=None):
+        result = self.memory.update_session_state(
+            dut_id, task_id=task_id, goal=goal, status=status, progress=progress,
+            current=current, next_step=next_step, last_verified=last_verified)
+        self.storage.append_event(dut_id, "memory.session_update",
+                                  {"task_id": result["task_id"], "status": result["status"]})
+        return result
+
+    def memory_search(self, **kw):
+        return self.memory.search(**kw)
+
+    def device_profile(self, **kw):
+        return self.memory.get_device_profile(**kw)
+
+    def ui_map(self, **kw):
+        return self.memory.get_ui_map(**kw)
+
+    def observation_save(self, **kw):
+        return self.memory.save_observation(**kw)
+
+    def procedure_save(self, **kw):
+        result = self.memory.save_verified_procedure(**kw)
+        # Audit trail: a procedure becoming verified memory is worth a timeline note.
+        self.storage.append_event("mcp", "memory.procedure_saved",
+                                  {"id": result["id"], "name": result["name"][:120]})
+        return result
+
+    def procedures_list(self, **kw):
+        return self.memory.list_procedures(**kw)
+
+    def memory_invalidate(self, memory_id, reason):
+        result = self.memory.invalidate_memory(memory_id, reason)
+        self.storage.append_event("mcp", "memory.invalidated",
+                                  {"id": result["id"], "reason": result["reason"][:200]})
+        return result
 
     # ----- analysis passthrough -----
     def tail(self, session_id, max_bytes=4096, cursor=0):

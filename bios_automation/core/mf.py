@@ -386,9 +386,10 @@ class CaptureStream:
                       POINTER(ctypes.c_longlong), POINTER(c_void_p)])(
             self._reader, 0, 0, byref(actual), byref(flags), byref(ts), byref(sample)),
             "ReadSample")
-        if flags & READERF_ERROR:
+        # flags is a ctypes c_ulong: bitwise ops need .value (c_ulong & int raises).
+        if flags.value & READERF_ERROR:
             raise MfError("擷取裝置回報錯誤（READERF_ERROR）")
-        if flags & READERF_ENDOFSTREAM:
+        if flags.value & READERF_ENDOFSTREAM:
             raise MfError("擷取裝置結束資料流（ENDOFSTREAM）")
         if not sample.value:
             return b""

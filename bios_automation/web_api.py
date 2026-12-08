@@ -228,6 +228,81 @@ class Api:
                                           "X-Frame-Measured-Fps": str(meta["measured_fps"]),
                                           "X-Frame-Format": f"{fmt['fourcc']} {fmt['width']}x{fmt['height']}@{fmt['fps']}"})
 
+        # ----- operational memory (plan §12: data only, no permission surface) -----
+        if method == "GET" and path == "/api/memory/status":
+            return ok(self.service.memory_status())
+        if method == "GET" and path == "/api/memory/session":
+            return ok(self.service.session_get(
+                dut_id=query.get("dut_id", [None])[0] or None,
+                task_id=query.get("task_id", [None])[0] or None))
+        if method == "POST" and path == "/api/memory/session":
+            # Same shape rules as the MCP schema (single contract across entrances).
+            for field in ("progress", "next"):
+                if field in body and not isinstance(body[field], list):
+                    raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是陣列。")
+            if "current" in body and not isinstance(body["current"], dict):
+                raise HttpError(400, "INVALID_REQUEST", "欄位 current 必須是物件。")
+            last_verified = body.get("last_verified")
+            if last_verified is not None and not isinstance(last_verified, (str, dict)):
+                raise HttpError(400, "INVALID_REQUEST", "欄位 last_verified 必須是字串或物件。")
+            return ok(self.service.session_update(
+                body_str(body, "dut_id"), task_id=body_opt_str(body, "task_id"),
+                goal=body_opt_str(body, "goal"), status=body_opt_str(body, "status"),
+                progress=body.get("progress"), current=body.get("current"),
+                next_step=body.get("next"), last_verified=last_verified))
+        if method == "GET" and path == "/api/memory/search":
+            kinds_raw = query.get("kinds", [""])[0]
+            return ok(self.service.memory_search(
+                query=qs_str(query, "query"),
+                kinds=[k for k in kinds_raw.split(",") if k] or None,
+                platform=query.get("platform", [None])[0] or None,
+                bios_version=query.get("bios_version", [None])[0] or None,
+                verified_only=qs_int(query, "verified_only", 1) != 0,
+                limit=qs_int(query, "limit", 20)))
+        if method == "GET" and path == "/api/memory/device":
+            return ok(self.service.device_profile(
+                dut_id=query.get("dut_id", [None])[0] or None,
+                device_key=query.get("device_key", [None])[0] or None))
+        if method == "GET" and path == "/api/memory/ui_map":
+            return ok(self.service.ui_map(
+                platform=query.get("platform", [None])[0] or None,
+                bios_version=query.get("bios_version", [None])[0] or None,
+                depth=qs_int(query, "depth", 3)))
+        if method == "POST" and path == "/api/memory/observation":
+            for field in ("payload", "applies_when"):
+                if field in body and not isinstance(body[field], dict):
+                    raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是物件。")
+            evidence = body.get("evidence")
+            if evidence is not None and not isinstance(evidence, list):
+                raise HttpError(400, "INVALID_REQUEST", "欄位 evidence 必須是陣列。")
+            return ok(self.service.observation_save(
+                kind=body_str(body, "kind"), summary=body_str(body, "summary"),
+                payload=body.get("payload"), applies_when=body.get("applies_when"),
+                evidence=evidence, dut_id=body_opt_str(body, "dut_id"),
+                platform=body_opt_str(body, "platform"),
+                bios_version=body_opt_str(body, "bios_version"),
+                verified=body.get("verified", "candidate")), 201)
+        if method == "POST" and path == "/api/memory/procedure":
+            for field in ("steps", "preconditions", "evidence"):
+                if field in body and not isinstance(body[field], list):
+                    raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是陣列。")
+            if "applies_when" in body and not isinstance(body["applies_when"], dict):
+                raise HttpError(400, "INVALID_REQUEST", "欄位 applies_when 必須是物件。")
+            return ok(self.service.procedure_save(
+                name=body_str(body, "name"), steps=body.get("steps") or [],
+                applies_when=body.get("applies_when"), preconditions=body.get("preconditions"),
+                evidence=body.get("evidence"),
+                validation_method=body.get("validation_method", "retried"),
+                supersedes=body_opt_str(body, "supersedes")), 201)
+        if method == "GET" and path == "/api/memory/procedures":
+            return ok(self.service.procedures_list(
+                platform=query.get("platform", [None])[0] or None,
+                status=query.get("status", [None])[0] or None,
+                verified_only=qs_int(query, "verified_only", 1) != 0))
+        if method == "POST" and path == "/api/memory/invalidate":
+            return ok(self.service.memory_invalidate(body_str(body, "id"),
+                                                     body_str(body, "reason")))
+
         # ----- analysis -----
         if method == "GET" and path == "/api/log/tail":
             sid = qs_str(query, "session_id")

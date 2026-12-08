@@ -383,6 +383,10 @@ def main(argv=None):
         service.video.close()
     except Exception:
         pass
+    try:
+        service.memory.close()
+    except Exception:
+        pass
     release_listener(service.storage.root)
     return 0
 

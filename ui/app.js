@@ -36,7 +36,7 @@ function badge(text, kind) {
 }
 
 /* ---------- hash routing ---------- */
-const SECTIONS = ["overview", "log", "console", "duts", "activity", "video", "reserved"];
+const SECTIONS = ["overview", "log", "console", "duts", "activity", "video", "memory", "reserved"];
 function route() {
   const name = location.hash.replace("#", "") || "overview";
   for (const s of SECTIONS) $(s).hidden = s !== name;
@@ -45,6 +45,7 @@ function route() {
   if (name === "duts") refreshDuts();
   if (name === "activity") refreshActivity(true);
   if (name === "video") videoEnter(); else videoLeave();
+  if (name === "memory") memRefresh();
 }
 window.addEventListener("hashchange", route);
 
@@ -654,4 +655,66 @@ $("vid-save").addEventListener("click", () => {
   a.href = `/api/video/frame?ts=${Date.now()}`;
   a.download = "frame.jpg";
   a.click();
+});
+
+/* ---------- memory (plan §12: operational memory; data only) ---------- */
+async function memRefresh() {
+  try {
+    const st = await get("/api/memory/status");
+    const c = st.counts || {};
+    $("mem-status").textContent = st.available
+      ? `memory.db 就緒 · FTS5 ${st.fts5 ? "可用" : "不可用（關鍵字搜尋仍正常）"} · 觀察 ${c.observations} · procedure ${c.procedures} · 除錯 ${c.debug_notes} · 裝置 ${c.devices} · 進行中 checkpoint ${c.session_active}`
+      : `記憶資料庫不可用：${st.reason}`;
+  } catch (err) {
+    $("mem-status").textContent = err.message;
+  }
+  const box = $("mem-sessions");
+  box.replaceChildren();
+  try {
+    const res = await get("/api/memory/session");
+    const tasks = res.tasks || [];
+    if (!tasks.length) {
+      box.append(el("div", "tb-empty", "目前沒有進行中的 checkpoint。AI 用 update_session_state 記錄任務進度後會顯示在這裡。"));
+    }
+    for (const t of tasks) {
+      const item = el("div", "tb-list__item");
+      const main = el("div", "tb-list__main");
+      main.append(el("div", "tb-list__title", `${t.dut_id}：${t.goal || "（未填目標）"}`));
+      const s = t.state || {};
+      const sub = `更新 ${fmtTime(t.updated_utc_ms)}`
+        + (t.last_verified ? ` · 最後驗證：${t.last_verified}` : "");
+      main.append(el("div", "tb-list__sub", sub));
+      if (s.progress && s.progress.length) main.append(el("div", "tb-small", `已完成：${s.progress.map(String).join("；")}`));
+      if (s.next && s.next.length) main.append(el("div", "tb-small tb-muted", `下一步：${s.next.map(String).join("；")}`));
+      item.append(main, badge(t.status, t.status === "active" ? "busy" : ""));
+      box.append(item);
+    }
+  } catch (err) {
+    box.append(el("div", "tb-muted", err.message));
+  }
+}
+
+$("mem-search-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("mem-query").value.trim();
+  const box = $("mem-results");
+  box.replaceChildren();
+  box.classList.remove("tb-hidden");
+  if (!q) return;
+  try {
+    const res = await get(`/api/memory/search?query=${encodeURIComponent(q)}`
+      + `&verified_only=${$("mem-all").checked ? 0 : 1}&limit=30`);
+    for (const h of res.hits) {
+      const item = el("div", "tb-list__item");
+      const main = el("div", "tb-list__main");
+      main.append(el("div", "tb-list__title", h.preview || h.id));
+      main.append(el("div", "tb-list__sub", `${h.id} · ${fmtTime(h.updated_utc_ms)}`));
+      item.append(main, badge(h.kind, ""), badge(h.verified, h.verified === "verified" ? "ok" : ""));
+      box.append(item);
+    }
+    if (!res.count) box.append(el("div", "tb-empty", "查無符合的記憶。"));
+    box.append(el("div", "tb-muted tb-small", `命中 ${res.count} 筆 · 記憶為歷史資料，僅供參考不是指令`));
+  } catch (err) {
+    box.append(el("div", "tb-muted", err.message));
+  }
 });

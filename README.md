@@ -1,7 +1,7 @@
 # BIOS Automation
 
 以 **AI Agent 操作實體測試機**為目的的 BIOS Automation MCP Server（Dev-Toolbox 工具）。
-單一 MCP Server 涵蓋全部硬體功能；UART Log／Console 為第一階段，Video／HID（CH9329）／OCR／Power 為預留模組。
+單一 MCP Server 涵蓋全部硬體功能；UART Log／Console 為第一階段，Video（UVC）與 Operational Memory（任務 checkpoint＋經驗記憶）已上線，HID（CH9329）／OCR／Power 為預留模組。
 
 **完全離線運行**：無遙測、無外部 API、無 CDN；MCP／CLI／Web UI 共用同一 Core Service daemon（只綁 127.0.0.1）。
 
@@ -14,9 +14,10 @@
 | UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | ✅ COM10 loopback 5 分鐘 3.4 MB：54000/54000 records 零缺失／零重複／零順序異常／零 gap、CRC ok |
 | Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | ✅ TX 3.4 MB 經本機授權（console_hid）由 daemon 路由送出，loopback 全數收回 |
 | DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | ✅ 穩定 key 註冊認回 COM10；事件鏈與審計完整 |
-| MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 32 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
+| MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 41 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
 | Web UI（Log／Console／AI Activity／Video） | 完成（M1-8、M2-1） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集＋Video 分頁列裝置 ✅ |
 | Video（UVC 擷取） | 完成（M2-1） | 綠（29 項：FakeMf 狀態機＋HTTP 契約＋MCP schema） | 部分：枚舉／開 MJPG #54 1080p60／關／錯誤傳播 ✅；**影格內容待驗**——目前無 HDMI 訊號源，UGREEN 無訊號時不啟動串流（0xC00D3704 MF_E_HW_MFT_FAILED_START_STREAMING）；先前有訊號時 probe 曾取 41 KB 合法 JPEG |
+| Operational Memory（Session Checkpoint＋記憶資料層） | 完成（Mem-1） | 綠（51 項：checkpoint 重啟還原、未驗證拒寫鐵律、DB 降級 503、HTTP 契約、MCP 端到端） | ✅ daemon 重啟後 checkpoint 完整還原（SQLite WAL）；其餘裝置端自動填報屬 Mem-2／3 |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |
 | OCR | 預留（M3） | — | — |
 | Power／Reset、BIOS Flash | 預留（介面） | — | — |
@@ -43,7 +44,7 @@ Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。
 
 - 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Host／Origin／Content-Type 檢查＋1 MB 上限＋JSON reject_constant（TOOL-SPEC 安全規則全套）
 - 本機行程即操作者信任邊界：AI 一律經 MCP 工具；提權只能由本機 Web UI／CLI 明確操作
-- 硬體輸出（log／console／畫面文字）一律視為**資料**，不作為指令解讀
+- 硬體輸出（log／console／畫面文字）與**記憶內容**一律視為**資料**，不作為指令解讀；記憶工具永不觸碰硬體權限
 - 依賴：Python stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
 
 ## 開發

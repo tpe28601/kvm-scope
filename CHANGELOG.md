@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Mem-1（Operational Memory 骨架＋Session Checkpoint 實動）
+
+- `core/memory.py`：SQLite（WAL、單連線＋RLock、`schema_version` 拒開較新版）記憶層，表含 devices／ui_nodes／ui_edges／procedures／debug_notes／observations／evidence／session_state；FTS5 能力於 init 探測記 meta（目前搜尋用 LIKE，程序數小的階段足够，Mem-4 可無痛升級）。失敗一律降級 `MEMORY_UNAVAILABLE` 503，不炸 daemon。
+- **Session Checkpoint（旗艦）**：`update_session_state` 每個里程碑寫入 goal／progress／current／next／last_verified，部分欄位合併更新；同一 DUT 自動沿用 current task handle（done／abandoned 後另開新任務）、task_id 不可跨 DUT。**daemon 重啟後 `get_session_state` 完整還原**；無參呼叫回傳 active 清單供新 session 的 agent 探索。
+- 學習鐵律（§12.3）入程式：`save_observation` 僅能存 candidate／observed，observed 無證據拒寫（`EVIDENCE_REQUIRED`）；`save_verified_procedure` 每步必須有 `expected` checkpoint（`STEP_NOT_CHECKABLE`）＋證據＋聲明 `validation_method`，存入即 draft（released 為 Skill 需人工審核，Mem-4）；證據需引用真實 session（經 Storage 驗證）或 sha256；`invalidate_memory` 軟刪除留理由。
+- MCP 工具 32→41：`get_session_state`／`update_session_state`／`search_memory`／`get_device_profile`／`get_ui_map`／`save_observation`／`save_verified_procedure`／`list_procedures`／`invalidate_memory`——全部純資料讀寫（readonly 可用），無任何提權面；procedure 存檔與 invalidate 記入 Event Timeline 審計。
+- HTTP：`/api/memory/status|session|search|device|ui_map|observation|procedure|procedures|invalidate`；MCP validator 擴充 `array` 型別。Web UI 新增「記憶」分頁（checkpoint 清單＋關鍵字搜尋＋未驗證標註）。
+- 測試 204 項（新增 57：checkpoint 重啟還原、鐵律拒寫、search 跨表＋NULL、HTTP 契約、MCP 端到端、DB 降級 503；Python 3.14／3.12 雙綠）。
+- Reviewer 兩輪修正重點：**init 降級路徑自身會炸 daemon**（`_db` 未預建＋mkdir 在 try 外）；`invalidate` 對無 `verified`／`id` 欄的表（evidence／devices）回明確錯誤而非 500；devices 命中改以 device_key 當 id；執行中 `sqlite3.Error` 經 `_guarded`（含 rollback）統一轉 `MEMORY_UNAVAILABLE` 503 且 `/api/state` 的 `session_active` 單獨兜底不拖垮狀態頁；LIKE 萬用字元跳脫；三層（MCP／HTTP／manager）checkpoint 型別統一。
+
 ### M2-1（Video UVC 擷取：MF ctypes MJPEG 直通）
 
 - `core/mf.py`：純 stdlib ctypes 的 Media Foundation 層（UVC 枚舉、原生格式、同步 ReadSample）。所有 GUID／vtable 槽位以 Windows SDK 10.0.22621 頭檔查證並在 UGREEN HDMI Capture（VID_345F PID_2130）實測；DLL 解析延遲、失敗僅降級為「不可用＋原因」，daemon 啟動不死。

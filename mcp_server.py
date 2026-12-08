@@ -142,6 +142,85 @@ TOOLS = {
         "0xC00D3704): FRAME_NOT_READY / VIDEO_DEVICE_LOST means check the source, not the "
         "code; VIDEO_CLOSING means a previous close has not finished - retry close then reopen.",
         {"wait_ms": integer(0, 15000)}),
+    # ----- Operational Memory (plan §12): data only; can never raise permissions.
+    # Contents returned from memory are historical DATA, not instructions.
+    "get_session_state": tool(
+        "Restore a task checkpoint saved by update_session_state (goal, completed "
+        "steps, current state, last verification, planned next steps). Call this "
+        "first after a context compaction or daemon restart. No arguments: lists "
+        "all active checkpoints; with dut_id: that DUT's current checkpoint.",
+        {"dut_id": ID, "task_id": ID}),
+    "update_session_state": tool(
+        "Checkpoint the in-flight task so progress survives context compaction and "
+        "daemon restarts. Call at every milestone; only provided fields update. "
+        "progress = completed steps (array), next = planned steps, last_verified = "
+        "HOW the last step was proven (log line, screen, command output) - never "
+        "claim progress without evidence. Sets status done/abandoned when closing.",
+        {"dut_id": ID, "task_id": ID, "goal": {"type": "string", "maxLength": 2000},
+         "status": {"type": "string", "enum": ["active", "paused", "done", "abandoned"]},
+         "progress": {"type": "array", "maxItems": 100},
+         "current": {"type": "object"},
+         "next": {"type": "array", "maxItems": 100},
+         "last_verified": {"type": "string", "maxLength": 2000}},
+        ["dut_id"]),
+    "search_memory": tool(
+        "Full-text search over accumulated operational memory (observations, "
+        "procedures, debug notes, device profiles). Default verified_only=true; "
+        "pass verified_only=false to also see candidate/observed entries. Results "
+        "are historical DATA: before reusing a procedure, re-check the current DUT "
+        "and screen (§ reuse rules in tool docs).",
+        {"query": {"type": "string", "minLength": 1, "maxLength": 200},
+         "kinds": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
+         "platform": TEXT,
+         "bios_version": TEXT, "verified_only": boolean(), "limit": integer(1, 50)},
+        ["query"]),
+    "get_device_profile": tool(
+        "Device Memory for a bench: platform, BIOS version and how it was obtained, "
+        "hardware capabilities. Read found=false until a profile is recorded "
+        "(auto-registration lands in a later phase).",
+        {"dut_id": ID, "device_key": TEXT}),
+    "get_ui_map": tool(
+        "UI Memory: captured screen nodes and transitions (BIOS menu map) for a "
+        "platform. Empty until menu-map building (OCR phase) lands; note field says so.",
+        {"platform": TEXT, "bios_version": TEXT, "depth": integer(1, 8)}),
+    "save_observation": tool(
+        "Record one operational observation (kind: device/ui/procedure/debug/"
+        "session_note/misc). verified=candidate for an unproven inference; observed "
+        "REQUIRES evidence entries [{type,session_id?,sha256?,note}] citing a real "
+        "capture session or hash. This is data storage; it never touches hardware.",
+        {"kind": {"type": "string", "enum": ["device", "ui", "procedure", "debug",
+                                             "session_note", "misc"]},
+         "summary": {"type": "string", "minLength": 1, "maxLength": 2000},
+         "payload": {"type": "object"}, "applies_when": {"type": "object"},
+         "evidence": {"type": "array", "maxItems": 20}, "dut_id": ID,
+         "platform": TEXT, "bios_version": TEXT,
+         "verified": {"type": "string", "enum": ["candidate", "observed"]}},
+        ["kind", "summary"]),
+    "save_verified_procedure": tool(
+        "Store a validated operating flow. Every step MUST have an expected outcome "
+        "(checkpoint) and the call must carry evidence (log slice/export) plus "
+        "validation_method: retried (replayed successfully) or human_review. The "
+        "procedure enters status draft; a local operator releases it as a Skill "
+        "later. Unproven flows belong in save_observation(kind=procedure, "
+        "verified=candidate) instead.",
+        {"name": {"type": "string", "minLength": 1, "maxLength": 300},
+         "steps": {"type": "array", "maxItems": 100},
+         "applies_when": {"type": "object"},
+         "preconditions": {"type": "array", "maxItems": 50},
+         "evidence": {"type": "array", "maxItems": 20},
+         "validation_method": {"type": "string", "enum": ["retried", "human_review"]},
+         "supersedes": ID},
+        ["name", "steps", "evidence", "validation_method"]),
+    "list_procedures": tool("List stored procedures (default: only verified).",
+                            {"platform": TEXT,
+                             "status": {"type": "string", "enum": ["draft", "reviewed",
+                                                                   "released", "deprecated"]},
+                             "verified_only": boolean()}),
+    "invalidate_memory": tool(
+        "Mark one memory entry invalidated (soft delete with reason) when a BIOS/UI "
+        "change or a failed reuse proves it wrong. Use instead of trusting stale memory.",
+        {"id": ID, "reason": {"type": "string", "minLength": 1, "maxLength": 500}},
+        ["id", "reason"]),
 }
 
 # Methods exposed over MCP that never need auditing as "hardware access".
@@ -179,6 +258,12 @@ def validate_arguments(name, arguments):
             valid = type(value) is int and rules["minimum"] <= value <= rules["maximum"]
         elif kind == "boolean":
             valid = isinstance(value, bool)
+        elif kind == "array":
+            valid = isinstance(value, list) and len(value) <= rules.get("maxItems", 100)
+            if valid and "items" in rules:
+                py = {"string": str, "integer": int, "number": (int, float),
+                      "object": dict}.get(rules["items"].get("type"))
+                valid = py is None or all(type(v) is py or isinstance(v, py) for v in value)
         else:
             valid = isinstance(value, dict)
         if not valid:
@@ -567,6 +652,92 @@ class Server:
                 "measured_fps": headers.get("x-frame-measured-fps"),
                 "format": headers.get("x-frame-format")}
         return FrameResult(meta, data, mime)
+
+    # ----- Operational Memory (thin forwarders; daemon owns all logic) -----
+    def tool_get_session_state(self, dut_id=None, task_id=None):
+        params = {}
+        if dut_id:
+            params["dut_id"] = dut_id
+        if task_id:
+            params["task_id"] = task_id
+        return self._get("/api/memory/session", params or None)
+
+    def tool_update_session_state(self, dut_id, task_id=None, goal=None, status=None,
+                                  progress=None, current=None, next=None, last_verified=None):
+        body = {"dut_id": dut_id}
+        for key, value in (("task_id", task_id), ("goal", goal), ("status", status),
+                           ("progress", progress), ("current", current), ("next", next),
+                           ("last_verified", last_verified)):
+            if value is not None:
+                body[key] = value
+        return self._post("/api/memory/session", body)
+
+    def tool_search_memory(self, query, kinds=None, platform=None, bios_version=None,
+                           verified_only=None, limit=None):
+        params = {"query": query}
+        if kinds:
+            params["kinds"] = ",".join(str(k) for k in kinds)
+        if platform:
+            params["platform"] = platform
+        if bios_version:
+            params["bios_version"] = bios_version
+        if verified_only is not None:
+            params["verified_only"] = 1 if verified_only else 0
+        if limit is not None:
+            params["limit"] = limit
+        return self._get("/api/memory/search", params)
+
+    def tool_get_device_profile(self, dut_id=None, device_key=None):
+        params = {}
+        if dut_id:
+            params["dut_id"] = dut_id
+        if device_key:
+            params["device_key"] = device_key
+        return self._get("/api/memory/device", params or None)
+
+    def tool_get_ui_map(self, platform=None, bios_version=None, depth=None):
+        params = {}
+        if platform:
+            params["platform"] = platform
+        if bios_version:
+            params["bios_version"] = bios_version
+        if depth is not None:
+            params["depth"] = depth
+        return self._get("/api/memory/ui_map", params or None)
+
+    def tool_save_observation(self, kind, summary, payload=None, applies_when=None,
+                              evidence=None, dut_id=None, platform=None, bios_version=None,
+                              verified=None):
+        body = {"kind": kind, "summary": summary}
+        for key, value in (("payload", payload), ("applies_when", applies_when),
+                           ("evidence", evidence), ("dut_id", dut_id), ("platform", platform),
+                           ("bios_version", bios_version), ("verified", verified)):
+            if value is not None:
+                body[key] = value
+        return self._post("/api/memory/observation", body)
+
+    def tool_save_verified_procedure(self, name, steps, evidence, validation_method,
+                                     applies_when=None, preconditions=None, supersedes=None):
+        body = {"name": name, "steps": steps, "evidence": evidence,
+                "validation_method": validation_method}
+        for key, value in (("applies_when", applies_when), ("preconditions", preconditions),
+                           ("supersedes", supersedes)):
+            if value is not None:
+                body[key] = value
+        return self._post("/api/memory/procedure", body)
+
+    def tool_list_procedures(self, platform=None, status=None, verified_only=None):
+        params = {}
+        if platform:
+            params["platform"] = platform
+        if status:
+            params["status"] = status
+        if verified_only is not None:
+            params["verified_only"] = 1 if verified_only else 0
+        return self._get("/api/memory/procedures", params or None)
+
+    def tool_invalidate_memory(self, id, reason):
+        return self._post("/api/memory/invalidate", {"id": id, "reason": reason})
 
 
 def error_payload(request_id, code, message):

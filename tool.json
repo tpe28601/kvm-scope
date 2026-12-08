@@ -3,11 +3,22 @@
   "kind": "tool",
   "id": "bios-automation",
   "name": "BIOS Automation",
-  "version": "0.2.0",
-  "description": "UART Log/Console、DUT 管理、MCP 服務；Video/HID/OCR 模組預留",
-  "runtime": { "kind": "python", "min": "3.10" },
-  "web": { "entry": "bios_automation/web.py", "defaultPort": 8770, "health": "/api/health" },
-  "cli": { "entry": "bios_automation/cli.py", "menu": false, "json": true },
+  "version": "0.3.0",
+  "description": "UART Log/Console、DUT 管理、Video UVC、Operational Memory、MCP 服務；HID/OCR 模組預留",
+  "runtime": {
+    "kind": "python",
+    "min": "3.10"
+  },
+  "web": {
+    "entry": "bios_automation/web.py",
+    "defaultPort": 8770,
+    "health": "/api/health"
+  },
+  "cli": {
+    "entry": "bios_automation/cli.py",
+    "menu": false,
+    "json": true
+  },
   "uiKit": "3.4.0",
   "dataDir": "%LOCALAPPDATA%/DevToolbox/bios-automation"
 }

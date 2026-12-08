@@ -450,5 +450,42 @@ class McpSchemaTests(unittest.TestCase):
         self.assertEqual(json.loads(payload["content"][1]["text"])["seq"], "7")
 
 
+class ReadSampleFlagTests(unittest.TestCase):
+    """回歸：ReadSample 的 flags 是 ctypes c_ulong，位運算必須取 .value。
+    實機 grab 執行緒曾在 `flags & READERF_ERROR` 拋 TypeError（c_ulong & int），
+    FakeMf 走 video 層模擬蓋不到這裡，故直接打桩 mf._call。"""
+
+    def _read_with_flags(self, flag_value):
+        class Ref:
+            """Stand-in for ctypes byref(): read back the caller's c_* object."""
+            def __init__(self, obj):
+                self.contents = obj
+
+        def fake_call(this, index, argtypes=(), restype=None):
+            self.assertEqual(index, 9)  # IMFSourceReader.ReadSample 槽位
+
+            def read_sample(reader, stream, ctrl, p_actual, p_flags, p_ts, p_sample):
+                p_actual.contents.value = 0
+                p_flags.contents.value = flag_value
+                return 0  # S_OK；p_sample 保持 NULL
+            return read_sample
+
+        stream = mf.CaptureStream(dlls={}, reader=None, source=None, fmt={})
+        with mock.patch.object(mf, "_call", fake_call), \
+                mock.patch.object(mf, "byref", Ref):
+            return stream.read()
+
+    def test_error_flag_raises_mferror(self):
+        with self.assertRaises(mf.MfError):
+            self._read_with_flags(mf.READERF_ERROR)
+
+    def test_endofstream_flag_raises_mferror(self):
+        with self.assertRaises(mf.MfError):
+            self._read_with_flags(mf.READERF_ENDOFSTREAM)
+
+    def test_plain_flag_without_sample_returns_empty(self):
+        self.assertEqual(self._read_with_flags(0), b"")
+
+
 if __name__ == "__main__":
     unittest.main()

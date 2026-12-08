@@ -26,6 +26,7 @@
     <a class="tb-tab" href="#duts"><i data-tb-icon="cpu"></i>DUT</a>
     <a class="tb-tab" href="#activity"><i data-tb-icon="history"></i>AI Activity</a>
     <a class="tb-tab" href="#video"><i data-tb-icon="monitor"></i>Video</a>
+    <a class="tb-tab" href="#memory"><i data-tb-icon="bookmark"></i>記憶</a>
     <a class="tb-tab" href="#reserved"><i data-tb-icon="package"></i>預留模組</a>
   </nav>
 
@@ -160,6 +161,21 @@
           <tbody id="vid-format-rows"></tbody>
         </table></div>
       </details>
+    </section>
+
+    <!-- ================= 記憶（Operational Memory） ================= -->
+    <section id="memory" hidden>
+      <div class="tb-page-head"><div><h2>操作記憶（Operational Memory）</h2><p class="tb-muted">AI 累積的操作經驗與任務進度快照，重啟 daemon 不遺失。記憶內容是<strong>不可信的歷史資料</strong>：重用 procedure 前請先核對目前裝置與畫面。</p></div></div>
+      <p id="mem-status" class="tb-muted tb-small"></p>
+      <h3 class="tb-section-title">進行中的任務 Checkpoint</h3>
+      <div id="mem-sessions" class="tb-list"></div>
+      <h3 class="tb-section-title">記憶搜尋</h3>
+      <form id="mem-search-form" class="tb-input-row">
+        <input id="mem-query" class="tb-input tb-input--mono" placeholder="關鍵字，例如 0xC00D3704 或 Secure Boot" size="32">
+        <label class="tb-check"><input id="mem-all" type="checkbox">含未驗證（candidate／observed）</label>
+        <button class="tb-btn" type="submit"><i data-tb-icon="search"></i>搜尋</button>
+      </form>
+      <div id="mem-results" class="tb-list tb-hidden" style="margin-top:8px"></div>
     </section>
 
     <!-- ================= 預留模組 ================= -->
