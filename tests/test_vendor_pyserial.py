@@ -8,6 +8,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "vendor"))
 
+import serial  # noqa: E402  （vendored，路徑先插入）
+
 
 class VendorPyserialTests(unittest.TestCase):
     def test_package_imports_and_version(self):
@@ -21,6 +23,18 @@ class VendorPyserialTests(unittest.TestCase):
         with self.assertRaises(ImportError):
             import serial.rfc2217  # noqa: F401
         self.assertFalse((REPO / "vendor" / "serial" / "rfc2217.py").exists())
+
+    def test_network_urlhandlers_removed(self):
+        # urlhandler 層的網路後端一併移除（socket/rfc2217/cp2110 都走 TCP）
+        for name in ("protocol_socket", "protocol_rfc2217", "protocol_cp2110"):
+            with self.assertRaises(ImportError):
+                __import__(f"serial.urlhandler.{name}")
+            self.assertFalse((REPO / "vendor" / "serial" / "urlhandler" / f"{name}.py").exists())
+        # 本機測試用的 loop:// 後端要留且能用
+        port = serial.serial_for_url("loop://", timeout=1)
+        port.write(b"roundtrip-123")
+        self.assertEqual(port.read(13), b"roundtrip-123")
+        port.close()
 
     def test_list_ports_available(self):
         from serial.tools import list_ports
