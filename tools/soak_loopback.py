@@ -34,6 +34,19 @@ def make_records(start, count):
     return bytes(out)
 
 
+def ping(url, attempts=3):
+    """/api/health has a flat body (TOOL-SPEC), not the {ok, result} envelope."""
+    for _ in range(attempts):
+        try:
+            req = urllib.request.Request(url + "/api/health", headers={"X-Toolbox-Request": "1"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                if json.loads(resp.read().decode("utf-8")).get("ok"):
+                    return True
+        except Exception:
+            time.sleep(0.4)
+    return False
+
+
 def daemon_url():
     override = os.environ.get("BIOS_AUTOMATION_DATA")
     base = Path(override) if override else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DevToolbox" / "bios-automation"
@@ -42,9 +55,7 @@ def daemon_url():
         url = info["url"]
     except (OSError, ValueError, KeyError):
         sys.exit(f"找不到 daemon（{base}\\listener.json）；請先執行 Run-Service.bat。")
-    try:
-        call(url, "/api/health")
-    except Exception:
+    if not ping(url):
         sys.exit(f"listener.json 指向 {url} 但 daemon 沒回應；請重跑 Run-Service.bat。")
     return url
 
@@ -100,6 +111,18 @@ def main():
                  "options": {"rotation_bytes": max(256 * 1024, min(1 << 30, total // 4))}})
     sid = meta["session_id"]
     print(f"daemon {base} · session {sid} · 目標 {total} bytes（{total_records} records @ {args.baud} 8N1）")
+
+    # The port opens asynchronously; TX is refused until the run reaches running.
+    deadline = time.monotonic() + 15
+    while True:
+        status = call(base, f"/api/captures/{sid}")
+        if status["state"] == "running":
+            break
+        if status["state"] not in ("starting", "reconnecting"):
+            raise SystemExit(f"收集啟動失敗：state={status['state']}")
+        if time.monotonic() > deadline:
+            raise SystemExit("等待埠開啟逾時（COM 號是否被占用？）")
+        time.sleep(0.1)
 
     sent = 0
     t0 = time.monotonic()

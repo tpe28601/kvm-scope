@@ -165,6 +165,8 @@ class _Run(threading.Thread):
                         attempt += 1
                         continue
                     attempt = 0
+                    if self._stop_event.is_set():
+                        break  # stopped while opening: never overwrite "stopping"
                     if self._reconnects or self._gaps:
                         self._writer.mark({"resume": True, "t": now_ms()})
                     self.storage.append_event(self.dut_id, "capture.port_open",
@@ -227,17 +229,19 @@ class _Run(threading.Thread):
                     pass
             final = self._state
             try:  # best-effort persistence; a vanished data dir must not crash the thread
-                if final in ("stopping", "stopped"):
-                    self._set(state="stopped")
-                    self.storage.set_session_state(self.session_id, "stopped")
-                    self.storage.append_event(self.dut_id, "capture.stopped",
-                                              {"session_id": self.session_id, "bytes": self._bytes})
-                elif final == "error":
+                if final == "error":
                     self.storage.set_session_state(self.session_id, "error",
                                                    {"error": self._error_code})
                     self.storage.append_event(self.dut_id, "capture.error",
                                               {"session_id": self.session_id, "code": self._error_code,
                                                "message": self._error_message})
+                elif final in ("stopping", "stopped") or self._stop_event.is_set():
+                    # stop_event wins even if a late _set() raced past "stopping":
+                    # without this the session meta would stay "active" forever.
+                    self._set(state="stopped")
+                    self.storage.set_session_state(self.session_id, "stopped")
+                    self.storage.append_event(self.dut_id, "capture.stopped",
+                                              {"session_id": self.session_id, "bytes": self._bytes})
             except Exception:
                 pass
 
@@ -358,6 +362,8 @@ class CaptureManager:
             if meta["state"] in ("stopped", "error"):
                 return meta
             raise ToolError("SESSION_NOT_RUNNING", f"session {session_id} 未在收集中。", 409)
+        if run.snapshot()["state"] in ("stopped", "error"):
+            return self.storage.session_meta(session_id)  # already finished: don't regress to "stopping"
         run.request_stop()
         run.join(timeout)
         if run.is_alive():

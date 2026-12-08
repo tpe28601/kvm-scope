@@ -164,6 +164,23 @@ class CaptureTests(_EngineCase):
 
 
 class ResilienceTests(_EngineCase):
+    def test_stop_during_port_open_lands_stopped(self):
+        # Regression: request_stop() while the thread was still opening the port
+        # got overwritten by _set("running"), stranding session meta as "active"
+        # forever (zombie run holding the DUT and the physical port).
+        def slow_factory():
+            time.sleep(0.4)
+            return FakePort([b"data"])
+
+        meta = self.mgr.start("dut-a", "log", "race", slow_factory, {"device": "FAKE"})
+        sid = meta["session_id"]
+        time.sleep(0.05)  # thread is inside slow_factory here
+        self.mgr.stop(sid, timeout=5.0)
+        self.assertEqual(self.store.session_meta(sid)["state"], "stopped")
+        self.assertIsNone(self.mgr.find_active("dut-a", "log"))
+        kinds = [e["type"] for e in self.store.read_events("dut-a")["events"]]
+        self.assertIn("capture.stopped", kinds)
+
     def test_disk_full_stops_with_marker(self):
         def boom(self_writer, data, ts):
             raise OSError(errno.ENOSPC, "No space left on device")
