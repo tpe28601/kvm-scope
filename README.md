@@ -5,11 +5,13 @@
 
 **完全離線運行**：無遙測、無外部 API、無 CDN；MCP／CLI／Web UI 共用同一 Core Service daemon（只綁 127.0.0.1）。
 
+靜態封網檢查（M1-9）：全部原始碼僅引用 `127.0.0.1`／`localhost`；vendor pyserial 已移除 rfc2217／socket urlhandler，保留的 `loop://` 為行程內迴環，無任何外連路徑。
+
 ## 功能狀態（模擬／實機分欄，未驗證不宣稱完成）
 
 | 功能 | 開發 | 模擬測試 | 實機驗證 |
 |---|---|---|---|
-| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合） | 開埠／列舉／錯誤映射 ✅（COM10 FT232RL）；完整往復待 TX-RX loopback 接線 |
+| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | 開埠／列舉／錯誤映射 ✅（COM10 FT232RL）；完整往復待 TX-RX loopback 接線後跑 `Run-Soak.bat` |
 | Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | 待 loopback 接線 |
 | DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | — |
 | MCP 27 工具（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7） | 綠（子程式端到端） | 待 agent 實測 |
