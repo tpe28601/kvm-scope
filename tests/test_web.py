@@ -3,7 +3,9 @@
 from http.client import HTTPConnection
 from pathlib import Path
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -121,6 +123,32 @@ class HealthAndStaticTests(WebCase):
             status, body = self.request("GET", sneaky, headers={})
             self.assertEqual(status, 404, sneaky)
             self.assertEqual(body["error"]["code"], "ROUTE_NOT_FOUND")
+
+    def test_update_dut_type_checks_and_mcp_reserved(self):
+        # Reviewer round 2: update passed untyped ports/topology straight into
+        # dut.py (TypeError -> HTTP 500); "mcp" must stay reserved for the
+        # global audit timeline.
+        status, body = self.request("POST", "/api/duts", {
+            "dut_id": "dut-upd", "topology": "log_only",
+            "ports": {"log": {"device_hint": "COM-X"}}})
+        self.assertEqual(status, 201)
+        for bad in ({"ports": 5}, {"topology": 7}, {"topology": ["log_only"]}):
+            status, body = self.request("POST", "/api/duts/dut-upd/update", bad)
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
+        status, body = self.request("POST", "/api/duts", {
+            "dut_id": "mcp", "topology": "log_only", "ports": {}})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
+
+    def test_events_tail_via_api(self):
+        for i in range(3):
+            self.service.storage.append_event("dut-tail", "ui.ping", {"i": i})
+        status, body = self.request("GET", "/api/events?dut_id=dut-tail&limit=2&tail=1",
+                                    headers={})
+        self.assertEqual(status, 200)
+        self.assertEqual([e["data"]["i"] for e in body["result"]["events"]], [1, 2])
+        self.assertEqual(body["result"]["total"], 3)
 
     def test_security_headers_on_static(self):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -263,6 +291,26 @@ class ApiFlowTests(WebCase):
         self.assertEqual(status, 200)
         types = [e["type"] for e in body["result"]["events"]]
         self.assertIn("dut.registered", types)
+
+
+class ParentAliveTests(unittest.TestCase):
+    """Regression (reviewer round 2): WaitForSingleObject needs SYNCHRONIZE on
+    the handle; without it every live parent looked dead and the Hub's
+    `web.py --parent-pid ...` startup died with PARENT_NOT_FOUND. GetExitCodeProcess
+    (the pre-fix approach) likewise misjudged a parent that exited with code 259."""
+
+    def test_live_process_is_alive(self):
+        self.assertTrue(web.parent_alive(os.getpid()))
+
+    def test_exited_child_is_not_alive(self):
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(0)"])
+        child.wait()
+        self.assertFalse(web.parent_alive(child.pid))
+
+    def test_child_exited_with_259_is_not_alive(self):
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(259)"])
+        child.wait()
+        self.assertFalse(web.parent_alive(child.pid))
 
 
 if __name__ == "__main__":

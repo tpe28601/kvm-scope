@@ -274,8 +274,8 @@ class Service:
         return self.tasks.list()
 
     # ----- event timeline -----
-    def events(self, dut_id, after_index=0, limit=200):
-        return self.storage.read_events(dut_id, after_index, limit)
+    def events(self, dut_id, after_index=0, limit=200, tail=False):
+        return self.storage.read_events(dut_id, after_index, limit, tail=tail)
 
     # ----- permission (local operator path only; NOT exposed as an MCP tool) -----
     def set_permission(self, dut_id, level):

@@ -256,7 +256,8 @@ class _Run(threading.Thread):
     def _connect_failed(self, code, message, attempt) -> bool:
         """Record an open-port failure; return True to keep retrying, False to stop."""
         self._reconnects += 1
-        self._set(state="reconnecting", error_code=code, error_message=message)
+        if self.snapshot()["state"] != "stopping":  # a stop request outranks reconnect display
+            self._set(state="reconnecting", error_code=code, error_message=message)
         if attempt == 0:
             self.storage.append_event(self.dut_id, "capture.reconnect_wait",
                                       {"session_id": self.session_id, "code": code})
@@ -376,12 +377,16 @@ class CaptureManager:
                 return meta
             raise ToolError("SESSION_NOT_RUNNING", f"session {session_id} 未在收集中。", 409)
         if run.snapshot()["state"] in ("stopped", "error"):
-            return self.storage.session_meta(session_id)  # already finished: don't regress to "stopping"
+            # Already finished: don't regress to "stopping". Give the run thread's
+            # finally block a moment to persist meta so we don't hand back a stale
+            # "active" snapshot from disk.
+            run.join(1.0)
+            return self.storage.session_meta(session_id)
         run.request_stop()
         run.join(timeout)
         if run.is_alive():
             raise ToolError("STOP_TIMEOUT",
-                            f"session {session_id} 停止逾時（埠讀取可能卡住），稍後再查状态。", 500)
+                            f"session {session_id} 停止逾時（埠讀取可能卡住），稍後再查狀態。", 500)
         return self.storage.session_meta(session_id)
 
     def status(self, session_id: str) -> dict:

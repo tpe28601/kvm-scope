@@ -76,6 +76,10 @@ class DutManager:
     # ----- CRUD -----
     def register(self, dut_id, name, topology, ports, permission="readonly", note="") -> dict:
         check_dut_id(dut_id)
+        if dut_id == "mcp":
+            # Reserved: the MCP server audits global tool calls to this pseudo-DUT
+            # timeline; a real DUT with the same id would mix its events in there.
+            raise ToolError("INVALID_REQUEST", 'dut_id "mcp" 保留給全域工具審計，請換一個名字。')
         if topology not in TOPOLOGIES:
             raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}，收到 {topology!r}")
         if permission not in LEVELS:

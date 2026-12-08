@@ -256,15 +256,24 @@ def parent_alive(pid):
     if os.name == "nt":
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        kernel32.OpenProcess.restype = ctypes.c_void_p
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x001000
+        SYNCHRONIZE = 0x00100000  # WaitForSingleObject requires this access right
         WAIT_TIMEOUT = 0x00000102
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_bool, ctypes.c_ulong)
+        kernel32.WaitForSingleObject.restype = ctypes.c_ulong
+        kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
+        kernel32.CloseHandle.restype = ctypes.c_bool
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                                      False, pid)
         if not handle:
             return False
         try:
             # WAIT_TIMEOUT means still running. GetExitCodeProcess would judge a
-            # parent that exited with code 259 (== STILL_ACTIVE) as alive forever.
+            # parent that exited with code 259 (== STILL_ACTIVE) as alive forever;
+            # a query-only handle (no SYNCHRONIZE) would make WaitForSingleObject
+            # return WAIT_FAILED instead and every live parent look dead.
             return kernel32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
         finally:
             kernel32.CloseHandle(handle)

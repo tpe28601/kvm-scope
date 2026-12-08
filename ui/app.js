@@ -97,7 +97,7 @@ async function refreshOverviewEvents(duts) {
   const all = [];
   for (const d of targets) {
     try {
-      const ev = await get(`/api/events?dut_id=${encodeURIComponent(d)}&limit=8`);
+      const ev = await get(`/api/events?dut_id=${encodeURIComponent(d)}&limit=8&tail=1`);
       for (const e of ev.events) all.push({ ...e, dut_id: d });
     } catch { /* dut may vanish mid-poll */ }
   }

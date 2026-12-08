@@ -146,6 +146,10 @@ class Api:
             for text_field in ("name", "note"):
                 if text_field in changes:
                     changes[text_field] = body_str(body, text_field, required=False)
+            if "topology" in changes:
+                changes["topology"] = body_str(body, "topology")
+            if "ports" in changes and not isinstance(changes["ports"], dict):
+                raise HttpError(400, "INVALID_REQUEST", "ports 必須是物件。")
             return ok(self.service.update_dut(dut_id, **changes))
 
         # ----- permission grant (local operator only, never via MCP) -----
@@ -237,7 +241,8 @@ class Api:
         if method == "GET" and path == "/api/events":
             after = max(0, qs_int(query, "after_index", 0))
             limit = min(500, max(1, qs_int(query, "limit", 200)))  # same cap as the MCP tool
-            return ok(self.service.events(qs_dut(query), after, limit))
+            return ok(self.service.events(qs_dut(query), after, limit,
+                                          tail=qs_int(query, "tail", 0) != 0))
 
         # ----- audit (MCP server records every tool call here) -----
         if method == "POST" and path == "/api/audit":

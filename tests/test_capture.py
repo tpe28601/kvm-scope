@@ -76,6 +76,28 @@ class StorageTests(unittest.TestCase):
         page2 = self.store.read_events("dut-a", after_index=page1["next_index"], limit=10)
         self.assertEqual([e["data"]["i"] for e in page2["events"]], [2, 3, 4])
 
+    def test_events_tail_returns_newest(self):
+        # Regression (reviewer round 2): the overview panel used after_index=0
+        # and got the OLDEST events forever instead of the latest ones.
+        for i in range(6):
+            self.store.append_event("dut-a", "ping", {"i": i})
+        tail = self.store.read_events("dut-a", limit=3, tail=True)
+        self.assertEqual([e["data"]["i"] for e in tail["events"]], [3, 4, 5])
+        self.assertEqual(tail["next_index"], 6)   # resume point == end of file
+        self.assertEqual(tail["total"], 6)
+
+    def test_events_stale_cursor_clamps_after_trim(self):
+        # A cursor stranded past a _trim_events() shrink must reset to the real
+        # line count, not skip every future event until the file regrows.
+        for i in range(4):
+            self.store.append_event("dut-a", "ping", {"i": i})
+        stranded = self.store.read_events("dut-a", after_index=9999)
+        self.assertEqual(stranded["events"], [])
+        self.assertEqual(stranded["next_index"], 4)
+        self.store.append_event("dut-a", "ping", {"i": 4})
+        nxt = self.store.read_events("dut-a", after_index=stranded["next_index"])
+        self.assertEqual([e["data"]["i"] for e in nxt["events"]], [4])
+
     def test_state_update(self):
         meta = self.store.create_session("dut-a", "log", "n", {})
         upd = self.store.set_session_state(meta["session_id"], "stopped")

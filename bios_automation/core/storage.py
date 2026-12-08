@@ -186,27 +186,36 @@ class Storage:
         except OSError:
             pass  # trimming is best-effort; appending must never fail because of it
 
-    def read_events(self, dut_id: str, after_index: int = 0, limit: int = 200) -> dict:
+    def read_events(self, dut_id: str, after_index: int = 0, limit: int = 200,
+                    tail: bool = False) -> dict:
         """Cursor is the absolute line number to start from (0-based).
 
         next_index is the cursor to resume the next page from, so a caller can
-        poll an append-only timeline without re-reading delivered events.
+        poll an append-only timeline without re-reading delivered events. When
+        _trim_events moved the lines below a stale cursor, next_index clamps to
+        the real line count so incremental pollers reset instead of starving.
+        tail=True returns the newest `limit` lines (overview "latest events").
         """
         self._check_dut(dut_id)
         path = self.events_dir / f"{dut_id}.jsonl"
         events = []
+        lines = []
         if path.exists():
             with open(path, encoding="utf-8") as fh:
-                for number, line in enumerate(fh):
-                    if number < after_index:
-                        continue
-                    if len(events) >= limit:
-                        break
-                    try:
-                        events.append(json.loads(line))
-                    except ValueError:
-                        events.append({"type": "corrupt_line", "raw": line[:200]})
-        return {"events": events, "next_index": after_index + len(events)}
+                lines = fh.read().splitlines()  # size-bounded by _trim_events
+        start = max(len(lines) - limit, 0) if tail else max(after_index, 0)
+        for number, line in enumerate(lines):
+            if number < start:
+                continue
+            if len(events) >= limit:
+                break
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                events.append({"type": "corrupt_line", "raw": line[:200]})
+        return {"events": events,
+                "next_index": min(start, len(lines)) + len(events),
+                "total": len(lines)}
 
     # ----- integrity -------------------------------------------------------
 
