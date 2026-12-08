@@ -25,7 +25,8 @@
     <a class="tb-tab" href="#console"><i data-tb-icon="terminal"></i>Console</a>
     <a class="tb-tab" href="#duts"><i data-tb-icon="cpu"></i>DUT</a>
     <a class="tb-tab" href="#activity"><i data-tb-icon="history"></i>AI Activity</a>
-    <a class="tb-tab" href="#reserved"><i data-tb-icon="video"></i>Video／HID</a>
+    <a class="tb-tab" href="#video"><i data-tb-icon="monitor"></i>Video</a>
+    <a class="tb-tab" href="#reserved"><i data-tb-icon="package"></i>預留模組</a>
   </nav>
 
   <main class="tb-content">
@@ -134,11 +135,37 @@
       <div id="act-list" class="tb-list"></div>
     </section>
 
+    <!-- ================= Video ================= -->
+    <section id="video" hidden>
+      <div class="tb-page-head"><div><h2>Video（UVC 擷取）</h2><p class="tb-muted">Media Foundation MJPG 直通：影格即完整 JPEG，零 CPU 解碼。同時僅能開啟一個裝置；畫面請與 UART log 對照判讀。</p></div></div>
+      <div class="tb-toolbar">
+        <label class="tb-field"><span class="tb-field__label">裝置</span>
+          <select id="vid-device" class="tb-select"></select></label>
+        <button id="vid-refresh" class="tb-btn" type="button"><i data-tb-icon="refresh-cw"></i>重新枚舉</button>
+        <button id="vid-open" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>開啟</button>
+        <button id="vid-close" class="tb-btn" type="button" disabled>關閉</button>
+        <label class="tb-check"><input id="vid-auto" type="checkbox" checked>自動更新畫面（1s）</label>
+        <span class="tb-spacer"></span>
+        <button id="vid-save" class="tb-btn" type="button"><i data-tb-icon="download"></i>另存影格</button>
+      </div>
+      <p id="vid-status" class="tb-muted tb-small"></p>
+      <div class="tb-card" style="padding:8px">
+        <img id="vid-img" alt="擷取畫面" style="max-width:100%;display:none">
+        <div id="vid-empty" class="tb-empty"><strong>尚未擷取</strong><span id="vid-empty-hint" class="tb-muted">開啟裝置後這裡會顯示最新影格。</span></div>
+      </div>
+      <details class="tb-card" style="padding:8px;margin-top:12px">
+        <summary class="tb-muted tb-small">裝置原生格式</summary>
+        <div class="tb-table-wrap"><table class="tb-table">
+          <thead><tr><th>#</th><th>fourcc</th><th>解析度</th><th>fps</th><th></th></tr></thead>
+          <tbody id="vid-format-rows"></tbody>
+        </table></div>
+      </details>
+    </section>
+
     <!-- ================= 預留模組 ================= -->
     <section id="reserved" hidden>
-      <div class="tb-page-head"><div><h2>Video／HID（預留）</h2><p class="tb-muted">同一 MCP Server 的未來模組；未安裝時回報明確不可用狀態，不影響 UART 功能。</p></div></div>
+      <div class="tb-page-head"><div><h2>預留模組</h2><p class="tb-muted">同一 MCP Server 的未來模組；未安裝時回報明確不可用狀態，不影響 UART／Video 功能。</p></div></div>
       <div class="tb-grid">
-        <div class="tb-empty"><strong>Video（UVC 擷取）</strong><span class="tb-muted">M2：HDMI 擷取卡畫面 snapshot／錄影，供 OCR 與開機畫面判讀。</span></div>
         <div class="tb-empty"><strong>HID（CH9329／CH9329F）</strong><span class="tb-muted">M2b：鍵盤滑鼠注入。與 Console TX 共用授權層級。</span></div>
         <div class="tb-empty"><strong>OCR</strong><span class="tb-muted">M3：RapidOCR（本地 wheels，模型內嵌）。</span></div>
         <div class="tb-empty"><strong>Power／Flash</strong><span class="tb-muted">介面預留（power／flash 權限層級已就緒）。</span></div>

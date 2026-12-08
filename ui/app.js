@@ -36,7 +36,7 @@ function badge(text, kind) {
 }
 
 /* ---------- hash routing ---------- */
-const SECTIONS = ["overview", "log", "console", "duts", "activity", "reserved"];
+const SECTIONS = ["overview", "log", "console", "duts", "activity", "video", "reserved"];
 function route() {
   const name = location.hash.replace("#", "") || "overview";
   for (const s of SECTIONS) $(s).hidden = s !== name;
@@ -44,6 +44,7 @@ function route() {
     a.classList.toggle("tb-tab--active", a.getAttribute("href") === "#" + name));
   if (name === "duts") refreshDuts();
   if (name === "activity") refreshActivity(true);
+  if (name === "video") videoEnter(); else videoLeave();
 }
 window.addEventListener("hashchange", route);
 
@@ -513,3 +514,144 @@ async function conFollowTick() {
     conView.cursor = res.cursor;
   } catch { /* session may stop */ }
 }
+
+/* ---------- video (M2: UVC capture, MJPG passthrough) ---------- */
+let vidTimer = null;
+
+function vidIndex() {
+  const v = $("vid-device").value;
+  return v === "" ? null : parseInt(v, 10);
+}
+
+function vidButtons(opened) {
+  $("vid-open").disabled = opened;
+  $("vid-close").disabled = !opened;
+}
+
+function vidShowStatus(st) {
+  const bits = [];
+  if (!st.available) bits.push("此電腦無法使用 Media Foundation");
+  if (st.state !== "closed") {
+    const f = st.format || {};
+    bits.push(`${st.device_name} · ${f.fourcc} ${f.width}x${f.height}@${Math.round((f.fps || 0) * 100) / 100}`);
+    bits.push(`影格 ${st.frames} · 量測 ${st.measured_fps} fps`);
+    if (st.last_error) bits.push(`⚠ ${st.last_error}`);
+  } else if (st.available) bits.push("裝置關閉");
+  $("vid-status").textContent = bits.join(" · ");
+}
+
+async function vidLoadDevices() {
+  const sel = $("vid-device");
+  sel.replaceChildren();
+  try {
+    const devices = await get("/api/video/devices");
+    if (!devices.length) {
+      sel.append(el("option", "", "（找不到 UVC 裝置）"));
+      vidButtons(false);
+      $("vid-status").textContent = "找不到 UVC 擷取裝置（HDMI 擷取卡未插入？）";
+      return;
+    }
+    for (const d of devices) {
+      const opt = el("option", "", `${d.index}: ${d.name}${d.is_open ? "（開啟中）" : ""}`);
+      opt.value = String(d.index);
+      sel.append(opt);
+    }
+    const st = await get("/api/video/status");
+    if (st.state !== "closed") sel.value = String(st.device_index);
+    vidButtons(st.state !== "closed");
+    vidShowStatus(st);
+  } catch (err) {
+    $("vid-status").textContent = err.message;
+  }
+}
+
+async function vidLoadFormats() {
+  const rows = $("vid-format-rows");
+  rows.replaceChildren();
+  const idx = vidIndex();
+  if (idx == null) return;
+  try {
+    for (const t of await get(`/api/video/formats?index=${idx}`)) {
+      const tr = el("tr");
+      tr.append(el("td", "", "#" + t.index), el("td", "", t.fourcc),
+                el("td", "", `${t.width}x${t.height}`), el("td", "", String(Math.round(t.fps * 100) / 100)),
+                el("td", "tb-muted", t.chosen ? "使用中" : ""));
+      rows.append(tr);
+    }
+  } catch (err) {
+    const td = el("td", "tb-muted", err.message);
+    td.colSpan = 5;
+    const tr = el("tr");
+    tr.append(td);
+    rows.append(tr);
+  }
+}
+
+async function vidTick() {
+  if ($("video").hidden) return;
+  let st;
+  try { st = await get("/api/video/status"); }
+  catch (err) { $("vid-status").textContent = err.message; return; }
+  vidShowStatus(st);
+  vidButtons(st.state !== "closed");
+  const img = $("vid-img");
+  const empty = $("vid-empty");
+  if (st.state !== "running") {
+    img.removeAttribute("src");
+    img.style.display = "none";
+    empty.style.display = "";
+    $("vid-empty-hint").textContent = st.state === "closed" ? "開啟裝置後這裡會顯示最新影格。"
+      : st.state === "lost" ? `裝置中斷：${st.last_error || "請關閉後重新開啟"}`
+      : "已開啟，等待影格中（HDMI 可能無訊號源）…";
+    return;
+  }
+  empty.style.display = "none";
+  img.style.display = "";
+  if ($("vid-auto").checked || !img.src) img.src = `/api/video/frame?ts=${Date.now()}`;
+}
+
+// MJPG 模組在 HDMI 無訊號時可能完全不吐影格：img 載入失敗要回到提示狀態。
+$("vid-img").addEventListener("error", () => {
+  if ($("video").hidden) return;
+  $("vid-img").style.display = "none";
+  $("vid-empty").style.display = "";
+  $("vid-empty-hint").textContent = "影格尚未就緒（HDMI 無訊號源時 MJPG 可能不輸出影格）。";
+});
+
+function videoEnter() {
+  vidLoadDevices();
+  vidLoadFormats();
+  vidTick();
+  if (!vidTimer) vidTimer = setInterval(vidTick, 1000);
+}
+
+function videoLeave() {
+  if (vidTimer) { clearInterval(vidTimer); vidTimer = null; }
+}
+
+$("vid-refresh").addEventListener("click", () => { vidLoadDevices(); vidLoadFormats(); });
+$("vid-device").addEventListener("change", vidLoadFormats);
+$("vid-open").addEventListener("click", async () => {
+  const idx = vidIndex();
+  $("vid-status").textContent = "開啟中…";
+  try {
+    const st = await post("/api/video/open", idx == null ? {} : { index: idx });
+    vidShowStatus(st);
+    vidButtons(true);
+    vidTick();
+  } catch (err) { $("vid-status").textContent = err.message; }
+});
+$("vid-close").addEventListener("click", async () => {
+  try {
+    const r = await post("/api/video/close", {});
+    if (r.state === "closing") $("vid-status").textContent = "擷取執行緒還在 ReadSample，請稍後再按一次關閉。";
+    await vidLoadDevices();
+    await vidLoadFormats();
+  } catch (err) { $("vid-status").textContent = err.message; }
+});
+$("vid-save").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = `/api/video/frame?ts=${Date.now()}`;
+  a.download = "frame.jpg";
+  a.click();
+});

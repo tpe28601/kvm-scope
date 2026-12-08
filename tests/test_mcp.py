@@ -144,7 +144,9 @@ class McpProtocolTests(unittest.TestCase):
         resp = self.mcp.rpc("tools/list")
         names = {t["name"] for t in resp["result"]["tools"]}
         for required in ("list_ports", "register_dut", "start_log_capture", "search_log",
-                         "wait_for_log", "get_task", "cancel_task", "console_send", "get_events"):
+                         "wait_for_log", "get_task", "cancel_task", "console_send", "get_events",
+                         "list_video_devices", "open_video_device", "close_video_device",
+                         "video_status", "capture_frame"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):

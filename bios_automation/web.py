@@ -109,11 +109,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(content)
 
-    def send_download(self, status, content, filename):
+    def send_download(self, status, content, filename, content_type="application/octet-stream",
+                      extra_headers=None):
         self.send_response(status)
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -224,7 +227,8 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(raw_query, keep_blank_values=True)
             status, result = self.server.api.route(method, path, query, body)
             if isinstance(result, Download):
-                self.send_download(status, result.data, result.filename)
+                self.send_download(status, result.data, result.filename, result.content_type,
+                                   result.headers)
                 return
             self.send_json(status, result)
         except HttpError as exc:
@@ -372,6 +376,13 @@ def main(argv=None):
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+    # Stop the video grab thread before exit: some UVC cards stay busy until a
+    # replug when their stream is not stopped, and terminating mid-ReadSample
+    # is an unsafe COM window. close() is bounded by its join timeout.
+    try:
+        service.video.close()
+    except Exception:
+        pass
     release_listener(service.storage.root)
     return 0
 

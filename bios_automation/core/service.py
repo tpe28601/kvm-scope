@@ -18,6 +18,7 @@ import uuid
 from . import analysis, uart
 from .capture import CaptureManager
 from .dut import DutManager
+from .video import VideoManager
 from .errors import ToolError
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
@@ -104,6 +105,7 @@ class Service:
         self.permissions = PermissionStore(self.storage.root)
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
+        self.video = VideoManager()
         self.tasks = TaskRunner()
         self._started = time.monotonic()
 
@@ -118,6 +120,7 @@ class Service:
                 "duts": len(self.duts.list()),
                 "active_captures": len([r for r in self.capture.list_active()
                                         if r["state"] in ("running", "reconnecting", "starting")]),
+                "video_opened": self.video.status()["state"] != "closed",
                 "running_tasks": len([t for t in self.tasks.list() if t["state"] == "running"])}
 
     def list_ports(self):
@@ -167,6 +170,25 @@ class Service:
 
     def list_sessions(self, dut_id=None):
         return self.storage.list_sessions(dut_id)
+
+    # ----- video (M2: UVC capture; observation only, no permission gate) -----
+    def video_status(self):
+        return self.video.status()
+
+    def video_devices(self):
+        return self.video.devices()
+
+    def video_formats(self, index):
+        return self.video.formats(index)
+
+    def video_open(self, **kwargs):
+        return self.video.open(**kwargs)
+
+    def video_close(self):
+        return self.video.close()
+
+    def video_frame(self, wait_ms=0):
+        return self.video.frame(wait_ms)
 
     # ----- analysis passthrough -----
     def tail(self, session_id, max_bytes=4096, cursor=0):

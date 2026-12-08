@@ -1,4 +1,4 @@
-# MCP 客户端设定（bios-automation）
+# MCP 用戶端設定（bios-automation）
 
 `mcp_server.py` 是 stdio JSON-RPC 2.0 server；Core Service daemon 未运行时会自动以 headless 方式拉起（daemon 独立存活，收集不受 MCP client 断线影响）。
 
@@ -45,7 +45,7 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 }
 ```
 
-## 工具分組（27 個）
+## 工具分組（32 個）
 
 | 群 | 工具 |
 |---|---|
@@ -56,6 +56,9 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 | Console | `console_status` `console_send`（需本機授權 `console_hid`） |
 | 非同步 | `wait_for_log` `get_task` `cancel_task` `list_tasks` |
 | 時間線 | `get_events` |
+| Video | `list_video_devices` `open_video_device` `close_video_device` `video_status` `capture_frame` |
+
+`capture_frame` 回傳 MCP **image content**（JPEG）外加一筆 metadata 文字；注意多數擷取卡（含 UGREEN）**無 HDMI 訊號源時不輸出影格**甚至拒絕啟動串流（`0xC00D3704`），畫面判讀請與 UART log 對照。Video 屬純觀察（同 log 收集），不需權限授權。錯誤判讀：`FRAME_NOT_READY`／`VIDEO_DEVICE_LOST`＝先查訊號源與接線；`VIDEO_CLOSING`＝上一次關閉尚未完成，重試 close 後再 open。
 
 **沒有**開權限、關服務的工具：`console_send` 由 Core Service 依 DUT 權限層級強制驗證，AI 端無法自我提權；每次工具呼叫都寫入 Event Timeline（`mcp.tool_call`）。
 

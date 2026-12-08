@@ -12,6 +12,7 @@ AI agent cannot escalate itself (project requirement 6).
 """
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -121,6 +122,26 @@ TOOLS = {
     "list_tasks": tool("All recent async tasks."),
     "get_events": tool("DUT event timeline (register, capture start/stop, gaps, console TX, permission changes).",
                        {"dut_id": ID, "after_index": integer(0, 2**62), "limit": integer(1, 500)}, ["dut_id"]),
+    "list_video_devices": tool(
+        "List UVC capture devices (HDMI capture cards, webcams). include_formats also reads each "
+        "device's native media types (slower; a device busy in another program may fail).",
+        {"include_formats": boolean()}),
+    "open_video_device": tool(
+        "Open one UVC capture device for frame grabbing (only one device at a time). Prefers MJPG "
+        "passthrough so every frame is a whole JPEG. Pick by index, or name substring; width/height/"
+        "fps steer the format choice (defaults to the best type at or below 1920x1080).",
+        {"index": integer(0, 15), "name": TEXT,
+         "fourcc": {"type": "string", "pattern": "[A-Za-z0-9]{4}"},
+         "width": integer(160, 4096), "height": integer(120, 2304), "fps": integer(1, 240)}),
+    "close_video_device": tool("Close the open UVC capture device and stop frame grabbing."),
+    "video_status": tool("Capture state: MF availability, open/closed, chosen format, frame counters, measured fps, last error."),
+    "capture_frame": tool(
+        "Return the newest captured frame as JPEG image content plus a metadata text block. "
+        "Waits up to wait_ms for the first frame. Requires open_video_device. Without an HDMI "
+        "input signal many capture cards emit nothing (or fail to start streaming, e.g. "
+        "0xC00D3704): FRAME_NOT_READY / VIDEO_DEVICE_LOST means check the source, not the "
+        "code; VIDEO_CLOSING means a previous close has not finished - retry close then reopen.",
+        {"wait_ms": integer(0, 15000)}),
 }
 
 # Methods exposed over MCP that never need auditing as "hardware access".
@@ -169,6 +190,26 @@ def result_payload(value, is_error=False):
     if is_error:
         result["isError"] = True
     return result
+
+
+class FrameResult:
+    """Tool result carrying binary frame data: emitted as MCP image content."""
+
+    def __init__(self, meta, data, mime="image/jpeg"):
+        self.meta = meta
+        self.data = data
+        self.mime = mime
+
+
+MAX_FRAME_BYTES = 2 * 1024 * 1024  # 1080p/1440p MJPG is well under this; a base64
+#                                   # line beyond a few MB chokes MCP clients anyway
+
+
+def frame_payload(frame: FrameResult):
+    return {"content": [
+        {"type": "image", "data": base64.b64encode(frame.data).decode("ascii"),
+         "mimeType": frame.mime},
+        {"type": "text", "text": json.dumps(frame.meta, ensure_ascii=False)}]}
 
 
 class DaemonClient:
@@ -262,6 +303,31 @@ class DaemonClient:
             raise DaemonError(err.get("code", "DAEMON_ERROR"), err.get("message", "daemon 錯誤"))
         return payload.get("result")
 
+    def get_bytes(self, path, params=None):
+        """Fetch a binary route; returns (content_type, data, headers)."""
+        url = self.base_url() + path
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"X-Toolbox-Request": "1"}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = resp.read(MAX_FRAME_BYTES + 1)
+                ctype = (resp.headers.get("Content-Type") or "application/octet-stream")
+                headers = {k.lower(): v for k, v in resp.headers.items()}
+        except urllib.error.HTTPError as exc:
+            try:
+                err = json.loads(exc.read().decode("utf-8")).get("error", {})
+            except (OSError, ValueError):
+                err = {}
+            raise DaemonError(err.get("code", "HTTP_%s" % exc.code),
+                              err.get("message", f"daemon 回傳 HTTP {exc.code}")) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            self._url = None
+            raise DaemonError("DAEMON_UNREACHABLE", f"Core Service 無法連線：{exc}") from exc
+        if len(data) > MAX_FRAME_BYTES:
+            raise DaemonError("FRAME_TOO_LARGE", "影格超過 2 MB，拒絕回傳。")
+        return ctype.split(";")[0], data, headers
+
 
 class Server:
     def __init__(self, daemon):
@@ -299,6 +365,8 @@ class Server:
                 validate_arguments(name, args)
                 value = getattr(self, "tool_" + name)(**args)
                 self._audit(name, args, "ok")
+                if isinstance(value, FrameResult):
+                    return frame_payload(value)
                 return result_payload(value)
             except DaemonError as exc:
                 self._audit(name, args, exc.code)
@@ -463,6 +531,42 @@ class Server:
         if limit is not None:
             params["limit"] = limit
         return self._get("/api/events", params)
+
+    # ----- video (UVC capture) -----
+    def tool_list_video_devices(self, include_formats=None):
+        devices = self._get("/api/video/devices")
+        if include_formats:
+            for row in devices:
+                try:
+                    row["formats"] = self._get("/api/video/formats", {"index": row["index"]})
+                except DaemonError as exc:
+                    row["formats_error"] = exc.code
+        return devices
+
+    def tool_open_video_device(self, index=None, name=None, fourcc=None,
+                               width=None, height=None, fps=None):
+        body = {}
+        for key, value in (("index", index), ("name", name), ("fourcc", fourcc),
+                           ("width", width), ("height", height), ("fps", fps)):
+            if value is not None:
+                body[key] = value
+        return self._post("/api/video/open", body)
+
+    def tool_close_video_device(self):
+        return self._post("/api/video/close", {})
+
+    def tool_video_status(self):
+        return self._get("/api/video/status")
+
+    def tool_capture_frame(self, wait_ms=None):
+        params = {"wait_ms": wait_ms} if wait_ms else None
+        mime, data, headers = self.daemon.get_bytes("/api/video/frame", params)
+        meta = {"bytes": len(data), "mimeType": mime,
+                "seq": headers.get("x-frame-seq"),
+                "captured_utc_ms": headers.get("x-frame-captured-utc-ms"),
+                "measured_fps": headers.get("x-frame-measured-fps"),
+                "format": headers.get("x-frame-format")}
+        return FrameResult(meta, data, mime)
 
 
 def error_payload(request_id, code, message):

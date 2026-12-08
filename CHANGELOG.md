@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
+### M2-1（Video UVC 擷取：MF ctypes MJPEG 直通）
+
+- `core/mf.py`：純 stdlib ctypes 的 Media Foundation 層（UVC 枚舉、原生格式、同步 ReadSample）。所有 GUID／vtable 槽位以 Windows SDK 10.0.22621 頭檔查證並在 UGREEN HDMI Capture（VID_345F PID_2130）實測；DLL 解析延遲、失敗僅降級為「不可用＋原因」，daemon 啟動不死。
+- `core/video.py`：單裝置開啟＋背景擷取執行緒＋最新影格環形緩衝（預設 60 幀／32 MB）；開啟時略過前 3 幀管線殘影；裝置中斷（READERF_ERROR／拔卡）標記 lost 並保留最後錯誤。
+- 新增 API：`/api/video/devices|formats|status|open|close|frame`；`/api/video/frame` 回二進位 JPEG＋`X-Frame-*` 溯源標頭（seq／擷取時間／格式／實測 fps）。
+- MCP 工具 27→32：`list_video_devices`／`open_video_device`／`close_video_device`／`video_status`／`capture_frame`（回 MCP image content＋metadata 文字）。
+- Web UI 新增 Video 分頁（裝置選單、開啟／關閉、1 秒自動更新畫面、另存影格、原生格式表）；無訊號時明確提示。
+- 實機結論：枚舉 159 格式、開 MJPG #54 1920x1080@60、關閉、錯誤傳播皆通過；**UGREEN 無 HDMI 訊號源時無法啟動串流**（0xC00D3704 `MF_E_HW_MFT_FAILED_START_STREAMING`，非程式缺陷），影格內容需接上訊號源後補驗。
+- 測試 147 項（新增 29：FakeMf 狀態機、HTTP 契約、MCP schema；Python 3.14 綠，3.12 見下方執行記錄）。
+
 ### M1 完成（UART Log／Console 收集＋統一 Core Service＋MCP＋Web UI）
+
+- Reviewer 兩輪修正重點：`parent_alive` 缺 `SYNCHRONIZE` 權限使 Hub `--parent-pid` 啟動全滅（access mask 0x00101000＋argtypes）；events `tail`／游標 clamp；audit update 型別驗證；保留 dut_id `mcp` 不受註冊覆蓋；stop／連線失敗的狀態收尾。
 
 - 核心層：pyserial 3.5 封裝（穩定識別鍵、DTR/RTS 防護）、收集執行緒（rotation 1..4 GB、raw＋index.jsonl CRC32、gap 標記＋指數退避重連、DISK_FULL 處理）、DUT 管理（log_only／shared_uart／separate_uart 三拓撲）、查詢分析（token-safe tail／regex 搜尋游標分页／range／stats／compare／export＋sha256）。
 - Core Service daemon（只綁 127.0.0.1）：READY 行＋listener.json、TOOL-SPEC 安全中介（Host／X-Toolbox-Request／Origin／CSP／1 MB／reject_constant）、非同步 TaskRunner、console TX 經權限強制（readonly／console_hid／power／flash）。

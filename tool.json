@@ -3,7 +3,7 @@
   "kind": "tool",
   "id": "bios-automation",
   "name": "BIOS Automation",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "UART Log/Console、DUT 管理、MCP 服務；Video/HID/OCR 模組預留",
   "runtime": { "kind": "python", "min": "3.10" },
   "web": { "entry": "bios_automation/web.py", "defaultPort": 8770, "health": "/api/health" },

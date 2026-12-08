@@ -31,9 +31,11 @@ class HttpError(Exception):
 
 
 class Download:
-    def __init__(self, data, filename):
+    def __init__(self, data, filename, content_type="application/octet-stream", headers=None):
         self.data = data
         self.filename = filename
+        self.content_type = content_type
+        self.headers = headers or {}
 
 
 def tool_error(exc: ToolError) -> HttpError:
@@ -75,6 +77,15 @@ def body_int(body, field, default, minimum, maximum):
         return default
     if type(value) is not int or not minimum <= value <= maximum:
         raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是 {minimum}..{maximum} 的整數。")
+    return value
+
+
+def body_num(body, field, default, minimum, maximum):
+    value = body.get(field, default)
+    if value is None:
+        return default
+    if isinstance(value, bool) or type(value) not in (int, float) or not minimum <= value <= maximum:
+        raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是 {minimum}..{maximum} 的數字。")
     return value
 
 
@@ -185,6 +196,37 @@ class Api:
             return ok(self.service.console_send(
                 body_str(body, "dut_id"), text=body_opt_str(body, "text"),
                 data=body_opt_str(body, "data"), newline=body_bool(body, "newline")))
+
+        # ----- video (UVC capture; observation only, like log capture) -----
+        if method == "GET" and path == "/api/video/status":
+            return ok(self.service.video_status())
+        if method == "GET" and path == "/api/video/devices":
+            return ok(self.service.video_devices())
+        if method == "GET" and path == "/api/video/formats":
+            return ok(self.service.video_formats(qs_int(query, "index", 0)))
+        if method == "POST" and path == "/api/video/open":
+            fourcc = (body_str(body, "fourcc", required=False, default="MJPG") or "MJPG").upper()
+            if not re.fullmatch(r"[A-Z0-9]{4}", fourcc):
+                raise HttpError(400, "INVALID_REQUEST", "fourcc 必須是 4 個字母數字，例如 MJPG。")
+            return ok(self.service.video_open(
+                index=body_int(body, "index", None, 0, 15),
+                name=body_opt_str(body, "name"),
+                fourcc=fourcc,
+                width=body_int(body, "width", 0, 0, 4096),
+                height=body_int(body, "height", 0, 0, 2304),
+                fps=body_num(body, "fps", 0, 0, 240)), 201)
+        if method == "POST" and path == "/api/video/close":
+            return ok(self.service.video_close())
+        if method == "GET" and path == "/api/video/frame":
+            meta, jpeg = self.service.video_frame(qs_int(query, "wait_ms", 0))
+            fmt = meta["format"]
+            # X-Frame-* carries frame provenance so binary clients (MCP base64,
+            # the UI) need no second request to know which frame this is.
+            return 200, Download(jpeg, f"frame-{meta['seq']}.jpg", content_type="image/jpeg",
+                                 headers={"X-Frame-Seq": str(meta["seq"]),
+                                          "X-Frame-Captured-Utc-Ms": str(meta["captured_utc_ms"]),
+                                          "X-Frame-Measured-Fps": str(meta["measured_fps"]),
+                                          "X-Frame-Format": f"{fmt['fourcc']} {fmt['width']}x{fmt['height']}@{fmt['fps']}"})
 
         # ----- analysis -----
         if method == "GET" and path == "/api/log/tail":
