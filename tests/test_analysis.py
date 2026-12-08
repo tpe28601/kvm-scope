@@ -169,5 +169,48 @@ class CompareExportTests(AnalysisCase):
             analysis.export(self.store, sid, fmt="exe")
 
 
+class WindowBoundaryRegressionTests(AnalysisCase):
+    """Reviewer severe item: a line split across scan windows used to lose its
+    tail (search missed matches, stats miscounted lines)."""
+
+    def test_search_match_spanning_window_edge(self):
+        # The needle line starts 7 bytes before the first window edge (65537
+        # with max_bytes=1) and continues past it.
+        body = "a" * 65529 + "\n" + "CRITICAL_ERR here\n" + "tail line\n"
+        sid = seed(self.store, body)
+        res = analysis.search(self.store, sid, "CRITICAL_ERR", max_bytes=1)
+        self.assertEqual(res["match_count"], 1)
+        self.assertEqual(res["matches"][0]["goffset"], 65530)
+        self.assertEqual(res["matches"][0]["text"], "CRITICAL_ERR here")
+
+    def test_search_cursor_resumes_at_next_line(self):
+        body = "first\nNEEDLE hit\nthird\n"
+        sid = seed(self.store, body)
+        res = analysis.search(self.store, sid, "NEEDLE")
+        # cursor = start of the line after the match -> re-search finds nothing
+        self.assertEqual(res["cursor"], len(b"first\nNEEDLE hit\n"))
+        again = analysis.search(self.store, sid, "NEEDLE", from_cursor=res["cursor"])
+        self.assertEqual(again["match_count"], 0)
+
+    def test_stats_line_count_exact_across_window_boundary(self):
+        # ~1.4 MB forces multiple 1 MB windows; the boundary line used to be
+        # half-counted with its tail skipped.
+        n = 100_000
+        body = "\n".join(f"ERROR line {i}" for i in range(n))
+        sid = seed(self.store, body)
+        res = analysis.stats(self.store, sid)
+        self.assertEqual(res["lines"], n)
+        self.assertEqual(res["levels"]["error"], n)
+        self.assertFalse(res["truncated"])
+
+    def test_stats_respects_max_bytes_cap(self):
+        body = "\n".join(f"ERROR line {i}" for i in range(1000))
+        sid = seed(self.store, body)
+        res = analysis.stats(self.store, sid, max_bytes=64)
+        self.assertTrue(res["truncated"])
+        self.assertLessEqual(res["scanned_bytes"], 64 + 64)
+        self.assertLess(res["lines"], 1000)
+
+
 if __name__ == "__main__":
     unittest.main()

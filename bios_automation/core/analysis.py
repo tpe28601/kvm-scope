@@ -191,6 +191,32 @@ def _time_to_offsets(log, start_ms, end_ms):
     return lo, hi
 
 
+def _decode_window(log, scan_from, window, line_max=4 << 20):
+    """Decode complete lines from one read window.
+
+    The window is trimmed back to the last newline (unless it reaches EOF) so
+    a line split across windows is never half-counted or skipped: the leftover
+    bytes are re-read by the next window. A line longer than the window is
+    extended up to `line_max` bytes so a match spanning the window edge is
+    still found in one piece.
+    Returns (lines, next_scan_from).
+    """
+    data = log.read_bytes(scan_from, window)
+    if not data:
+        return [], scan_from
+    cut = data.rfind(b"\n")
+    while cut < 0 and scan_from + len(data) < log.total and len(data) < line_max:
+        more = log.read_bytes(scan_from + len(data), window)
+        if not more:
+            break
+        data += more
+        cut = data.rfind(b"\n")
+    if cut >= 0:
+        data = data[:cut + 1]
+    lines = [(g, t, s) for (g, t, s) in log.decode_lines(data, scan_from)]
+    return lines, scan_from + len(data)
+
+
 def search(storage, session_id, pattern, ignore_case=True, context_lines=0,
            max_matches=MAX_MATCHES, from_cursor=0, max_bytes=MAX_OUT_BYTES):
     try:
@@ -205,16 +231,19 @@ def search(storage, session_id, pattern, ignore_case=True, context_lines=0,
         matches = []
         while scan_from < log.total and len(matches) < max_matches:
             window = step + (1 << 16)
-            data = log.read_bytes(scan_from, window)
-            if not data:
+            lines, next_from = _decode_window(log, scan_from, window)
+            if next_from == scan_from:
                 break
-            for goff, ts, text in log.decode_lines(data, scan_from):
+            for goff, ts, text in lines:
                 if rx.search(text):
                     matches.append({"goffset": goff, "t_ms": ts, "text": text[:500]})
                     if len(matches) >= max_matches:
                         break
-            scan_from = _next_line_boundary(log, scan_from + len(data))
-        next_cursor = (matches[-1]["goffset"] + 1) if matches else log.total
+            scan_from = next_from
+        # Resume at the start of the line after the last match: a cursor in the
+        # middle of a line would produce fragment lines and duplicate matches.
+        next_cursor = (_next_line_boundary(log, matches[-1]["goffset"])
+                       if matches else log.total)
         return {"pattern": pattern, "match_count": len(matches), "matches": matches,
                 "cursor": next_cursor, "has_more": next_cursor < log.total,
                 "total": log.total}
@@ -241,21 +270,25 @@ def stats(storage, session_id, levels=None, max_bytes=64 * 1024 * 1024):
         counts = {name: 0 for name in rxs}
         lines = 0
         step = 1 << 20
+        cap = max(1, int(max_bytes))
         scan_from = 0
-        while scan_from < log.total:
-            data = log.read_bytes(scan_from, step)
-            if not data:
+        scanned = 0
+        while scan_from < log.total and scanned < cap:
+            window = min(step, cap - scanned)
+            chunk_lines, next_from = _decode_window(log, scan_from, window)
+            if next_from == scan_from:
                 break
-            for _g, _t, text in log.decode_lines(data, scan_from):
+            for _g, _t, text in chunk_lines:
                 lines += 1
                 for name, rx in rxs.items():
                     if rx.search(text):
                         counts[name] += 1
-            end_of_window = scan_from + len(data)
-            scan_from = _next_line_boundary(log, end_of_window)
+            scanned += next_from - scan_from
+            scan_from = next_from
         first = log._chunks[0][4] if log._chunks else None
         last = log._chunks[-1][4] + 0 if log._chunks else None
         return {"session_id": session_id, "bytes": log.total, "lines": lines,
+                "scanned_bytes": scanned, "truncated": scan_from < log.total,
                 "levels": counts, "gaps": len(log.gaps),
                 "first_ts_ms": first, "last_ts_ms": last}
     finally:
@@ -263,6 +296,7 @@ def stats(storage, session_id, levels=None, max_bytes=64 * 1024 * 1024):
 
 
 def compare(storage, session_a, session_b, max_lines=2000):
+    max_lines = max(1, min(int(max_lines), 20000))
     a = _text_lines(storage, session_a, max_lines)
     b = _text_lines(storage, session_b, max_lines)
     diff = list(difflib.unified_diff(a["lines"], b["lines"],
@@ -279,14 +313,14 @@ def _text_lines(storage, session_id, max_lines):
         lines, scan_from = [], 0
         truncated = False
         while scan_from < log.total and len(lines) < max_lines:
-            data = log.read_bytes(scan_from, 1 << 20)
-            if not data:
+            chunk_lines, next_from = _decode_window(log, scan_from, 1 << 20)
+            if next_from == scan_from:
                 break
-            for _g, _t, text in log.decode_lines(data, scan_from):
+            for _g, _t, text in chunk_lines:
                 lines.append(text)
                 if len(lines) >= max_lines:
                     break
-            scan_from = _next_line_boundary(log, scan_from + len(data))
+            scan_from = next_from
         truncated = scan_from < log.total and len(lines) >= max_lines
         return {"session_id": session_id, "lines": lines, "count": len(lines),
                 "truncated": truncated}

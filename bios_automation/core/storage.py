@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -24,10 +25,10 @@ import zlib
 from pathlib import Path
 
 from .errors import ToolError
+from .names import check_dut_id
 
 MAX_ROTATION = 64 * 1024 * 1024  # 64 MB per raw file (project default)
-_DUT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_SESSION_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}$")
+_SESSION_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
 
 
 def default_data_root() -> Path:
@@ -42,10 +43,25 @@ def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
-def _atomic_write(path: Path, payload: dict):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+def _atomic_write(path: Path, payload: dict, lock: threading.Lock | None = None):
+    # Unique temp name so concurrent meta writes never clobber each other.
+    def write():
+        fd, name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=1)
+            os.replace(name, path)
+        except BaseException:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+            raise
+    if lock is None:
+        write()
+    else:
+        with lock:
+            write()
 
 
 class Storage:
@@ -56,16 +72,15 @@ class Storage:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self.events_dir.mkdir(parents=True, exist_ok=True)
         self._event_lock = threading.Lock()
+        self._meta_lock = threading.Lock()
 
     # ----- DUT / paths -----------------------------------------------------
 
     def _check_dut(self, dut_id: str):
-        if not isinstance(dut_id, str) or not _DUT_RE.match(dut_id):
-            raise ToolError("DUT_ID_INVALID",
-                            "dut_id 只能包含字母、數字、. _ -，開頭為字母或數字，最長 64。")
+        check_dut_id(dut_id)
 
     def _session_dir(self, session_id: str) -> Path:
-        if not isinstance(session_id, str) or not _SESSION_RE.match(session_id):
+        if not isinstance(session_id, str) or not _SESSION_RE.fullmatch(session_id):
             raise ToolError("SESSION_NOT_FOUND", f"不存在的 session：{session_id!r}")
         path = (self.sessions_dir / session_id).resolve()
         # Path-escape guard: anything resolving outside sessions/ is "not found".
@@ -96,7 +111,7 @@ class Storage:
             "rotation_bytes": rotation_bytes,
             "tool_version": "0.1.0",
         }
-        _atomic_write(session_dir / "meta.json", meta)
+        _atomic_write(session_dir / "meta.json", meta, self._meta_lock)
         return meta
 
     def session_meta(self, session_id: str) -> dict:
@@ -107,12 +122,13 @@ class Storage:
             raise ToolError("SESSION_CORRUPT", f"無法讀取 {session_id} 的 meta.json：{exc}", 500)
 
     def set_session_state(self, session_id: str, state: str, extra: dict | None = None) -> dict:
-        meta = self.session_meta(session_id)
-        meta["state"] = state
-        meta["updated_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        if extra:
-            meta.update(extra)
-        _atomic_write(self._session_dir(session_id) / "meta.json", meta)
+        with self._meta_lock:
+            meta = self.session_meta(session_id)
+            meta["state"] = state
+            meta["updated_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            if extra:
+                meta.update(extra)
+            _atomic_write(self._session_dir(session_id) / "meta.json", meta)
         return meta
 
     def list_sessions(self, dut_id: str | None = None) -> list[dict]:
@@ -171,12 +187,20 @@ class Storage:
     # ----- integrity -------------------------------------------------------
 
     def verify_session(self, session_id: str) -> dict:
-        """Replay index against raw files: CRC per chunk + offset continuity."""
+        """Replay index against raw files: CRC per chunk + offset continuity.
+
+        Robust to a missing/partial index or absent raw files (reported as
+        problems, never as a raw exception). Also flags orphan raw files that
+        the index no longer references.
+        """
         session_dir = self._session_dir(session_id)
         index_path = session_dir / "index.jsonl"
         expected = {}  # file_seq -> next expected offset
         checked = bad = gaps = 0
         problems = []
+        if not index_path.exists():
+            return {"ok": False, "chunks_checked": 0, "gaps": 0, "bytes": 0,
+                    "problems": [{"problem": "index.jsonl missing"}]}
         with open(index_path, encoding="utf-8") as fh:
             for line_no, line in enumerate(fh, 1):
                 try:
@@ -185,26 +209,53 @@ class Storage:
                     problems.append({"line": line_no, "problem": "index line unparseable"})
                     bad += 1
                     continue
+                if not isinstance(row, dict):
+                    problems.append({"line": line_no, "problem": "index line not an object"})
+                    bad += 1
+                    continue
                 if "gap" in row or "resume" in row:
                     gaps += 1
+                    continue
+                if not all(k in row for k in ("f", "p", "n", "c")):
+                    problems.append({"line": line_no, "problem": "index row missing fields"})
+                    bad += 1
                     continue
                 seq, pos, size, crc = row["f"], row["p"], row["n"], row["c"]
                 if expected.get(seq, 0) != pos:
                     problems.append({"line": line_no, "problem": f"offset jump in file {seq}"})
                     bad += 1
                 expected[seq] = pos + size
-                with open(session_dir / f"raw-{seq:03d}.bin", "rb") as raw:
-                    raw.seek(pos)
-                    blob = raw.read(size)
+                try:
+                    with open(session_dir / f"raw-{seq:03d}.bin", "rb") as raw:
+                        raw.seek(pos)
+                        blob = raw.read(size)
+                except OSError as exc:
+                    problems.append({"line": line_no, "problem": f"raw-{seq:03d}.bin unreadable: {exc}"})
+                    bad += 1
+                    continue
                 checked += 1
                 if len(blob) != size or zlib.crc32(blob) & 0xFFFFFFFF != crc:
                     problems.append({"line": line_no, "problem": "CRC mismatch or short read"})
                     bad += 1
         for seq, size_expected in expected.items():
-            actual = (session_dir / f"raw-{seq:03d}.bin").stat().st_size
+            try:
+                actual = (session_dir / f"raw-{seq:03d}.bin").stat().st_size
+            except OSError:
+                continue  # unreadable raw already reported at row level
             if actual != size_expected:
                 problems.append({"file": f"raw-{seq:03d}.bin",
                                  "problem": f"file size {actual} != indexed {size_expected}"})
+                bad += 1
+        indexed_seqs = set(expected)
+        for raw_file in session_dir.glob("raw-*.bin"):
+            try:
+                seq = int(raw_file.stem.split("-")[1])
+            except (IndexError, ValueError):
+                problems.append({"file": raw_file.name, "problem": "unparseable raw filename"})
+                bad += 1
+                continue
+            if seq not in indexed_seqs:
+                problems.append({"file": raw_file.name, "problem": "orphan raw file not in index"})
                 bad += 1
         return {"ok": bad == 0, "chunks_checked": checked, "gaps": gaps,
                 "bytes": sum(expected.values()), "problems": problems[:50]}

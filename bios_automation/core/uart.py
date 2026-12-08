@@ -46,6 +46,12 @@ class PortConfig:
     keep_rts: bool = False
 
     def validate(self):
+        if self.url is not None:
+            # Local test transport only. alt://importable URLs are a code-loading
+            # surface and must never be reachable from external (API/MCP) input.
+            if self.url != "loop://":
+                raise ToolError("INVALID_SERIAL_CONFIG",
+                                f"僅接受 loop:// 作為測試 URL，收到 {self.url!r}")
         if not (isinstance(self.baudrate, int) and 300 <= self.baudrate <= 4_000_000):
             raise ToolError("INVALID_SERIAL_CONFIG", f"不支援的鮑率：{self.baudrate}")
         if self.bytesize not in DATABITS:

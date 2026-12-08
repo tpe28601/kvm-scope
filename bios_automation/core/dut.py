@@ -16,15 +16,15 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 import time
 
 from . import uart
 from .errors import ToolError
+from .names import check_dut_id
+from .permissions import LEVELS
 
 TOPOLOGIES = ("log_only", "shared_uart", "separate_uart")
-_DUT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 DEFAULT_SERIAL = {"baudrate": 115200, "bytesize": 8, "parity": "none", "stopbits": 1, "flow": []}
 
 
@@ -75,33 +75,43 @@ class DutManager:
 
     # ----- CRUD -----
     def register(self, dut_id, name, topology, ports, permission="readonly", note="") -> dict:
-        if not isinstance(dut_id, str) or not _DUT_RE.match(dut_id):
-            raise ToolError("DUT_ID_INVALID",
-                            "dut_id 只能包含字母、數字、. _ -，開頭為字母或數字，最長 64。")
+        check_dut_id(dut_id)
         if topology not in TOPOLOGIES:
             raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}，收到 {topology!r}")
+        if permission not in LEVELS:
+            raise ToolError("INVALID_REQUEST", f"權限等級必須是 {LEVELS}，收到 {permission!r}")
         if self._load_disk(dut_id) is not None:
             raise ToolError("DUT_EXISTS", f"{dut_id} 已註冊；請改用更新或換一個 dut_id。", 409)
-        if permission not in ("readonly", "console_hid", "power", "flash"):
-            raise ToolError("INVALID_REQUEST", "未知權限等級。")
         bindings = self._normalize_ports(topology, ports)
         meta = {"dut_id": dut_id, "name": name or dut_id, "topology": topology,
                 "permission": permission, "ports": bindings, "note": note,
                 "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         self._save_disk(meta)
+        self.permissions.set_level(dut_id, permission)  # PermissionStore is the single truth
         self.storage.append_event(dut_id, "dut.registered",
-                                  {"topology": topology, "ports": bindings})
+                                  {"topology": topology, "ports": bindings, "permission": permission})
         return meta
 
     def update(self, dut_id, **changes) -> dict:
         meta = self.get(dut_id, live=False)
-        for field in ("name", "note", "topology", "permission"):
-            if field in changes and changes[field] is not None:
+        for field in ("name", "note"):
+            if changes.get(field) is not None:
                 meta[field] = changes[field]
-        if meta["topology"] not in TOPOLOGIES:
-            raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}。")
-        if "ports" in changes and changes["ports"] is not None:
-            meta["ports"] = self._normalize_ports(meta["topology"], changes["ports"])
+        if changes.get("topology") is not None:
+            if changes["topology"] not in TOPOLOGIES:
+                raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}。")
+            meta["topology"] = changes["topology"]
+        if changes.get("permission") is not None:
+            if changes["permission"] not in LEVELS:
+                raise ToolError("INVALID_REQUEST", f"權限等級必須是 {LEVELS}。")
+            self.permissions.set_level(dut_id, changes["permission"])
+            meta["permission"] = changes["permission"]
+        # Always re-normalize ports against the final topology so a topology
+        # switch cannot leave a stale console binding (e.g. separate -> shared).
+        ports = changes.get("ports") if changes.get("ports") is not None else meta["ports"]
+        if meta["topology"] != "separate_uart" and isinstance(ports, dict):
+            ports = {**ports, "console": None}
+        meta["ports"] = self._normalize_ports(meta["topology"], ports)
         self._save_disk(meta)
         self.storage.append_event(dut_id, "dut.updated", {"fields": list(changes)})
         return meta
@@ -133,7 +143,22 @@ class DutManager:
         for name in os.listdir(self.duts_dir):
             if name.endswith(".json"):
                 ids.add(name[:-5])
-        return [self.get(dut_id) for dut_id in sorted(ids)]
+        # One enumeration for the whole list: SetupAPI calls are expensive.
+        ports = uart.list_ports_info(owned=self.capture.active_port_devices())
+        owned = {row["device"] for row in ports if row.get("open_by_us")}
+        out = []
+        for dut_id in sorted(ids):
+            meta = self.get(dut_id, live=False)
+            live = dict(meta)
+            live["ports"] = {
+                "log": self._resolve_binding(meta["ports"]["log"], owned, ports=ports),
+                "console": self._resolve_binding(meta["ports"]["console"], owned, ports=ports)
+                           if meta["ports"].get("console") else None,
+            }
+            live["effective_permission"] = self.permissions.level(dut_id)
+            live["sessions"] = self.storage.list_sessions(dut_id)[-3:]
+            out.append(live)
+        return out
 
     # ----- port normalization + live resolution -----
     def _normalize_ports(self, topology, ports):
@@ -161,22 +186,29 @@ class DutManager:
             raise ToolError("INVALID_REQUEST", f"{role} 埠需要 key 或 device_hint 之一。")
         return {"device_hint": hint, "key": key, "serial": serial}
 
-    def _resolve_binding(self, binding, owned):
-        device = uart.resolve_device(binding["key"]) if binding.get("key") else None
+    def _current_device(self, binding, ports=None):
+        """Resolve the live COM number for a binding (key first, hint as fallback)."""
+        device = uart.resolve_device(binding["key"], ports=ports) if binding.get("key") else None
         if device is None and binding.get("device_hint"):
-            present = {row["device"] for row in uart.list_ports_info()}
-            if binding["device_hint"] in present:
+            if ports is None:
+                ports = uart.list_ports_info()
+            if binding["device_hint"] in {row["device"] for row in ports}:
                 device = binding["device_hint"]
+        return device
+
+    def _resolve_binding(self, binding, owned, ports=None):
+        device = self._current_device(binding, ports)
         return {"configured_key": binding.get("key"), "device_hint": binding.get("device_hint"),
                 "current_device": device, "present": device is not None,
                 "open_by_us": device in owned if device else False, "serial": binding["serial"]}
 
     def _with_live(self, meta):
-        owned = self.capture.active_port_devices()
+        ports = uart.list_ports_info(owned=self.capture.active_port_devices())
+        owned = {row["device"] for row in ports if row.get("open_by_us")}
         live = dict(meta)
         live["ports"] = {
-            "log": self._resolve_binding(meta["ports"]["log"], owned),
-            "console": self._resolve_binding(meta["ports"]["console"], owned)
+            "log": self._resolve_binding(meta["ports"]["log"], owned, ports=ports),
+            "console": self._resolve_binding(meta["ports"]["console"], owned, ports=ports)
                        if meta["ports"].get("console") else None,
         }
         live["effective_permission"] = self.permissions.level(meta["dut_id"])
@@ -205,13 +237,16 @@ class DutManager:
             raise ToolError("PORT_NOT_FOUND",
                             f"{role} 埠未偵測到（key={binding.get('key')}, "
                             f"上次={binding.get('device_hint')}）；請確認接線。", 404)
-        device = info["current_device"]
         serial = binding["serial"]
 
         def factory():
+            # Re-resolve on every (re)connect: Windows may hand out a new COM
+            # number after re-plug; the device key is the stable identity.
+            device = self._current_device(binding) or info["current_device"]
             cfg = uart.PortConfig(device=device, baudrate=serial["baudrate"],
                                   bytesize=serial["bytesize"], parity=serial["parity"],
                                   stopbits=serial["stopbits"], flow=tuple(serial["flow"]))
             return uart.open_port(cfg)
 
-        return factory, {"device": device, "key": binding.get("key"), "serial": serial, "role": role}
+        return factory, {"device": info["current_device"], "key": binding.get("key"),
+                         "serial": serial, "role": role}

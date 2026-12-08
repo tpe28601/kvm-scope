@@ -1,0 +1,273 @@
+"""The Core Service: the single object the Web API, MCP server and CLI share.
+
+Everything that touches hardware or persistent state lives here so all three
+entry points behave identically (same DUT registry, same sessions, same Event
+Timeline, same permission enforcement). The daemon process (web.py) owns one
+Service instance; the MCP server is a thin HTTP client talking to it.
+
+Background, non-blocking operations (wait_for_log / wait_for_console) run as
+async tasks so they never block the request loop and survive client disconnects.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+
+from . import analysis, uart
+from .capture import CaptureManager
+from .dut import DutManager
+from .errors import ToolError
+from .permissions import PermissionStore
+from .storage import Storage, now_ms
+
+TASK_STATES = ("running", "done", "error", "cancelled")
+
+
+class Task:
+    def __init__(self, kind, fn):
+        self.task_id = uuid.uuid4().hex
+        self.kind = kind
+        self._fn = fn
+        self._cancel = threading.Event()
+        self.state = "running"
+        self.result = None
+        self.error = None
+        self.created_ms = now_ms()
+        self.finished_ms = None
+
+    def _run(self):
+        try:
+            self.result = self._fn(self._cancel)
+            self.state = "cancelled" if self._cancel.is_set() else "done"
+        except ToolError as exc:
+            self.error = exc.to_dict()
+            self.state = "error"
+        except Exception as exc:  # surfaced as a structured task error, never a crash
+            self.error = {"code": "TASK_FAILED", "message": str(exc)}
+            self.state = "error"
+        finally:
+            self.finished_ms = now_ms()
+
+    def snapshot(self):
+        out = {"task_id": self.task_id, "kind": self.kind, "state": self.state,
+               "created_utc_ms": self.created_ms, "finished_utc_ms": self.finished_ms}
+        if self.state == "done":
+            out["result"] = self.result
+        elif self.state == "error":
+            out["error"] = self.error
+        return out
+
+
+class TaskRunner:
+    def __init__(self, keep_finished=100):
+        self._tasks: dict[str, Task] = {}
+        self._lock = threading.Lock()
+        self._keep = keep_finished
+
+    def submit(self, kind, fn) -> Task:
+        task = Task(kind, fn)
+        with self._lock:
+            self._prune_locked()
+            self._tasks[task.task_id] = task
+        threading.Thread(target=task._run, daemon=True, name=f"task-{kind}").start()
+        return task
+
+    def _prune_locked(self):
+        finished = [t for t in self._tasks.values() if t.state != "running"]
+        if len(finished) <= self._keep:
+            return
+        for old in sorted(finished, key=lambda t: t.finished_ms or 0)[:len(finished) - self._keep]:
+            self._tasks.pop(old.task_id, None)
+
+    def get(self, task_id) -> Task:
+        with self._lock:
+            task = self._tasks.get(task_id)
+        if task is None:
+            raise ToolError("TASK_NOT_FOUND", f"找不到 task：{task_id}", 404)
+        return task
+
+    def cancel(self, task_id) -> dict:
+        task = self.get(task_id)
+        task._cancel.set()
+        return task.snapshot()
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            return [t.snapshot() for t in self._tasks.values()]
+
+
+class Service:
+    def __init__(self, root=None):
+        self.storage = Storage(root)
+        self.permissions = PermissionStore(self.storage.root)
+        self.capture = CaptureManager(self.storage)
+        self.duts = DutManager(self.storage, self.capture, self.permissions)
+        self.tasks = TaskRunner()
+        self._started = time.monotonic()
+
+    def recover(self):
+        """Call once at daemon startup: mark sessions from a dead daemon interrupted."""
+        return self.capture.recover_interrupted()
+
+    # ----- service / ports -----
+    def service_status(self):
+        return {"state": "ok", "pid": __import__("os").getpid(),
+                "uptime_sec": round(time.monotonic() - self._started, 1),
+                "duts": len(self.duts.list()),
+                "active_captures": len([r for r in self.capture.list_active()
+                                        if r["state"] in ("running", "reconnecting", "starting")]),
+                "running_tasks": len([t for t in self.tasks.list() if t["state"] == "running"])}
+
+    def list_ports(self):
+        return uart.list_ports_info(owned=self.capture.active_port_devices())
+
+    def serial_info(self, device=None, key=None):
+        rows = self.list_ports()
+        for row in rows:
+            if (device and row["device"] == device) or (key and row["key"] == key):
+                return row
+        raise ToolError("PORT_NOT_FOUND", f"找不到序列埠（device={device}, key={key}）。", 404)
+
+    # ----- DUT -----
+    def register_dut(self, *args, **kw):
+        meta = self.duts.register(*args, **kw)
+        return self.duts.get(meta["dut_id"])
+
+    def update_dut(self, dut_id, **changes):
+        self.duts.update(dut_id, **changes)
+        return self.duts.get(dut_id)
+
+    def remove_dut(self, dut_id):
+        return self.duts.remove(dut_id)
+
+    def get_dut(self, dut_id):
+        return self.duts.get(dut_id)
+
+    def list_duts(self):
+        return self.duts.list()
+
+    # ----- capture -----
+    def start_capture(self, dut_id, kind="log", name="", options=None):
+        if kind == "console":
+            factory, port_info = self.duts.open_console(dut_id)
+        else:
+            factory, port_info = self.duts.open_log(dut_id)
+        return self.capture.start(dut_id, kind, name, factory, port_info, options or {})
+
+    def stop_capture(self, session_id):
+        return self.capture.stop(session_id)
+
+    def capture_status(self, session_id):
+        return self.capture.status(session_id)
+
+    def active_captures(self):
+        return self.capture.list_active()
+
+    def list_sessions(self, dut_id=None):
+        return self.storage.list_sessions(dut_id)
+
+    # ----- analysis passthrough -----
+    def tail(self, session_id, max_bytes=4096, cursor=0):
+        return analysis.tail(self.storage, session_id, max_bytes, cursor)
+
+    def read_range(self, session_id, **kw):
+        return analysis.read_range(self.storage, session_id, **kw)
+
+    def search(self, session_id, pattern, **kw):
+        return analysis.search(self.storage, session_id, pattern, **kw)
+
+    def stats(self, session_id, **kw):
+        return analysis.stats(self.storage, session_id, **kw)
+
+    def compare(self, session_a, session_b, **kw):
+        return analysis.compare(self.storage, session_a, session_b, **kw)
+
+    def export(self, session_id, fmt="txt", out_name=None):
+        return analysis.export(self.storage, session_id, fmt, out_name)
+
+    # ----- console TX (permission enforced here) -----
+    def console_send(self, dut_id, text=None, data=None, newline=False):
+        # 1) permission gate — AI has no tool to raise this; local operator only.
+        self.permissions.require(dut_id, "console_hid")
+        meta = self.duts.get(dut_id, live=False)
+        topology = meta["topology"]
+        if topology == "log_only":
+            raise ToolError("TOPOLOGY_NO_CONSOLE", f"{dut_id} 是 log_only 拓撲，無法送 console。", 409)
+        # 2) resolve which running session owns the console wire
+        kind = "console" if topology == "separate_uart" else "log"
+        active = self.capture.find_active(dut_id, kind)
+        if active is None:
+            raise ToolError("CONSOLE_NOT_CONNECTED",
+                            f"{dut_id} 尚未開始 {kind} 收集，無法送字節；請先 start_log_capture。", 409)
+        # 3) build bytes
+        if data is not None and text is None:
+            payload = bytes.fromhex(data) if isinstance(data, str) else bytes(data)
+        else:
+            if not isinstance(text, str):
+                raise ToolError("INVALID_REQUEST", "需要 text 或 data。")
+            payload = text.encode("utf-8")
+            if newline:
+                payload += b"\n"
+        if len(payload) > 4096:
+            raise ToolError("INVALID_REQUEST", "單次 console 送出上限 4096 bytes。")
+        written = self.capture.write_to_session(active["session_id"], payload)
+        self.storage.append_event(dut_id, "console.tx",
+                                  {"session_id": active["session_id"], "bytes": written,
+                                   "preview": payload[:120].decode("utf-8", "replace")})
+        return {"session_id": active["session_id"], "bytes_sent": written}
+
+    def console_target(self, dut_id):
+        """Which running session a console read/TX maps to for this DUT."""
+        meta = self.duts.get(dut_id, live=False)
+        if meta["topology"] == "log_only":
+            raise ToolError("TOPOLOGY_NO_CONSOLE", f"{dut_id} 沒有 console 通道。", 409)
+        kind = "console" if meta["topology"] == "separate_uart" else "log"
+        active = self.capture.find_active(dut_id, kind)
+        return {"topology": meta["topology"], "channel_kind": kind,
+                "session_id": active["session_id"] if active else None,
+                "connected": active is not None,
+                "permission": self.permissions.level(dut_id)}
+
+    # ----- async wait tasks -----
+    def wait_for(self, session_id, pattern, timeout_ms=30000, from_cursor=0,
+                 ignore_case=True, poll_ms=250):
+        if timeout_ms is not None and not (100 <= int(timeout_ms) <= 600_000):
+            raise ToolError("INVALID_REQUEST", "timeout_ms 必須落在 100..600000。")
+
+        def work(cancel):
+            deadline = time.monotonic() + (int(timeout_ms) / 1000.0)
+            cursor = int(from_cursor)
+            while not cancel.is_set():
+                res = analysis.search(self.storage, session_id, pattern,
+                                      ignore_case=ignore_case, from_cursor=cursor, max_matches=1)
+                if res["matches"]:
+                    return {"found": True, "match": res["matches"][0], "cursor": res["cursor"]}
+                cursor = res["cursor"]
+                if timeout_ms is not None and time.monotonic() >= deadline:
+                    return {"found": False, "cursor": cursor, "timed_out": True}
+                cancel.wait(max(0.02, int(poll_ms) / 1000.0))
+            return {"found": False, "cursor": cursor, "cancelled": True}
+
+        return self.tasks.submit("wait_for", work).snapshot()
+
+    def get_task(self, task_id):
+        return self.tasks.get(task_id).snapshot()
+
+    def cancel_task(self, task_id):
+        return self.tasks.cancel(task_id)
+
+    def list_tasks(self):
+        return self.tasks.list()
+
+    # ----- event timeline -----
+    def events(self, dut_id, after_index=0, limit=200):
+        return self.storage.read_events(dut_id, after_index, limit)
+
+    # ----- permission (local operator path only; NOT exposed as an MCP tool) -----
+    def set_permission(self, dut_id, level):
+        self.duts.get(dut_id, live=False)  # ensure exists
+        level = self.permissions.set_level(dut_id, level)
+        self.storage.append_event(dut_id, "permission.changed", {"level": level})
+        return {"dut_id": dut_id, "permission": level}
