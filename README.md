@@ -1,0 +1,62 @@
+# BIOS Automation
+
+以 **AI Agent 操作實體測試機**為目的的 BIOS Automation MCP Server（Dev-Toolbox 工具）。
+單一 MCP Server 涵蓋全部硬體功能；UART Log／Console 為第一階段，Video／HID（CH9329）／OCR／Power 為預留模組。
+
+**完全離線運行**：無遙測、無外部 API、無 CDN；MCP／CLI／Web UI 共用同一 Core Service daemon（只綁 127.0.0.1）。
+
+## 功能狀態（模擬／實機分欄，未驗證不宣稱完成）
+
+| 功能 | 開發 | 模擬測試 | 實機驗證 |
+|---|---|---|---|
+| UART Log 收集／查詢／等待／匯出 | 進行中（M1） | — | — |
+| Serial Console（讀取預設；TX 需授權） | 進行中（M1） | — | — |
+| DUT 管理＋Event Timeline | 進行中（M1） | — | — |
+| MCP 15+ 工具（OpenCode／Codex／Claude Code／Strata） | 進行中（M1） | — | — |
+| Web UI（Log／Console／AI Activity） | 進行中（M1） | — | — |
+| Video（UVC 擷取） | 預留（M2） | — | — |
+| HID（CH9329／CH9329F） | 預留（M2b） | — | — |
+| OCR | 預留（M3） | — | — |
+| Power／Reset、BIOS Flash | 預留（介面） | — | — |
+
+未安裝／未實作的模組會回報明確的「不可用＋原因」狀態，不影響其他功能。
+
+## 快速開始
+
+```bat
+Run-Service.bat        :: 起 Core Service daemon（headless，port 8770）
+Run-Web.bat            :: 同上並開瀏覽器
+Run-CLI.bat --help     :: CLI
+```
+
+Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。
+
+## MCP
+
+單一 MCP Server（stdio JSON-RPC 2.0），`mcp_server.py` 於 daemon 未運行時自動以 headless 拉起。設定範例見 `docs/mcp-setup.md`（OpenCode／Codex／Claude Code／Strata）。
+
+權限四級：`readonly`（預設）／`console_hid`／`power`／`flash`。**Console TX 由 Core Service 強制驗證，AI 無法自行開權限**；所有操作記入 Event Timeline。
+
+## 安全與離線政策
+
+- 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Origin 檢查（TOOL-SPEC 安全規則全套）
+- 本地 API 驗證（token 於 listener.json，僅本機檔案可見）
+- 硬體輸出（log／console／畫面文字）一律視為**資料**，不作為指令解讀
+- 依賴：Python stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
+
+## 開發
+
+```powershell
+# 測試（3.12 與 3.14 都要綠）
+py -3.14 -m unittest discover -s tests
+py -3.12 -m unittest discover -s tests
+```
+
+里程碑與驗收標準見專案計畫（M1：UART Log＋Console＋DUT＋Timeline＋MCP＋Web；M2 起 Video／HID）。
+
+## 目錄
+
+```
+tool.json  core→bios_automation/{core,cli,web}  ui/  vendor/serial/  tests/  docs/  examples/
+資料目錄：%LOCALAPPDATA%\DevToolbox\bios-automation\（sessions、events、settings、listener.json）
+```
