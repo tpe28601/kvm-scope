@@ -187,6 +187,18 @@ class Service:
     def export(self, session_id, fmt="txt", out_name=None):
         return analysis.export(self.storage, session_id, fmt, out_name)
 
+    def verify(self, session_id):
+        return self.storage.verify_session(session_id)
+
+    def exports(self):
+        out = []
+        exports_dir = self.storage.root / "exports"
+        for p in sorted(exports_dir.glob("*"), reverse=True)[:200]:
+            if p.is_file():
+                out.append({"name": p.name, "size": p.stat().st_size,
+                            "modified_utc_ms": int(p.stat().st_mtime * 1000)})
+        return out
+
     # ----- console TX (permission enforced here) -----
     def console_send(self, dut_id, text=None, data=None, newline=False):
         # 1) permission gate — AI has no tool to raise this; local operator only.

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIOS Automation</title>
+<link rel="stylesheet" href="/ui-kit.css">
+<script src="/tb-theme.js"></script>
+</head>
+<body>
+<header class="tb-topbar">
+  <h1 class="tb-title">BIOS Automation</h1>
+  <span id="svc-state" class="tb-badge">連線中…</span>
+</header>
+<main class="tb-main">
+  <p id="placeholder-note">
+    Core Service 運作中。完整操作介面（Log／Console／DUT／Timeline）將於 M1-8 提供；
+    以下為目前服務狀態摘要。
+  </p>
+  <section>
+    <h2>服務</h2>
+    <pre id="svc">—</pre>
+  </section>
+  <section>
+    <h2>DUT</h2>
+    <pre id="duts">—</pre>
+  </section>
+  <section>
+    <h2>進行中的收集</h2>
+    <pre id="captures">—</pre>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

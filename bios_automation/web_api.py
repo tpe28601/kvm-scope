@@ -1,0 +1,241 @@
+"""HTTP routes over the Core Service.
+
+The Web UI (operator) and the MCP server (AI agent) are both clients of these
+routes, so behaviour and permission checks are identical for both. There is
+deliberately NO route that grants hardware access from a browser page without
+an explicit operator click (POST /api/permission is the local grant path and
+is never exposed as an MCP tool).
+"""
+
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from bios_automation.core.errors import ToolError
+
+EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
+
+
+class HttpError(Exception):
+    def __init__(self, status, code, message, detail=None):
+        super().__init__(message)
+        self.status = status
+        self.response = {"ok": False, "error": {"code": code, "message": message,
+                                                "detail": detail or {}}}
+
+
+class Download:
+    def __init__(self, data, filename):
+        self.data = data
+        self.filename = filename
+
+
+def tool_error(exc: ToolError) -> HttpError:
+    return HttpError(exc.http, exc.code, exc.message)
+
+
+def ok(result, status=200):
+    return status, {"ok": True, "result": result}
+
+
+def body_str(body, field, required=True, default=""):
+    value = body.get(field, default)
+    if value is None or (isinstance(value, str) and not value.strip() and required):
+        raise HttpError(400, "INVALID_REQUEST", f"缺少欄位 {field}。")
+    if not isinstance(value, str) or "\0" in value:
+        raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是不含 NUL 的字串。")
+    return value
+
+
+def body_opt_str(body, field):
+    value = body.get(field)
+    if value is None:
+        return None
+    if not isinstance(value, str) or "\0" in value:
+        raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是字串或 null。")
+    return value
+
+
+def body_bool(body, field, default=False):
+    value = body.get(field, default)
+    if not isinstance(value, bool):
+        raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是布林值。")
+    return value
+
+
+def qs_int(query, field, default):
+    raw = query.get(field, [None])[0]
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise HttpError(400, "INVALID_REQUEST", f"查詢參數 {field} 必須是整數。")
+
+
+class Api:
+    def __init__(self, service, manifest, server):
+        self.service = service
+        self.manifest = manifest
+        self.server = server
+        self.started = time.monotonic()
+
+    def route(self, method, path, query, body):
+        try:
+            return self.dispatch(method, path, query, body)
+        except ToolError as exc:
+            raise tool_error(exc) from exc
+
+    # ------------------------------------------------------------------
+    def dispatch(self, method, path, query, body):
+        if method == "GET" and path == "/api/health":
+            return 200, {"ok": True, "id": self.manifest["id"], "version": self.manifest["version"],
+                         "pid": os.getpid(), "port": self.server.server_port,
+                         "uptimeSec": int(time.monotonic() - self.started)}
+        if method == "GET" and path == "/api/info":
+            return 200, {"ok": True, **self.manifest, "dataDir": str(self.service.storage.root)}
+        if method == "POST" and path == "/api/shutdown":
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return ok({"state": "stopping"})
+
+        if method == "GET" and path == "/api/ports":
+            return ok(self.service.list_ports())
+        if method == "GET" and path == "/api/state":
+            return ok({"service": self.service.service_status(),
+                       "captures": self.service.active_captures(),
+                       "tasks": self.service.list_tasks()})
+
+        # ----- DUT registry -----
+        if method == "GET" and path == "/api/duts":
+            return ok(self.service.list_duts())
+        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})", path)
+        if match and method == "GET":
+            return ok(self.service.get_dut(match[1]))
+        if method == "POST" and path == "/api/duts":
+            ports = body.get("ports")
+            if not isinstance(ports, dict):
+                raise HttpError(400, "INVALID_REQUEST", "ports 必須是物件。")
+            meta = self.service.register_dut(
+                body_str(body, "dut_id"), body.get("name", ""),
+                body_str(body, "topology"), ports,
+                body.get("permission", "readonly"), body.get("note", ""))
+            return ok(meta, 201)
+        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove)", path)
+        if match and method == "POST":
+            dut_id = match[1]
+            if match[2] == "remove":
+                return ok(self.service.remove_dut(dut_id))
+            changes = {k: body[k] for k in
+                       ("name", "note", "topology", "permission", "ports") if k in body}
+            return ok(self.service.update_dut(dut_id, **changes))
+
+        # ----- permission grant (local operator only, never via MCP) -----
+        if method == "POST" and path == "/api/permission":
+            return ok(self.service.set_permission(body_str(body, "dut_id"),
+                                                  body_str(body, "level")))
+
+        # ----- capture -----
+        if method == "GET" and path == "/api/captures":
+            return ok(self.service.active_captures())
+        if method == "POST" and path == "/api/captures/start":
+            kind = body.get("kind", "log")
+            if kind not in ("log", "console"):
+                raise HttpError(400, "INVALID_REQUEST", "kind 必須是 log 或 console。")
+            options = body.get("options") or {}
+            if not isinstance(options, dict):
+                raise HttpError(400, "INVALID_REQUEST", "options 必須是物件。")
+            return ok(self.service.start_capture(body_str(body, "dut_id"), kind,
+                                                 body.get("name", ""), options), 201)
+        if method == "POST" and path == "/api/captures/stop":
+            return ok(self.service.stop_capture(body_str(body, "session_id")))
+        if method == "GET" and path.startswith("/api/captures/"):
+            return ok(self.service.capture_status(path.rsplit("/", 1)[1]))
+        if method == "GET" and path == "/api/sessions":
+            dut_id = query.get("dut_id", [None])[0]
+            return ok(self.service.list_sessions(dut_id))
+
+        # ----- console -----
+        if method == "GET" and path == "/api/console/target":
+            return ok(self.service.console_target(qs_dut(query)))
+        if method == "POST" and path == "/api/console/send":
+            return ok(self.service.console_send(
+                body_str(body, "dut_id"), text=body_opt_str(body, "text"),
+                data=body_opt_str(body, "data"), newline=body_bool(body, "newline")))
+
+        # ----- analysis -----
+        if method == "GET" and path == "/api/log/tail":
+            sid = qs_str(query, "session_id")
+            return ok(self.service.tail(sid, qs_int(query, "max_bytes", 4096),
+                                        qs_int(query, "cursor", 0)))
+        if method == "GET" and path == "/api/log/search":
+            sid = qs_str(query, "session_id")
+            return ok(self.service.search(
+                sid, qs_str(query, "pattern"),
+                ignore_case=qs_int(query, "ignore_case", 1) != 0,
+                max_matches=qs_int(query, "max_matches", 50),
+                from_cursor=qs_int(query, "from_cursor", 0)))
+        if method == "GET" and path == "/api/log/range":
+            sid = qs_str(query, "session_id")
+            return ok(self.service.read_range(
+                sid, start=qs_int(query, "start", 0),
+                length=None if query.get("length", [""])[0] == "" else qs_int(query, "length", 0),
+                start_ms=None if query.get("start_ms", [""])[0] == "" else qs_int(query, "start_ms", 0),
+                end_ms=None if query.get("end_ms", [""])[0] == "" else qs_int(query, "end_ms", 0)))
+        if method == "GET" and path == "/api/log/stats":
+            return ok(self.service.stats(qs_str(query, "session_id")))
+        if method == "GET" and path == "/api/log/verify":
+            return ok(self.service.verify(qs_str(query, "session_id")))
+        if method == "POST" and path == "/api/log/export":
+            return ok(self.service.export(body_str(body, "session_id"),
+                                          body.get("fmt", "txt"), body.get("out_name")))
+        if method == "GET" and path == "/api/exports":
+            return ok(self.service.exports())
+        match = re.fullmatch(r"/api/exports/([A-Za-z0-9._-]{1,120}\.(?:txt|json))", path)
+        if match and method == "GET":
+            return self.download_export(match[1])
+
+        # ----- async tasks -----
+        if method == "POST" and path == "/api/wait":
+            task = self.service.wait_for(
+                body_str(body, "session_id"), body_str(body, "pattern"),
+                body.get("timeout_ms", 30000), body.get("from_cursor", 0))
+            return ok(task, 202)
+        if method == "GET" and path == "/api/tasks":
+            return ok(self.service.list_tasks())
+        match = re.fullmatch(r"/api/tasks/([0-9a-f]{32})(/cancel)?", path)
+        if match and method == ("POST" if match[2] else "GET"):
+            if match[2]:
+                return ok(self.service.cancel_task(match[1]))
+            return ok(self.service.get_task(match[1]))
+
+        # ----- event timeline -----
+        if method == "GET" and path == "/api/events":
+            return ok(self.service.events(qs_dut(query),
+                                          qs_int(query, "after_index", 0),
+                                          qs_int(query, "limit", 200)))
+
+        raise HttpError(404, "ROUTE_NOT_FOUND", f"沒有這個 API 路徑：{path}")
+
+    # ------------------------------------------------------------------
+    def download_export(self, name):
+        exports_dir = Path(self.service.storage.root, "exports").resolve()
+        target = (exports_dir / name).resolve()
+        # Path guard: never traverse out of the exports directory.
+        if target.parent != exports_dir or not EXPORT_NAME_RE.fullmatch(name):
+            raise HttpError(400, "INVALID_REQUEST", "匯出檔名不合法。")
+        if not target.is_file():
+            raise HttpError(404, "EXPORT_NOT_FOUND", f"找不到匯出檔：{name}")
+        return 200, Download(target.read_bytes(), name)
+
+
+def qs_str(query, field):
+    raw = query.get(field, [""])[0]
+    if not raw.strip():
+        raise HttpError(400, "INVALID_REQUEST", f"缺少查詢參數 {field}。")
+    return raw
+
+
+def qs_dut(query):
+    return qs_str(query, "dut_id")

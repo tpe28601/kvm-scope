@@ -1,4 +1,4 @@
-"""統一錯誤類型：CLI／Web／MCP 共用错误码（大寫底線）。"""
+"""統一錯誤類型：CLI／Web／MCP 共用錯誤碼（大寫底線）。"""
 
 
 class ToolError(Exception):
