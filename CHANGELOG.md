@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### 審查修正（2026-12-08）
+
+- 新增 CLI `bios_automation/cli.py`（tool.json 與 Run-CLI.bat 原本指向不存在的檔案）：`tools`／`status`／`<工具名> key=value`／`--args JSON`／`--out`／`--json`，與 MCP 共用工具表與參數驗證；審計類型 `cli.tool_call`（/api/audit 放行 `cli.*`）。
+- 預設 port 8770 → 8820（8770 與 Issue-Importer 相同，往上找的範圍會碰到 HLK-Viewer 8780、Token-Meter 8790）。
+- 單一實例鎖：資料夾 `daemon.lock`（Windows msvcrt／POSIX flock，行程結束即釋放），在啟動復原之前取得；第二個 daemon 回 `ALREADY_RUNNING` 並 exit 5，不再把第一個的執行中 session 標成 interrupted、也不覆寫 listener.json。
+- `BIND_FAILED`／`ALREADY_RUNNING` 的 exit code 依 TOOL-SPEC 改為 5（原本誤用 HTTP 狀態欄位，實際 exit 1）。
+- 測試與文件移除公司平台名與個人路徑（改用 DemoBoard、`C:\Python314\python.exe`、`py -3.12`）。
+- 測試 211 項（新增 7：單一實例鎖跨行程、第二個 daemon 拒絕啟動、CLI 自動拉起／key=value／審計／exit 3）。
+
 ### Mem-1（Operational Memory 骨架＋Session Checkpoint 實動）
 
 - `core/memory.py`：SQLite（WAL、單連線＋RLock、`schema_version` 拒開較新版）記憶層，表含 devices／ui_nodes／ui_edges／procedures／debug_notes／observations／evidence／session_state；FTS5 能力於 init 探測記 meta（目前搜尋用 LIKE，程序數小的階段足够，Mem-4 可無痛升級）。失敗一律降級 `MEMORY_UNAVAILABLE` 503，不炸 daemon。

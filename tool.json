@@ -11,7 +11,7 @@
   },
   "web": {
     "entry": "bios_automation/web.py",
-    "defaultPort": 8770,
+    "defaultPort": 8820,
     "health": "/api/health"
   },
   "cli": {

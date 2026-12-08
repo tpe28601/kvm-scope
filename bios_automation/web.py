@@ -31,7 +31,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bios_automation.core.service import Service
-from bios_automation.paths import ToolError, read_json, write_json, atomic_write_json
+from bios_automation.paths import ToolError, acquire_instance_lock, read_json, write_json, atomic_write_json
 from bios_automation.web_api import Api, Download, HttpError
 
 MAX_BODY = 1024 * 1024
@@ -326,7 +326,9 @@ def bind_server(port, default):
                 reason = "port 被 Windows 保留或拒絕存取"
             else:
                 reason = str(exc)
-            raise ToolError("BIND_FAILED", f"無法監聽 127.0.0.1:{candidate}，{reason}", 5) from exc
+            err = ToolError("BIND_FAILED", f"無法監聽 127.0.0.1:{candidate}，{reason}", 500)
+            err.exit_code = 5  # TOOL-SPEC: explicit port that cannot be bound exits 5
+            raise err from exc
 
 
 def main(argv=None):
@@ -355,6 +357,9 @@ def main(argv=None):
             if not (ROOT / "ui" / file).is_file():
                 raise ToolError("ASSET_MISSING", f"缺少介面檔案 {file}。", 1)
         service = Service(args.data_dir)
+        # Must come before recover(): recovery assumes every 'active' session
+        # belongs to a dead daemon, which only holds while we own the folder.
+        instance_lock = acquire_instance_lock(service.storage.root)  # noqa: F841 (held until exit)
         recovered = service.recover()
         for r in recovered:
             print(f"recovered interrupted session: {r}", file=sys.stderr)

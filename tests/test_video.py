@@ -338,7 +338,7 @@ class RouteCase(unittest.TestCase):
         self.service = Service(self.root)
         self.fake = RouteCase.FakeVideo()
         self.service.video = self.fake
-        self.server = web.bind_server(0, 8770)
+        self.server = web.bind_server(0, 8820)
         self.server.hub_origins = web.loopback_origins(8700)
         self.server.api = Api(self.service, {"id": "bios-automation", "version": "0.2.0"}, self.server)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

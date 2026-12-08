@@ -28,7 +28,7 @@ class WebCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.service = Service(self.root)
         self.service.recover()
-        self.server = web.bind_server(0, 8770)
+        self.server = web.bind_server(0, 8820)
         self.server.hub_origins = web.loopback_origins(8700)
         self.server.api = Api(self.service, MANIFEST, self.server)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

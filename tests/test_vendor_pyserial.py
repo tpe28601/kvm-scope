@@ -58,7 +58,7 @@ class ToolManifestTests(unittest.TestCase):
         self.assertEqual(self.manifest["specVersion"], 1)
         self.assertEqual(self.manifest["kind"], "tool")
         self.assertEqual(self.manifest["id"], "bios-automation")
-        self.assertEqual(self.manifest["web"]["defaultPort"], 8770)
+        self.assertEqual(self.manifest["web"]["defaultPort"], 8820)
         self.assertEqual(self.manifest["web"]["health"], "/api/health")
 
     def test_entries_are_repo_relative_and_slash(self):

@@ -415,6 +415,8 @@ class DaemonClient:
 
 
 class Server:
+    AUDIT_TYPE = "mcp.tool_call"
+
     def __init__(self, daemon):
         self.daemon = daemon
         self.initialized = False
@@ -470,7 +472,7 @@ class Server:
                          for k, v in args.items() if k in ("dut_id", "session_id", "task_id", "pattern", "kind")}}
         dut = args.get("dut_id") if isinstance(args.get("dut_id"), str) else GLOBAL_DUT_ID
         try:
-            self.daemon.call("POST", "/api/audit", {"dut_id": dut, "type": "mcp.tool_call", "data": data})
+            self.daemon.call("POST", "/api/audit", {"dut_id": dut, "type": self.AUDIT_TYPE, "data": data})
         except Exception:
             pass  # audit must never break or block a tool call
 

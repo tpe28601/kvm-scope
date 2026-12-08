@@ -27,12 +27,28 @@
 ## 快速開始
 
 ```bat
-Run-Service.bat        :: 起 Core Service daemon（headless，port 8770）
+Run-Service.bat        :: 起 Core Service daemon（headless，port 8820）
 Run-Web.bat            :: 同上並開瀏覽器
-Run-CLI.bat --help     :: CLI
+Run-CLI.bat tools     :: CLI：列出全部工具
 ```
 
-Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。
+Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。同一資料夾只能有一個 Core Service：已有一個在跑時，再啟動會回 `ALREADY_RUNNING`（exit 5）並告知現有網址，不會把執行中的收集標成中斷。
+
+## CLI
+
+CLI 與 MCP 共用同一組工具與參數檢查（daemon 沒跑時自動拉起），呼叫記入 Event Timeline（`cli.tool_call`）。
+
+```bat
+Run-CLI.bat tools                                    :: 列出工具與參數
+Run-CLI.bat status                                   :: Core Service 狀態
+Run-CLI.bat list_duts
+Run-CLI.bat tail_log session_id=<id> max_bytes=4096  :: key=value，值能解析成 JSON 就當 JSON
+Run-CLI.bat wait_for_log --args "{\"session_id\":\"<id>\",\"pattern\":\"Shell>\"}"
+Run-CLI.bat capture_frame --out shot.jpg
+Run-CLI.bat --json list_ports                        :: Dev-Toolbox JSON 格式
+```
+
+exit code：0 成功、1 失敗、3 參數錯誤、5 Core Service 起不來。CLI 同樣**沒有**開權限或關服務的指令。
 
 ## MCP
 

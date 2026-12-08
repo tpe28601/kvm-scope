@@ -67,7 +67,7 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 
 ## 疑難排解
 
-- daemon 起不來：先手動跑 `Run-Service.bat` 看錯誤（port 占用會自動改試 8771–8790）。
-- 確認 daemon：`GET http://127.0.0.1:8770/api/health`；實際 port 也可讀資料根目錄的 `listener.json`。
+- daemon 起不來：先手動跑 `Run-Service.bat` 看錯誤（port 占用會自動改試 8821–8840；同一資料夾已有 daemon 時會回 ALREADY_RUNNING 並告知網址）。
+- 確認 daemon：`GET http://127.0.0.1:8820/api/health`；實際 port 也可讀資料根目錄的 `listener.json`。
 - 停止 daemon：Web UI 關、或 `POST /api/shutdown`（帶 `X-Toolbox-Request: 1`）。
 - 資料目錄：`%LOCALAPPDATA%\DevToolbox\bios-automation`（`BIOS_AUTOMATION_DATA` 環境變數可覆寫）。

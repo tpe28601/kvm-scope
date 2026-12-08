@@ -19,7 +19,7 @@ from bios_automation.core.errors import ToolError
 EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
 # /api/audit only appends tool/UI provenance events, never arbitrary timeline
 # types: the append path is shared with the daemon's own capture events.
-AUDIT_TYPE_RE = re.compile(r"(?:mcp|ui)\.[a-z0-9_.]{1,40}")
+AUDIT_TYPE_RE = re.compile(r"(?:mcp|ui|cli)\.[a-z0-9_.]{1,40}")
 
 
 class HttpError(Exception):
@@ -370,7 +370,7 @@ class Api:
             audit_type = body_str(body, "type")
             if not AUDIT_TYPE_RE.fullmatch(audit_type):
                 raise HttpError(400, "INVALID_REQUEST",
-                                f"audit type 不合法：{audit_type[:64]!r}（僅限 mcp.*／ui.*）。")
+                                f"audit type 不合法：{audit_type[:64]!r}（僅限 mcp.*／ui.*／cli.*）。")
             data = body.get("data") if isinstance(body.get("data"), dict) else {}
             # The timeline is append-only shared state: cap one record so no
             # local caller can inflate it without bound.
