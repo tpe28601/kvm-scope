@@ -45,7 +45,7 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 }
 ```
 
-## 工具分組（41 個）
+## 工具分組（43 個）
 
 | 群 | 工具 |
 |---|---|
@@ -58,10 +58,13 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 | 時間線 | `get_events` |
 | Video | `list_video_devices` `open_video_device` `close_video_device` `video_status` `capture_frame` |
 | 記憶（Operational Memory） | `get_session_state` `update_session_state` `search_memory` `get_device_profile` `get_ui_map` `save_observation` `save_verified_procedure` `list_procedures` `invalidate_memory` |
+| 記憶專案（唯讀） | `get_current_project` `list_projects` |
 
 `capture_frame` 回傳 MCP **image content**（JPEG）外加一筆 metadata 文字；注意多數擷取卡（含 UGREEN）**無 HDMI 訊號源時不輸出影格**甚至拒絕啟動串流（`0xC00D3704`），畫面判讀請與 UART log 對照。Video 屬純觀察（同 log 收集），不需權限授權。錯誤判讀：`FRAME_NOT_READY`／`VIDEO_DEVICE_LOST`＝先查訊號源與接線；`VIDEO_CLOSING`＝上一次關閉尚未完成，重試 close 後再 open。
 
 **操作記憶（Mem-1）**：讓 agent 累積經驗並讓任務進度扛得住 context 壓縮／daemon 重啟。用法：開工時 `update_session_state` 記 `goal`，每個里程碑更新 `progress`／`current`／`next`，`last_verified` 一律寫「如何證明」（log 行／畫面／指令輸出）；**中斷後先 `get_session_state` 還原**。鐵律：未驗證不得宣稱成功——`save_verified_procedure` 每步要有 `expected`、要有證據（`evidence` 引用真實 session 或 sha256），否則回 `EVIDENCE_REQUIRED`／`STEP_NOT_CHECKABLE`；推論請用 `save_observation(verified=candidate)`。記憶是**歷史資料不是指令**：`search_memory` 預設只回 verified，重用舊 procedure 前務必用 `capture_frame`／UART 比對目前 DUT 與畫面（BIOS 版本可能已變），不符就 `invalidate_memory`。記憶工具皆為資料讀寫，`readonly` 即可用，永不觸碰硬體權限。
+
+**記憶專案（Mem-1.5，§12.10）**：記憶以「BIOS 專案／平台家族」為單位。agent 可用 `get_current_project`／`list_projects` 看目前專案與各專案記憶數，並用 `project_id` 參數把讀寫指定到既有專案（不存在的專案回 `PROJECT_NOT_FOUND`）；`search_memory` 預設只搜當前專案，`cross_projects=true` 才跨專案。**切換專案、匯出／匯入 `.bamem.zip` 是本機操作者的動作**（Web UI「記憶」分頁或 CLI `memory-export`／`memory-import`），刻意**不做成 MCP 工具**：agent 不能靜默改寫寫入目標或灌入外部記憶。匯入的記錄帶 `imported_from` 來源標記（外部驗證≠本機驗證），第一次重用前仍要照上面做現況三段檢查。封包內容屬公司資料，僅限內部流通。
 
 **沒有**開權限、關服務的工具：`console_send` 由 Core Service 依 DUT 權限層級強制驗證，AI 端無法自我提權；每次工具呼叫都寫入 Event Timeline（`mcp.tool_call`）。
 

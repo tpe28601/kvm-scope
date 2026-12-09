@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Mem-1.5（記憶專案＋匯出匯入，§12.10）
+
+- `core/memory.py` schema v2：新增 `projects` 表（id／name／platforms／note），八張記憶表與 `session_state` 一律帶 `project_id`（預設 `default`），內容表帶 `imported_from` 來源標記。v1 資料庫啟動時 `_migrate_to_v2`（PRAGMA 檢查＋ALTER，既有列由欄位 DEFAULT 落入 `default`，不重寫資料）；較新 schema 仍拒開。
+- 專案管理：`create_project`（id 限 `[A-Za-z0-9_-]{1,64}`）／`update_project`／`list_projects`（含各專案記憶數與 is_current）／`set_current_project`（存 meta）。八個記憶方法＋search 全部專案作用域：`project_id` 未给用當前專案，不存在的專案回 `PROJECT_NOT_FOUND`（404）；`search_memory(cross_projects=true)` 才跨專案；devices 以 device_key 為全域身分（轉接器不屬單一專案）。
+- 匯出匯入 `.bamem.zip`：`export_project`（manifest.json＋每檔 sha256＋memory/*.jsonl＋可選證據檔；預設不含 session_state，`procedures_only`／`verified_only` 可篩）；`import_package` 先驗格式／schema 代際／逐檔 sha256（損壞整包拒收、零殘留），單交易套用；衝突策略 keep-both（預設，重新發 id 並重映封包內引用）／overwrite／skip；冪等（同內容重複匯入全 skipped_same）；證據檔解包到 `memory/evidence/` 並改寫列 path；匯入的 active checkpoint 降為 paused（不搶本機任務）；列帶 `imported_from=import:<src>@<ts>`、source 改 `import:<src>`——外部驗證≠本機驗證，第一次重用仍須 §12.3 三段檢查（強制執行於 Mem-4）。
+- 權限邊界：MCP 新增 `get_current_project`／`list_projects`（41→43，唯讀）＋既有記憶工具加 `project_id`／`cross_projects` 參數；**切換／匯出／匯入刻意不做成 MCP 工具**——只开放給本機 Web UI 與 CLI，agent 不能靜默改寫寫入目標或灌入外部記憶。
+- HTTP：`/api/memory/projects[/current|/update|/use]`、`GET /api/memory/export`（Download zip）、`POST /api/memory/import`（base64，先 `dry_run` 預覽）；`/api/memory/import` 的 body 上限單獨放寬至 24 MB（其餘仍 1 MB，web.py `BIG_BODY_PATHS`）。
+- CLI：`--out pkg.zip memory-export [...]`／`--in pkg.zip memory-import [on_conflict=… dry_run=true project=…]`（選項放命令名前以相容舊版 argparse）；`DaemonClient.download()`（64 MB 上限）。
+- Web UI「記憶」分頁：專案下拉＋切換／新建／匯出／匯入（匯入先 dry-run 顯示將新增與衝突數再確認）、搜尋命中帶「匯入·外部驗證」標記、狀態列顯示目前專案。
+- 測試 241 項（新增 37：`tests/test_projects.py` 26——專案 CRUD／作用域、v1→v2 遷移、匯出封包結構、provenance、冪等、衝突三策略、tamper 整包拒收、dry-run、證據檔往返、session 降速、HTTP 契約與 body 上限；CLI 3——兩 daemon A→B 端到端；MCP 2——工具表與 agent 無提權面、project_id schema 驗證；Python 3.14／3.12 雙綠）。
+- 修正：匯入對 `session_state`（無 `imported_from` 欄）與 evidence overwrite（無 `source` 欄）不再產生壞 SQL；`PROJECT_NOT_FOUND` 對齊 404。
+- reviewer 審查（12 項）修正：
+  - **severe**：匯入證據檔名可含 `..\` 逃離 `memory/evidence/`（Windows 把反斜線當分隔符）→ 檔名先正規化取 basename 再強制 `[A-Za-z0-9._-]` 白名單＋resolve 雙重檢查，並補惡意封包測試（上跳路徑限縮目錄內、非法字元整包拒絕、零逃逸）。
+  - 匯出證據檔改**內容定址命名**（`evidence/<sha12>-<原名>`，manifest 帶 `orig`）：兩筆證據同名不同內容不再在 zip 內互相覆蓋（原本會無聲遺失一份）；匯入 repoint 改 sha256 優先、原名 fallback。
+  - 同一封包匯入**不同專案**＝在目標專案建獨立複本（原本同 id 直接被跳過，「把經驗複製到另一專案」做不到）；keep-both 後重匯同一包以 origin＋內容去重，不再累積並存垃圾列；dry-run 也計算證據 repoint，預覽計數與實際結果一致。
+  - `set_current_project`／`update_project` 補 `MEMORY_UNAVAILABLE` 503 入口檢查（DB 降級時不再噴 500）；manifest 的 `schema_version`／`exported_utc_ms` 非數字回 `PACKAGE_INVALID`（不再 500）；封包列违反表限制（IntegrityError）改判 `PACKAGE_INVALID` 400。
+  - zip 解壓大小上限（單檔 64 MB／總量 256 MB）：24 MB body 上限擋不住壓縮炸弹。
+  - `invalidate_memory` 加專案作用域：A 專案不能再失效 B 專案的記憶（跨專案需明示 `project_id`，MCP／HTTP 同步透傳）；`on_conflict=overwrite` 同理只改目標專案的列——同 id 列住在別專案時改為並存複本，不跨專案改寫。
+  - `status()` 計數改**目前專案**作用域（帶 `counts_scope` 標記），不再全域計數誤導 UI。
+  - 匯出補 `memory.exported` 審計事件（外帶公司資料行為）；dry-run 匯入改記 `memory.import_preview`（不再冒充寫入）。
+  - repo 內公司平台名清除（測試與 UI 範例改 `demo-board`／`DemoBoardPkg`）；UI 改名預填現有名稱與平台、留空＝清空；移除 `web_api` 函式內重複 `import base64`。
+- reviewer 二輪審查（0 severe／3 medium／6 light）全修：
+  - 解壓上限改**實際位元組**計數（`_zip_read` 分塊讀，central-directory `file_size` 可被捏造；單檔 64 MB／總量 256 MB／manifest 8 MB），並補 zip bomb 實測（65 MB 零組 deflate 封包被拒）。
+  - export 端證據檔名 sanitize（非白名單字元代換＋截斷，原名存 manifest `orig`）：含空白／中文檔名的自家封包不再被自家匯入端拒收（roundtrip 斷裂）。
+  - twin 去重改**內容雜湊索引**（每表每 origin 一次建索引）：移除 `LIMIT 50` 漏判，重複匯入 O(rows)。
+  - `exported_utc_ms` 非數字改拒（與 `schema_version` 一致）；manifest `files`／`project` 條目與 evidence 列 `path`／`sha256` 型別防護（非預期型別回 `PACKAGE_INVALID`，不再 500）。
+  - 證據檔名攔截 Windows 保留裝置名（`nul`／`com1`…）與尾點名稱；惡意檔名測試補反斜線、單獨 `..` 案例。
+  - UI `memRefresh` 先 `await memLoadProjects()`（改名 prompt 預填競態）。
+
 ### 審查修正（2026-12-08）
 
 - 新增 CLI `bios_automation/cli.py`（tool.json 與 Run-CLI.bat 原本指向不存在的檔案）：`tools`／`status`／`<工具名> key=value`／`--args JSON`／`--out`／`--json`，與 MCP 共用工具表與參數驗證；審計類型 `cli.tool_call`（/api/audit 放行 `cli.*`）。

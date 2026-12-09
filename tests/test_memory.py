@@ -24,7 +24,7 @@ from bios_automation.core.service import Service  # noqa: E402
 from bios_automation.core.storage import Storage  # noqa: E402
 from bios_automation.web_api import Api  # noqa: E402
 
-MANIFEST = {"id": "bios-automation", "version": "0.3.0"}
+MANIFEST = {"id": "bios-automation", "version": "0.4.0"}
 
 
 class ManagerCase(unittest.TestCase):

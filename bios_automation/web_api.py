@@ -7,6 +7,7 @@ an explicit operator click (POST /api/permission is the local grant path and
 is never exposed as an MCP tool).
 """
 
+import base64
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+from bios_automation import __version__ as TOOL_VERSION
 from bios_automation.core.errors import ToolError
 
 EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
@@ -231,10 +233,61 @@ class Api:
         # ----- operational memory (plan §12: data only, no permission surface) -----
         if method == "GET" and path == "/api/memory/status":
             return ok(self.service.memory_status())
+        if method == "GET" and path == "/api/memory/projects/current":
+            return ok(self.service.project_current())
+        if method == "GET" and path == "/api/memory/projects":
+            return ok(self.service.projects_list())
+        if method == "POST" and path == "/api/memory/projects":
+            if "platforms" in body and not isinstance(body["platforms"], list):
+                raise HttpError(400, "INVALID_REQUEST", "欄位 platforms 必須是陣列。")
+            return ok(self.service.project_create(
+                project_id=body_opt_str(body, "project_id"),
+                name=body_str(body, "name"), platforms=body.get("platforms"),
+                note=body.get("note", "")), 201)
+        if method == "POST" and path == "/api/memory/projects/update":
+            for field in ("name", "platforms", "note"):
+                if field not in body:
+                    continue
+                if field == "platforms" and not isinstance(body[field], list):
+                    raise HttpError(400, "INVALID_REQUEST", "欄位 platforms 必須是陣列。")
+                if field != "platforms" and not isinstance(body[field], str):
+                    raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 必須是字串。")
+            return ok(self.service.project_update(
+                body_str(body, "project_id"),
+                **{k: body[k] for k in ("name", "platforms", "note") if k in body}))
+        if method == "POST" and path == "/api/memory/projects/use":
+            # Local operator action only; never exposed over MCP (§12.10).
+            return ok(self.service.project_use(body_str(body, "project_id")))
+        if method == "GET" and path == "/api/memory/export":
+            # Download the .bamem.zip directly (manifest.json inside the package).
+            blob, manifest = self.service.memory_export(
+                project_id=query.get("project_id", [None])[0] or None,
+                verified_only=qs_int(query, "verified_only", 0) != 0,
+                procedures_only=qs_int(query, "procedures_only", 0) != 0,
+                include_session=qs_int(query, "include_session", 0) != 0,
+                include_evidence_files=qs_int(query, "include_evidence_files", 1) != 0,
+                tool_version=TOOL_VERSION)
+            name = "{}-{}.bamem.zip".format(
+                manifest["project"]["id"],
+                time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+            return 200, Download(blob, name, content_type="application/zip")
+        if method == "POST" and path == "/api/memory/import":
+            blob_b64 = body.get("package_base64")
+            if not isinstance(blob_b64, str) or not blob_b64:
+                raise HttpError(400, "INVALID_REQUEST", "需要欄位 package_base64（zip 封包）。")
+            try:
+                blob = base64.b64decode(blob_b64, validate=True)
+            except ValueError:
+                raise HttpError(400, "INVALID_REQUEST", "package_base64 不是合法的 base64。")
+            return ok(self.service.memory_import(
+                blob, on_conflict=body.get("on_conflict", "keep-both"),
+                dry_run=bool(body.get("dry_run")),
+                target_project=body_opt_str(body, "target_project")))
         if method == "GET" and path == "/api/memory/session":
             return ok(self.service.session_get(
                 dut_id=query.get("dut_id", [None])[0] or None,
-                task_id=query.get("task_id", [None])[0] or None))
+                task_id=query.get("task_id", [None])[0] or None,
+                project_id=query.get("project_id", [None])[0] or None))
         if method == "POST" and path == "/api/memory/session":
             # Same shape rules as the MCP schema (single contract across entrances).
             for field in ("progress", "next"):
@@ -249,7 +302,8 @@ class Api:
                 body_str(body, "dut_id"), task_id=body_opt_str(body, "task_id"),
                 goal=body_opt_str(body, "goal"), status=body_opt_str(body, "status"),
                 progress=body.get("progress"), current=body.get("current"),
-                next_step=body.get("next"), last_verified=last_verified))
+                next_step=body.get("next"), last_verified=last_verified,
+                project_id=body_opt_str(body, "project_id")))
         if method == "GET" and path == "/api/memory/search":
             kinds_raw = query.get("kinds", [""])[0]
             return ok(self.service.memory_search(
@@ -258,16 +312,20 @@ class Api:
                 platform=query.get("platform", [None])[0] or None,
                 bios_version=query.get("bios_version", [None])[0] or None,
                 verified_only=qs_int(query, "verified_only", 1) != 0,
-                limit=qs_int(query, "limit", 20)))
+                limit=qs_int(query, "limit", 20),
+                project_id=query.get("project_id", [None])[0] or None,
+                cross_projects=qs_int(query, "cross_projects", 0) != 0))
         if method == "GET" and path == "/api/memory/device":
             return ok(self.service.device_profile(
                 dut_id=query.get("dut_id", [None])[0] or None,
-                device_key=query.get("device_key", [None])[0] or None))
+                device_key=query.get("device_key", [None])[0] or None,
+                project_id=query.get("project_id", [None])[0] or None))
         if method == "GET" and path == "/api/memory/ui_map":
             return ok(self.service.ui_map(
                 platform=query.get("platform", [None])[0] or None,
                 bios_version=query.get("bios_version", [None])[0] or None,
-                depth=qs_int(query, "depth", 3)))
+                depth=qs_int(query, "depth", 3),
+                project_id=query.get("project_id", [None])[0] or None))
         if method == "POST" and path == "/api/memory/observation":
             for field in ("payload", "applies_when"):
                 if field in body and not isinstance(body[field], dict):
@@ -281,7 +339,8 @@ class Api:
                 evidence=evidence, dut_id=body_opt_str(body, "dut_id"),
                 platform=body_opt_str(body, "platform"),
                 bios_version=body_opt_str(body, "bios_version"),
-                verified=body.get("verified", "candidate")), 201)
+                verified=body.get("verified", "candidate"),
+                project_id=body_opt_str(body, "project_id")), 201)
         if method == "POST" and path == "/api/memory/procedure":
             for field in ("steps", "preconditions", "evidence"):
                 if field in body and not isinstance(body[field], list):
@@ -293,15 +352,18 @@ class Api:
                 applies_when=body.get("applies_when"), preconditions=body.get("preconditions"),
                 evidence=body.get("evidence"),
                 validation_method=body.get("validation_method", "retried"),
-                supersedes=body_opt_str(body, "supersedes")), 201)
+                supersedes=body_opt_str(body, "supersedes"),
+                project_id=body_opt_str(body, "project_id")), 201)
         if method == "GET" and path == "/api/memory/procedures":
             return ok(self.service.procedures_list(
                 platform=query.get("platform", [None])[0] or None,
                 status=query.get("status", [None])[0] or None,
-                verified_only=qs_int(query, "verified_only", 1) != 0))
+                verified_only=qs_int(query, "verified_only", 1) != 0,
+                project_id=query.get("project_id", [None])[0] or None))
         if method == "POST" and path == "/api/memory/invalidate":
-            return ok(self.service.memory_invalidate(body_str(body, "id"),
-                                                     body_str(body, "reason")))
+            return ok(self.service.memory_invalidate(
+                body_str(body, "id"), body_str(body, "reason"),
+                project_id=body_opt_str(body, "project_id")))
 
         # ----- analysis -----
         if method == "GET" and path == "/api/log/tail":

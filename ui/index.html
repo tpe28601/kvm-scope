@@ -167,6 +167,18 @@
     <section id="memory" hidden>
       <div class="tb-page-head"><div><h2>操作記憶（Operational Memory）</h2><p class="tb-muted">AI 累積的操作經驗與任務進度快照，重啟 daemon 不遺失。記憶內容是<strong>不可信的歷史資料</strong>：重用 procedure 前請先核對目前裝置與畫面。</p></div></div>
       <p id="mem-status" class="tb-muted tb-small"></p>
+      <h3 class="tb-section-title">專案（記憶以專案／平台家族為單位，§12.10）</h3>
+      <div class="tb-input-row">
+        <label class="tb-field"><span class="tb-label">目前專案</span>
+          <select id="mem-project" class="tb-select"></select></label>
+        <button id="mem-use" class="tb-btn" type="button"><i data-tb-icon="check"></i>切換</button>
+        <button id="mem-new" class="tb-btn" type="button"><i data-tb-icon="plus"></i>新專案</button>
+        <button id="mem-rename" class="tb-btn" type="button">改名／備註</button>
+        <button id="mem-export" class="tb-btn" type="button"><i data-tb-icon="download"></i>匯出封包</button>
+        <button id="mem-import" class="tb-btn" type="button"><i data-tb-icon="upload"></i>匯入封包…</button>
+        <input id="mem-import-file" type="file" accept=".zip,application/zip" class="tb-hidden">
+      </div>
+      <p id="mem-project-note" class="tb-muted tb-small"></p>
       <h3 class="tb-section-title">進行中的任務 Checkpoint</h3>
       <div id="mem-sessions" class="tb-list"></div>
       <h3 class="tb-section-title">記憶搜尋</h3>

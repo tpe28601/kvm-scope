@@ -149,7 +149,8 @@ class McpProtocolTests(unittest.TestCase):
                          "video_status", "capture_frame",
                          "get_session_state", "update_session_state", "search_memory",
                          "get_device_profile", "get_ui_map", "save_observation",
-                         "save_verified_procedure", "list_procedures", "invalidate_memory"):
+                         "save_verified_procedure", "list_procedures", "invalidate_memory",
+                          "get_current_project", "list_projects"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):
@@ -245,6 +246,28 @@ class McpProtocolTests(unittest.TestCase):
         resp = self.mcp.rpc("tools/call", {"name": "get_session_state", "arguments":
                                            {"task_id": "bad id/../x"}})
         self.assertTrue(resp["result"]["isError"])
+
+    def test_11_memory_projects_read_only_for_agents(self):
+        is_err, res = self.mcp.call("get_current_project")
+        self.assertFalse(is_err, res)
+        self.assertEqual(res["project"]["id"], "default")
+        is_err, res = self.mcp.call("list_projects")
+        self.assertFalse(is_err, res)
+        self.assertTrue(any(p["id"] == "default" and p["is_current"]
+                            for p in res["projects"]))
+        # 切換／匯入匯出不是 MCP 工具（§12.10：本機操作者動作）
+        names = {t["name"] for t in self.mcp.rpc("tools/list")["result"]["tools"]}
+        self.assertFalse(names & {"set_current_project", "create_project",
+                                  "memory_export", "memory_import", "import_package"})
+        # project_id 過 schema；不存在的專案由 daemon 明確拒絕
+        resp = self.mcp.rpc("tools/call", {"name": "search_memory", "arguments":
+                                           {"query": "x", "project_id": "bad id!"}})
+        self.assertTrue(resp["result"]["isError"])
+        self.assertEqual(json.loads(resp["result"]["content"][0]["text"])["code"],
+                         "INVALID_ARGUMENTS")
+        is_err, payload = self.mcp.call("get_session_state", {"project_id": "ghost"})
+        self.assertTrue(is_err)
+        self.assertEqual(payload["code"], "PROJECT_NOT_FOUND")
 
 
 class McpWaitTaskTests(unittest.TestCase):

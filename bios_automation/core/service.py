@@ -206,14 +206,61 @@ class Service:
     def memory_status(self):
         return self.memory.status()
 
-    def session_get(self, dut_id=None, task_id=None):
-        return self.memory.get_session_state(dut_id=dut_id, task_id=task_id)
+    # ----- projects (Mem-1.5, plan §12.10): local operator management ------
+    def projects_list(self):
+        return self.memory.list_projects()
+
+    def project_current(self):
+        return self.memory.get_current_project()
+
+    def project_create(self, **kw):
+        result = self.memory.create_project(**kw)
+        self.storage.append_event("mcp", "memory.project_created", {"id": result["id"]})
+        return result
+
+    def project_update(self, project_id, **kw):
+        result = self.memory.update_project(project_id, **kw)
+        self.storage.append_event("mcp", "memory.project_updated", {"id": result["id"]})
+        return result
+
+    def project_use(self, project_id):
+        result = self.memory.set_current_project(project_id)
+        self.storage.append_event("mcp", "memory.project_switched", result)
+        return result
+
+    def memory_export(self, **kw):
+        # Returns (zip bytes, manifest). Export carries whole-project memory
+        # (company data leaving the bench) → audit it like import does.
+        blob, manifest = self.memory.export_project(**kw)
+        self.storage.append_event("mcp", "memory.exported", {
+            "project": (manifest.get("project") or {}).get("id"),
+            "options": manifest.get("options"),
+            "files": len(manifest.get("files") or {}),
+            "bytes": len(blob)})
+        return blob, manifest
+
+    def memory_import(self, blob, **kw):
+        result = self.memory.import_package(blob, **kw)
+        # A real import changes shared memory: record it (without the blob).
+        # A dry-run preview only reads → separate event type so the timeline
+        # does not imply a write that never happened.
+        event = "memory.import_preview" if result.get("dry_run") else "memory.imported"
+        self.storage.append_event("mcp", event,
+                                  {k: v for k, v in result.items() if k != "conflicts"}
+                                  | {"conflict_count": len(result.get("conflicts", []))})
+        return result
+
+    def session_get(self, dut_id=None, task_id=None, project_id=None):
+        return self.memory.get_session_state(dut_id=dut_id, task_id=task_id,
+                                             project_id=project_id)
 
     def session_update(self, dut_id, task_id=None, goal=None, status=None,
-                       progress=None, current=None, next_step=None, last_verified=None):
+                       progress=None, current=None, next_step=None, last_verified=None,
+                       project_id=None):
         result = self.memory.update_session_state(
             dut_id, task_id=task_id, goal=goal, status=status, progress=progress,
-            current=current, next_step=next_step, last_verified=last_verified)
+            current=current, next_step=next_step, last_verified=last_verified,
+            project_id=project_id)
         self.storage.append_event(dut_id, "memory.session_update",
                                   {"task_id": result["task_id"], "status": result["status"]})
         return result
@@ -240,8 +287,8 @@ class Service:
     def procedures_list(self, **kw):
         return self.memory.list_procedures(**kw)
 
-    def memory_invalidate(self, memory_id, reason):
-        result = self.memory.invalidate_memory(memory_id, reason)
+    def memory_invalidate(self, memory_id, reason, project_id=None):
+        result = self.memory.invalidate_memory(memory_id, reason, project_id=project_id)
         self.storage.append_event("mcp", "memory.invalidated",
                                   {"id": result["id"], "reason": result["reason"][:200]})
         return result

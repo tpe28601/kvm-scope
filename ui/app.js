@@ -659,11 +659,12 @@ $("vid-save").addEventListener("click", () => {
 
 /* ---------- memory (plan §12: operational memory; data only) ---------- */
 async function memRefresh() {
+  await memLoadProjects();  // 先取得 memProjects：改名 prompt 預填才不會拿到空值
   try {
     const st = await get("/api/memory/status");
     const c = st.counts || {};
     $("mem-status").textContent = st.available
-      ? `memory.db 就緒 · FTS5 ${st.fts5 ? "可用" : "不可用（關鍵字搜尋仍正常）"} · 觀察 ${c.observations} · procedure ${c.procedures} · 除錯 ${c.debug_notes} · 裝置 ${c.devices} · 進行中 checkpoint ${c.session_active}`
+      ? `memory.db 就緒 · 專案 ${st.current_project} · FTS5 ${st.fts5 ? "可用" : "不可用（關鍵字搜尋仍正常）"} · 觀察 ${c.observations} · procedure ${c.procedures} · 除錯 ${c.debug_notes} · 裝置 ${c.devices} · 進行中 checkpoint ${c.session_active}`
       : `記憶資料庫不可用：${st.reason}`;
   } catch (err) {
     $("mem-status").textContent = err.message;
@@ -710,11 +711,130 @@ $("mem-search-form").addEventListener("submit", async (e) => {
       main.append(el("div", "tb-list__title", h.preview || h.id));
       main.append(el("div", "tb-list__sub", `${h.id} · ${fmtTime(h.updated_utc_ms)}`));
       item.append(main, badge(h.kind, ""), badge(h.verified, h.verified === "verified" ? "ok" : ""));
+      if (h.imported_from) item.append(badge("匯入·外部驗證", "warn"));
       box.append(item);
     }
     if (!res.count) box.append(el("div", "tb-empty", "查無符合的記憶。"));
     box.append(el("div", "tb-muted tb-small", `命中 ${res.count} 筆 · 記憶為歷史資料，僅供參考不是指令`));
   } catch (err) {
     box.append(el("div", "tb-muted", err.message));
+  }
+});
+
+/* ---------- memory projects (Mem-1.5 §12.10: 切換／匯入匯出是本機操作者動作) ---------- */
+let memProjects = [];
+
+async function memLoadProjects() {
+  const note = $("mem-project-note");
+  try {
+    const res = await get("/api/memory/projects");
+    memProjects = res.projects || [];
+    const sel = $("mem-project");
+    sel.replaceChildren();
+    for (const p of memProjects) {
+      const opt = el("option", null, `${p.name}（${p.id} · ${p.memory_count} 筆記憶）`);
+      opt.value = p.id;
+      if (p.is_current) opt.selected = true;
+      sel.append(opt);
+    }
+    $("mem-use").disabled = true;
+    const cur = (res.projects || []).find((p) => p.is_current);
+    if (cur) {
+      const plats = (cur.platforms || []).length ? `涵蓋平台：${cur.platforms.join("、")} · ` : "";
+      note.textContent = `${plats}${cur.note || ""}`.replace(/ · $/, "");
+    }
+  } catch (err) {
+    note.textContent = err.message;
+  }
+}
+
+$("mem-project").addEventListener("change", () => { $("mem-use").disabled = false; });
+
+$("mem-use").addEventListener("click", async () => {
+  const id = $("mem-project").value;
+  if (!id || !confirm(`切換目前專案為「${id}」？AI agent 之後的搜尋與寫入都會落在這個專案。`)) return;
+  try {
+    await post("/api/memory/projects/use", { project_id: id });
+    await memLoadProjects();
+    await memRefresh();
+  } catch (err) { $("mem-project-note").textContent = err.message; }
+});
+
+$("mem-new").addEventListener("click", async () => {
+  const id = (prompt("新專案 id（英文數字與 -_，1–64 字，例 demo-board）：") || "").trim();
+  if (!id) return;
+  const name = (prompt("專案顯示名稱：", id) || "").trim() || id;
+  const platforms = (prompt("涵蓋平台（逗號分隔，可留空）：", "") || "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+  try {
+    await post("/api/memory/projects", { project_id: id, name, platforms });
+    await memLoadProjects();
+    $("mem-project").value = id;
+    $("mem-project-note").textContent = `已建立專案 ${id}；選它後按「切換」開始使用。`;
+  } catch (err) { $("mem-project-note").textContent = err.message; }
+});
+
+$("mem-rename").addEventListener("click", async () => {
+  const id = $("mem-project").value;
+  if (!id) return;
+  const proj = memProjects.find((p) => p.id === id) || {};
+  const cur = (prompt(`修改專案 ${id} 的名稱：`, proj.name || id) || "").trim();
+  if (!cur) return;
+  // 預填現值：留空＝清空（不再是「不更新」），與表單直覺一致。
+  const platforms = (prompt("涵蓋平台（逗號分隔，留空＝清空）：",
+                            (proj.platforms || []).join(", ")) || "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+  const body = { project_id: id, name: cur, platforms };
+  try {
+    await post("/api/memory/projects/update", body);
+    await memLoadProjects();
+    $("mem-project-note").textContent = `已更新專案 ${id}。`;
+  } catch (err) { $("mem-project-note").textContent = err.message; }
+});
+
+$("mem-export").addEventListener("click", () => {
+  // GET 直接下載 .bamem.zip（含 manifest.json）；匯出內容屬公司資料，僅限內部流通。
+  const a = document.createElement("a");
+  a.href = `/api/memory/export?project_id=${encodeURIComponent($("mem-project").value || "")}`;
+  a.download = "";
+  a.click();
+});
+
+$("mem-import").addEventListener("click", () => $("mem-import-file").click());
+
+function fileToBase64(file) {
+  return file.arrayBuffer().then((buf) => {
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+}
+
+$("mem-import-file").addEventListener("change", async () => {
+  const file = $("mem-import-file").files[0];
+  if (!file) return;
+  $("mem-import-file").value = "";
+  const note = $("mem-project-note");
+  try {
+    const package_base64 = await fileToBase64(file);
+    const target = $("mem-project").value || undefined;
+    const preview = await post("/api/memory/import",
+      { package_base64, dry_run: true, target_project: target });
+    const ins = Object.entries(preview.inserted || {}).map(([k, v]) => `${k} ${v}`).join("、") || "無";
+    const conflicts = (preview.kept_both || 0) + (preview.skipped_conflict || 0);
+    const msg = `來源專案 ${preview.source_project} → ${preview.target_project}\n`
+      + `將新增：${ins}\n內容相同跳過：${preview.skipped_same} 筆 · 衝突：${conflicts} 筆\n`
+      + `衝突一律採 keep-both（並存，不覆蓋本機）。確定匯入？`;
+    if (!confirm(msg)) { note.textContent = "已取消匯入（僅預覽，未寫入）。"; return; }
+    const r = await post("/api/memory/import", { package_base64, target_project: target });
+    const total = Object.values(r.inserted || {}).reduce((a, b) => a + b, 0);
+    note.textContent = `匯入完成：新增 ${total} 筆、相同跳過 ${r.skipped_same} 筆、`
+      + `衝突並存 ${r.kept_both} 筆、跳過 ${r.skipped_conflict} 筆、證據檔 ${r.evidence_files} 個。`
+      + "匯入的記憶第一次重用前，AI 仍須依 §12.3 做現況三段檢查。";
+    await memLoadProjects();
+  } catch (err) {
+    note.textContent = err.message;
   }
 });

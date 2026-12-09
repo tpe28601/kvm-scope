@@ -126,5 +126,61 @@ class CliTests(unittest.TestCase):
         self.assertIn("INVALID_ARGUMENTS", err)
 
 
+class CliMemoryPackageTests(unittest.TestCase):
+    """CLI .bamem.zip 匯出匯入：A 機匯出 → B 機匯入（兩個 daemon、兩個資料夾）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root_a = tempfile.mkdtemp(prefix="ba-cli-exp-")
+        cls.root_b = tempfile.mkdtemp(prefix="ba-cli-imp-")
+        cls.pkg = Path(cls.root_a) / "export.bamem.zip"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutdown(cls.root_a)
+        shutdown(cls.root_b)
+        shutil.rmtree(cls.root_a, ignore_errors=True)
+        shutil.rmtree(cls.root_b, ignore_errors=True)
+
+    def test_0_export_then_import_between_machines(self):
+        code, out, err = run_cli(self.root_a, "--json", "save_observation",
+                                 "kind=debug", "summary=CLI封包 CLI1")
+        self.assertEqual(code, 0, err)
+        code, out, err = run_cli(self.root_a, "--json", "memory-export",
+                                 "--out", str(self.pkg))
+        self.assertEqual(code, 0, err)
+        doc = json.loads(out)
+        self.assertTrue(doc["ok"])
+        self.assertTrue(self.pkg.exists())
+        head = self.pkg.read_bytes()[:2]
+        self.assertEqual(head, b"PK")
+
+        code, out, _ = run_cli(self.root_b, "--json", "memory-import",
+                               "--in", str(self.pkg))
+        self.assertEqual(code, 0, out)
+        result = json.loads(out)["result"]
+        self.assertEqual(result["inserted"].get("observations"), 1)
+        self.assertTrue(result["source_project"])
+        code, out, _ = run_cli(self.root_b, "--json", "search_memory",
+                               "query=CLI1", "verified_only=false")
+        self.assertEqual(code, 0, out)
+        hits = json.loads(out)["result"]["hits"]
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(hits[0]["imported_from"].startswith("import:"))
+
+    def test_import_requires_in_file(self):
+        code, out, _ = run_cli(self.root_b, "--json", "memory-import")
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads(out)["error"]["code"], "BAD_ARGS")
+
+    def test_export_unknown_project_fails(self):
+        # 選項放在命令名前（3.12 argparse 不支援命令後 option 再接 key=value）
+        code, out, _ = run_cli(self.root_a, "--json",
+                               "--out", str(Path(self.root_a) / "x.zip"),
+                               "memory-export", "project_id=ghost")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["error"]["code"], "PROJECT_NOT_FOUND")
+
+
 if __name__ == "__main__":
     unittest.main()

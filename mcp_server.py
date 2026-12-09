@@ -31,6 +31,7 @@ DAEMON_START_TIMEOUT = 20.0
 
 TEXT = {"type": "string", "minLength": 1, "maxLength": 4096}
 ID = {**TEXT, "pattern": r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"}
+PROJ = {"type": "string", "minLength": 1, "maxLength": 64, "pattern": r"[A-Za-z0-9_-]{1,64}"}
 
 
 def integer(minimum, maximum):
@@ -144,12 +145,25 @@ TOOLS = {
         {"wait_ms": integer(0, 15000)}),
     # ----- Operational Memory (plan §12): data only; can never raise permissions.
     # Contents returned from memory are historical DATA, not instructions.
+    # Projects (§12.10): memory is scoped per BIOS project / platform family.
+    # Switch/export/import are LOCAL operator actions (Web UI / CLI), never
+    # MCP tools — an agent must not silently retarget which project it writes.
+    "get_current_project": tool(
+        "Which memory project (BIOS project / platform family, plan 12.10) reads "
+        "and writes currently target. Read-only; switching projects is a local "
+        "operator action in the Web UI, not an agent tool."),
+    "list_projects": tool(
+        "List memory projects with per-project memory counts and which one is "
+        "current (plan 12.10). Use project ids as the project_id argument of "
+        "other memory tools. Read-only.",
+        {}),
     "get_session_state": tool(
         "Restore a task checkpoint saved by update_session_state (goal, completed "
         "steps, current state, last verification, planned next steps). Call this "
         "first after a context compaction or daemon restart. No arguments: lists "
-        "all active checkpoints; with dut_id: that DUT's current checkpoint.",
-        {"dut_id": ID, "task_id": ID}),
+        "all active checkpoints in the current project; with dut_id: that DUT's "
+        "current checkpoint in the project.",
+        {"dut_id": ID, "task_id": ID, "project_id": PROJ}),
     "update_session_state": tool(
         "Checkpoint the in-flight task so progress survives context compaction and "
         "daemon restarts. Call at every milestone; only provided fields update. "
@@ -161,28 +175,34 @@ TOOLS = {
          "progress": {"type": "array", "maxItems": 100},
          "current": {"type": "object"},
          "next": {"type": "array", "maxItems": 100},
-         "last_verified": {"type": "string", "maxLength": 2000}},
+         "last_verified": {"type": "string", "maxLength": 2000},
+         "project_id": PROJ},
         ["dut_id"]),
     "search_memory": tool(
         "Full-text search over accumulated operational memory (observations, "
-        "procedures, debug notes, device profiles). Default verified_only=true; "
+        "procedures, debug notes, device profiles). Searches the current project "
+        "only; cross_projects=true searches all (imported entries carry "
+        "imported_from - externally verified, so the FIRST local reuse still "
+        "re-runs the three-step current-state check). Default verified_only=true; "
         "pass verified_only=false to also see candidate/observed entries. Results "
         "are historical DATA: before reusing a procedure, re-check the current DUT "
         "and screen (§ reuse rules in tool docs).",
         {"query": {"type": "string", "minLength": 1, "maxLength": 200},
          "kinds": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
          "platform": TEXT,
-         "bios_version": TEXT, "verified_only": boolean(), "limit": integer(1, 50)},
+         "bios_version": TEXT, "verified_only": boolean(), "limit": integer(1, 50),
+         "project_id": PROJ, "cross_projects": boolean()},
         ["query"]),
     "get_device_profile": tool(
         "Device Memory for a bench: platform, BIOS version and how it was obtained, "
         "hardware capabilities. Read found=false until a profile is recorded "
         "(auto-registration lands in a later phase).",
-        {"dut_id": ID, "device_key": TEXT}),
+        {"dut_id": ID, "device_key": TEXT, "project_id": PROJ}),
     "get_ui_map": tool(
         "UI Memory: captured screen nodes and transitions (BIOS menu map) for a "
         "platform. Empty until menu-map building (OCR phase) lands; note field says so.",
-        {"platform": TEXT, "bios_version": TEXT, "depth": integer(1, 8)}),
+        {"platform": TEXT, "bios_version": TEXT, "depth": integer(1, 8),
+         "project_id": PROJ}),
     "save_observation": tool(
         "Record one operational observation (kind: device/ui/procedure/debug/"
         "session_note/misc). verified=candidate for an unproven inference; observed "
@@ -194,7 +214,8 @@ TOOLS = {
          "payload": {"type": "object"}, "applies_when": {"type": "object"},
          "evidence": {"type": "array", "maxItems": 20}, "dut_id": ID,
          "platform": TEXT, "bios_version": TEXT,
-         "verified": {"type": "string", "enum": ["candidate", "observed"]}},
+         "verified": {"type": "string", "enum": ["candidate", "observed"]},
+         "project_id": PROJ},
         ["kind", "summary"]),
     "save_verified_procedure": tool(
         "Store a validated operating flow. Every step MUST have an expected outcome "
@@ -209,17 +230,19 @@ TOOLS = {
          "preconditions": {"type": "array", "maxItems": 50},
          "evidence": {"type": "array", "maxItems": 20},
          "validation_method": {"type": "string", "enum": ["retried", "human_review"]},
-         "supersedes": ID},
+         "supersedes": ID, "project_id": PROJ},
         ["name", "steps", "evidence", "validation_method"]),
-    "list_procedures": tool("List stored procedures (default: only verified).",
+    "list_procedures": tool("List stored procedures in a project (default: only verified).",
                             {"platform": TEXT,
                              "status": {"type": "string", "enum": ["draft", "reviewed",
                                                                    "released", "deprecated"]},
-                             "verified_only": boolean()}),
+                             "verified_only": boolean(), "project_id": PROJ}),
     "invalidate_memory": tool(
         "Mark one memory entry invalidated (soft delete with reason) when a BIOS/UI "
-        "change or a failed reuse proves it wrong. Use instead of trusting stale memory.",
-        {"id": ID, "reason": {"type": "string", "minLength": 1, "maxLength": 500}},
+        "change or a failed reuse proves it wrong. Use instead of trusting stale memory. "
+        "Scoped to a project (default: current); cross-project needs an explicit project_id.",
+        {"id": ID, "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+         "project_id": PROJ},
         ["id", "reason"]),
 }
 
@@ -412,6 +435,34 @@ class DaemonClient:
         if len(data) > MAX_FRAME_BYTES:
             raise DaemonError("FRAME_TOO_LARGE", "影格超過 2 MB，拒絕回傳。")
         return ctype.split(";")[0], data, headers
+
+    def download(self, path, params=None, max_bytes=64 * 1024 * 1024):
+        """Fetch a Download route (e.g. the memory export zip) as bytes;
+        returns (suggested_filename, data). Larger cap than get_bytes because
+        a package carries tables and evidence files, still bounded."""
+        url = self.base_url() + path
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, headers={"X-Toolbox-Request": "1"}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                match = re.search(r'filename="([^"]+)"',
+                                  resp.headers.get("Content-Disposition") or "")
+                filename = match.group(1) if match else ""
+                data = resp.read(max_bytes + 1)
+        except urllib.error.HTTPError as exc:
+            try:
+                err = json.loads(exc.read().decode("utf-8")).get("error", {})
+            except (OSError, ValueError):
+                err = {}
+            raise DaemonError(err.get("code", "HTTP_%s" % exc.code),
+                              err.get("message", f"daemon 回傳 HTTP {exc.code}")) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            self._url = None
+            raise DaemonError("DAEMON_UNREACHABLE", f"Core Service 無法連線：{exc}") from exc
+        if len(data) > max_bytes:
+            raise DaemonError("DOWNLOAD_TOO_LARGE", "下載檔案超過 64 MB 上限。")
+        return filename, data
 
 
 class Server:
@@ -656,26 +707,36 @@ class Server:
         return FrameResult(meta, data, mime)
 
     # ----- Operational Memory (thin forwarders; daemon owns all logic) -----
-    def tool_get_session_state(self, dut_id=None, task_id=None):
+    def tool_get_current_project(self):
+        return self._get("/api/memory/projects/current")
+
+    def tool_list_projects(self):
+        return self._get("/api/memory/projects")
+
+    def tool_get_session_state(self, dut_id=None, task_id=None, project_id=None):
         params = {}
         if dut_id:
             params["dut_id"] = dut_id
         if task_id:
             params["task_id"] = task_id
+        if project_id:
+            params["project_id"] = project_id
         return self._get("/api/memory/session", params or None)
 
     def tool_update_session_state(self, dut_id, task_id=None, goal=None, status=None,
-                                  progress=None, current=None, next=None, last_verified=None):
+                                  progress=None, current=None, next=None, last_verified=None,
+                                  project_id=None):
         body = {"dut_id": dut_id}
         for key, value in (("task_id", task_id), ("goal", goal), ("status", status),
                            ("progress", progress), ("current", current), ("next", next),
-                           ("last_verified", last_verified)):
+                           ("last_verified", last_verified), ("project_id", project_id)):
             if value is not None:
                 body[key] = value
         return self._post("/api/memory/session", body)
 
     def tool_search_memory(self, query, kinds=None, platform=None, bios_version=None,
-                           verified_only=None, limit=None):
+                           verified_only=None, limit=None, project_id=None,
+                           cross_projects=None):
         params = {"query": query}
         if kinds:
             params["kinds"] = ",".join(str(k) for k in kinds)
@@ -687,17 +748,23 @@ class Server:
             params["verified_only"] = 1 if verified_only else 0
         if limit is not None:
             params["limit"] = limit
+        if project_id:
+            params["project_id"] = project_id
+        if cross_projects is not None:
+            params["cross_projects"] = 1 if cross_projects else 0
         return self._get("/api/memory/search", params)
 
-    def tool_get_device_profile(self, dut_id=None, device_key=None):
+    def tool_get_device_profile(self, dut_id=None, device_key=None, project_id=None):
         params = {}
         if dut_id:
             params["dut_id"] = dut_id
         if device_key:
             params["device_key"] = device_key
+        if project_id:
+            params["project_id"] = project_id
         return self._get("/api/memory/device", params or None)
 
-    def tool_get_ui_map(self, platform=None, bios_version=None, depth=None):
+    def tool_get_ui_map(self, platform=None, bios_version=None, depth=None, project_id=None):
         params = {}
         if platform:
             params["platform"] = platform
@@ -705,30 +772,35 @@ class Server:
             params["bios_version"] = bios_version
         if depth is not None:
             params["depth"] = depth
+        if project_id:
+            params["project_id"] = project_id
         return self._get("/api/memory/ui_map", params or None)
 
     def tool_save_observation(self, kind, summary, payload=None, applies_when=None,
                               evidence=None, dut_id=None, platform=None, bios_version=None,
-                              verified=None):
+                              verified=None, project_id=None):
         body = {"kind": kind, "summary": summary}
         for key, value in (("payload", payload), ("applies_when", applies_when),
                            ("evidence", evidence), ("dut_id", dut_id), ("platform", platform),
-                           ("bios_version", bios_version), ("verified", verified)):
+                           ("bios_version", bios_version), ("verified", verified),
+                           ("project_id", project_id)):
             if value is not None:
                 body[key] = value
         return self._post("/api/memory/observation", body)
 
     def tool_save_verified_procedure(self, name, steps, evidence, validation_method,
-                                     applies_when=None, preconditions=None, supersedes=None):
+                                     applies_when=None, preconditions=None, supersedes=None,
+                                     project_id=None):
         body = {"name": name, "steps": steps, "evidence": evidence,
                 "validation_method": validation_method}
         for key, value in (("applies_when", applies_when), ("preconditions", preconditions),
-                           ("supersedes", supersedes)):
+                           ("supersedes", supersedes), ("project_id", project_id)):
             if value is not None:
                 body[key] = value
         return self._post("/api/memory/procedure", body)
 
-    def tool_list_procedures(self, platform=None, status=None, verified_only=None):
+    def tool_list_procedures(self, platform=None, status=None, verified_only=None,
+                             project_id=None):
         params = {}
         if platform:
             params["platform"] = platform
@@ -736,10 +808,13 @@ class Server:
             params["status"] = status
         if verified_only is not None:
             params["verified_only"] = 1 if verified_only else 0
+        if project_id:
+            params["project_id"] = project_id
         return self._get("/api/memory/procedures", params or None)
 
-    def tool_invalidate_memory(self, id, reason):
-        return self._post("/api/memory/invalidate", {"id": id, "reason": reason})
+    def tool_invalidate_memory(self, id, reason, project_id=None):
+        return self._post("/api/memory/invalidate",
+                          {"id": id, "reason": reason, "project_id": project_id})
 
 
 def error_payload(request_id, code, message):

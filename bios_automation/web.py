@@ -35,6 +35,9 @@ from bios_automation.paths import ToolError, acquire_instance_lock, read_json, w
 from bios_automation.web_api import Api, Download, HttpError
 
 MAX_BODY = 1024 * 1024
+# Memory package import (§12.10) is the one route that legitimately carries a
+# file: a .bamem.zip base64-encoded in JSON. Only this path gets the larger cap.
+BIG_BODY_PATHS = {"/api/memory/import": 24 * 1024 * 1024}
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_FILES = {
     "/": ("index.html", "text/html"),
@@ -151,18 +154,23 @@ class Handler(BaseHTTPRequestHandler):
         if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
             raise HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type 必須是 application/json。")
 
-    @staticmethod
-    def validate_size(size):
+    def body_limit(self):
+        return BIG_BODY_PATHS.get(self.path.partition("?")[0], MAX_BODY)
+
+    def validate_size(self, size):
+        limit = self.body_limit()
         if size is None:
             raise HttpError(400, "INVALID_BODY_LENGTH", "需要有效的 Content-Length。")
-        if size > MAX_BODY:
-            raise HttpError(413, "PAYLOAD_TOO_LARGE", "請求內容上限為 1 MB。")
+        if size > limit:
+            raise HttpError(413, "PAYLOAD_TOO_LARGE",
+                            f"請求內容上限為 {limit // (1024 * 1024)} MB。")
 
     def read_body(self):
         size = self.body_size()
+        limit = self.body_limit()
         # Drain a bounded body before rejecting it. Closing with unread input
         # can reset the Windows socket before the client receives the 403.
-        raw = self.rfile.read(size) if size is not None and size <= MAX_BODY else b""
+        raw = self.rfile.read(size) if size is not None and size <= limit else b""
         self.body_read = len(raw) == size
         self.validate_host()
         self.validate_write()
@@ -177,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def drain_rejected_body(self):
         size = self.body_size()
-        if size is None or not 0 < size <= MAX_BODY + 64 * 1024:
+        if size is None or not 0 < size <= self.body_limit() + 64 * 1024:
             return False
         remaining = size
         try:
