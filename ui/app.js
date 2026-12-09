@@ -38,7 +38,8 @@ function badge(text, kind) {
 /* ---------- hash routing ---------- */
 const SECTIONS = ["overview", "log", "console", "duts", "activity", "video", "memory", "reserved"];
 function route() {
-  const name = location.hash.replace("#", "") || "overview";
+  let name = location.hash.replace("#", "") || "overview";
+  if (!SECTIONS.includes(name)) name = "overview";  // 打錯連結不再白屏（如 #dut ≠ #duts）
   for (const s of SECTIONS) $(s).hidden = s !== name;
   document.querySelectorAll(".tb-tab").forEach((a) =>
     a.classList.toggle("tb-tab--active", a.getAttribute("href") === "#" + name));

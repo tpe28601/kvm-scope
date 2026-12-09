@@ -30,6 +30,27 @@
 .tb-toolbar { padding-left: 0; padding-right: 0; }
 #log-banner { margin-bottom: 8px; }
 
+/* 空選單不再塌成一個小方塊（如 log 尚無 session 時的 Session 下拉）。 */
+.tb-select { min-width: 150px; }
+
+/* 取代 inline style 屬性（自家 CSP style-src 'self' 會擋 inline style）。 */
+.ba-mt-8 { margin-top: 8px; }
+
+/* 空清單／空檢視的提示：內容由 JS 填入後 :empty 自動失效。 */
+[data-empty]:empty::after {
+  content: attr(data-empty);
+  display: block;
+  color: var(--tb-muted);
+  font-size: 0.85rem;
+  padding: 10px 4px;
+}
+
+/* Console 頁：檢視高度收進視口，送出欄不再被推到必須捲動才看得到。 */
+#con-view { height: clamp(220px, calc(100vh - 330px), 52vh); }
+
+/* 預留模組：資訊卡（左對齊），非「空狀態」元件。 */
+.ba-reserved-card { display: grid; gap: 6px; justify-items: start; }
+
 /* Video live view: the picture scales with the window (inline style attrs
    are blocked by our CSP), letterboxed on black, fullscreen-capable. */
 .tb-vid-card { padding: 8px; }

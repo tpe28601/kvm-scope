@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### UI 視覺審查（全分頁，2026-12-09）
+
+- **未知 hash 不再白屏**：打錯連結（如 `#dut` ≠ `#duts`）改回落總覽並亮起對應頁籤（`route()` fallback）。
+- **空狀態提示**：總覽「進行中的收集／最近事件」、AI Activity 時間軸、Log／Console 檢視框由 CSS `[data-empty]:empty::after` 顯示導引文字，內容填入後自動消失（無需改渲染 JS）。
+- **空選單不再塌縮**：`.tb-select` 設 `min-width:150px`（Log 的 Session 下拉在尚無 session 時曾塌成 ~30px）。
+- **Console 頁高度**：檢視框改 `clamp(220px, 100vh-330px, 52vh)`，送出欄固定收進視口、不再被推到要捲動才看到。
+- **預留模組頁語義修正**：三張卡片原誤用 `tb-empty`（虛線置中空狀態元件），改 `tb-card` 左對齊＋「未安裝」badge。
+- **CSP 殘留清零**：最後一處 inline `style=`（mem-results 的 margin-top）改 class `ba-mt-8`；瀏覽器 console 的 `style-src 'self'` 誤報歸零。
+- 資料修正：一個記憶專案名稱的歷史亂碼（`??`）經 `/api/memory/projects/update` 改回正確的中文名稱，API 中文往返驗證正常（亂碼屬殘留資料、非程式編譯路徑）。
+- 檢視後判定為**非問題**維持原樣：總覽 4 張狀態卡在窄視口換行（`auto-fit` 預期行為）、Video 工具列在 1024px 視口換行（測試台 1920px 單行）、事件列卡片風格屬 ui-kit 設計語彙。
+
 ### 記憶體診斷與保護（2026-12 commit 異常事件）
 
 - **新增 `core/memdiag.py`**：daemon 與 MCP bridge 各自常駐 commit／working set 取樣器（ctypes 直呼 psapi，預設 30 秒一次）：樣本存記憶體 2 小時窗口＋JSONL 環狀檔（≤4 檔 × 4 MB，自動輪替）；系統 commit／可用 RAM 同場記錄；直屬子程序取 top 8。異常判定（程序 commit ≥ 16 GB，或 5 分鐘內成長 ≥ 2 GB）→ 寫一次存證檔 `diag/alert-*.json`（含執行中任務、各執行緒堆疊）＋事件 timeline `memdiag.alert`。

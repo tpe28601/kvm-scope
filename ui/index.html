@@ -41,9 +41,9 @@
         <div class="tb-card"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
       </div>
       <h3 class="tb-section-title">進行中的收集</h3>
-      <div id="ov-capture-list" class="tb-list"></div>
+      <div id="ov-capture-list" class="tb-list" data-empty="目前沒有進行中的收集：在 Log 分頁或 DUT 頁啟動後會顯示在這裡。"></div>
       <h3 class="tb-section-title">最近事件</h3>
-      <div id="ov-events" class="tb-list"></div>
+      <div id="ov-events" class="tb-list" data-empty="尚無事件記錄。"></div>
     </section>
 
     <!-- ================= Log ================= -->
@@ -65,7 +65,8 @@
       </div>
       <div id="log-banner" class="tb-badge tb-hidden"></div>
       <div id="log-results" class="tb-list tb-hidden"></div>
-      <pre id="log-view" class="ba-log" tabindex="0" aria-label="log 內容"></pre>
+      <pre id="log-view" class="ba-log" tabindex="0" aria-label="log 內容"
+           data-empty="尚未選擇 Session：由上方選單選擇（需先在 DUT 啟動收集），或按「跟隨最新」。"></pre>
       <p id="log-status" class="tb-muted tb-small"></p>
     </section>
 
@@ -79,7 +80,8 @@
         <span id="con-wire" class="tb-muted tb-small"></span>
         <button id="con-follow" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>跟隨輸出</button>
       </div>
-      <pre id="con-view" class="ba-log" tabindex="0" aria-label="console 內容"></pre>
+      <pre id="con-view" class="ba-log" tabindex="0" aria-label="console 內容"
+           data-empty="Console 輸出會顯示在這裡：DUT 開始收集後按「跟隨輸出」。"></pre>
       <form id="con-send-form" class="tb-row" autocomplete="off">
         <input id="con-text" class="tb-input tb-input--mono" placeholder="輸入文字（或切到 hex 模式）" size="60">
         <label class="tb-check"><input id="con-hex" type="checkbox">hex</label>
@@ -133,7 +135,7 @@
           <select id="act-dut" class="tb-select"></select></label>
         <label class="tb-check"><input id="act-auto" type="checkbox" checked>自動更新</label>
       </div>
-      <div id="act-list" class="tb-list"></div>
+      <div id="act-list" class="tb-list" data-empty="尚無時間線事件：換選 DUT，或讓 agent 執行幾個工具呼叫。"></div>
     </section>
 
     <!-- ================= Video ================= -->
@@ -197,16 +199,16 @@
         <label class="tb-check"><input id="mem-all" type="checkbox">含未驗證（candidate／observed）</label>
         <button class="tb-btn" type="submit"><i data-tb-icon="search"></i>搜尋</button>
       </form>
-      <div id="mem-results" class="tb-list tb-hidden" style="margin-top:8px"></div>
+      <div id="mem-results" class="tb-list tb-hidden ba-mt-8"></div>
     </section>
 
     <!-- ================= 預留模組 ================= -->
     <section id="reserved" hidden>
       <div class="tb-page-head"><div><h2>預留模組</h2><p class="tb-muted">同一 MCP Server 的未來模組；未安裝時回報明確不可用狀態，不影響 UART／Video 功能。</p></div></div>
       <div class="tb-grid">
-        <div class="tb-empty"><strong>HID（CH9329／CH9329F）</strong><span class="tb-muted">M2b：鍵盤滑鼠注入。與 Console TX 共用授權層級。</span></div>
-        <div class="tb-empty"><strong>OCR</strong><span class="tb-muted">M3：RapidOCR（本地 wheels，模型內嵌）。</span></div>
-        <div class="tb-empty"><strong>Power／Flash</strong><span class="tb-muted">介面預留（power／flash 權限層級已就緒）。</span></div>
+        <div class="tb-card ba-reserved-card"><strong>HID（CH9329／CH9329F）</strong><span class="tb-muted tb-small">M2b：鍵盤滑鼠注入。與 Console TX 共用授權層級。</span><span class="tb-badge">未安裝</span></div>
+        <div class="tb-card ba-reserved-card"><strong>OCR</strong><span class="tb-muted tb-small">M3：RapidOCR（本地 wheels，模型內嵌）。</span><span class="tb-badge">未安裝</span></div>
+        <div class="tb-card ba-reserved-card"><strong>Power／Flash</strong><span class="tb-muted tb-small">介面預留（power／flash 權限層級已就緒）。</span><span class="tb-badge">未安裝</span></div>
       </div>
     </section>
   </main>
