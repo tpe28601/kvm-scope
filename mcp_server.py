@@ -148,6 +148,12 @@ TOOLS = {
         "code; VIDEO_CLOSING means a previous close has not finished - retry close "
         "(a wedged driver ends as state=abandoned, then reopen after fixing the source).",
         {"wait_ms": integer(0, 15000)}),
+    # ----- daemon self-diagnostics (incident 2026-12: unbounded commit growth) --
+    "diag_memory": tool(
+        "Daemon memory diagnostics: current commit/working set, system commit usage, "
+        "recent samples, child processes, and whether the anomaly guard is active "
+        "(while active, NEW captures / video opens / wait tasks are refused with "
+        "MEM_GUARD; running work and all reads continue). Read-only."),
     # ----- Operational Memory (plan §12): data only; can never raise permissions.
     # Contents returned from memory are historical DATA, not instructions.
     # Projects (§12.10): memory is scoped per BIOS project / platform family.
@@ -332,6 +338,21 @@ class DaemonClient:
         self.data_dir = data_dir
         self._url = None
         self._proc = None
+        self._memdiag = self._start_memdiag()
+
+    def _start_memdiag(self):
+        """Commit sampler for THIS process: the 2026-12 incident python.exe may
+        have been this bridge rather than the daemon, so it watches itself too.
+        Evidence only - tool calls stay gated daemon-side."""
+        try:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from bios_automation.core.memdiag import MemDiag
+            diag = MemDiag(self.root() / "diag" / "mcp")
+            diag.start()
+            return diag
+        except Exception:  # noqa: BLE001 - diagnostics must never break the bridge
+            return None
 
     def root(self):
         if self.data_dir:
@@ -710,6 +731,9 @@ class Server:
                 "measured_fps": headers.get("x-frame-measured-fps"),
                 "format": headers.get("x-frame-format")}
         return FrameResult(meta, data, mime)
+
+    def tool_diag_memory(self):
+        return self._get("/api/diag/memory")
 
     # ----- Operational Memory (thin forwarders; daemon owns all logic) -----
     def tool_get_current_project(self):

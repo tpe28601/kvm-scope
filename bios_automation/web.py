@@ -377,6 +377,8 @@ def main(argv=None):
         for r in recovered:
             print(f"recovered interrupted session: {r}", file=sys.stderr)
         server = bind_server(args.port, manifest["web"]["defaultPort"])
+        service.memdiag.start()  # commit sampler (incident 2026-12); daemon thread
+        service.memdiag.sample()  # baseline line at startup, then every interval
     except (ToolError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return getattr(exc, "exit_code", 1)
@@ -397,6 +399,7 @@ def main(argv=None):
     # Stop the video grab thread before exit: some UVC cards stay busy until a
     # replug when their stream is not stopped, and terminating mid-ReadSample
     # is an unsafe COM window. close() is bounded by its join timeout.
+    service.memdiag.stop()
     try:
         service.video.close()
     except Exception:

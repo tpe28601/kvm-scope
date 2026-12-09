@@ -170,6 +170,9 @@ class Api:
                          "uptimeSec": int(time.monotonic() - self.started)}
         if method == "GET" and path == "/api/info":
             return 200, {"ok": True, **self.manifest, "dataDir": str(self.service.storage.root)}
+        if method == "GET" and path == "/api/diag/memory":
+            # Read-only during an anomaly (recovery path); guard never blocks it.
+            return ok(self.service.memdiag.snapshot())
         if method == "POST" and path == "/api/shutdown":
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return ok({"state": "stopping"})

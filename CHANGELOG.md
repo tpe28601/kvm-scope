@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### 記憶體診斷與保護（2026-12 commit 異常事件）
+
+- **新增 `core/memdiag.py`**：daemon 與 MCP bridge 各自常駐 commit／working set 取樣器（ctypes 直呼 psapi，預設 30 秒一次）：樣本存記憶體 2 小時窗口＋JSONL 環狀檔（≤4 檔 × 4 MB，自動輪替）；系統 commit／可用 RAM 同場記錄；直屬子程序取 top 8。異常判定（程序 commit ≥ 16 GB，或 5 分鐘內成長 ≥ 2 GB）→ 寫一次存證檔 `diag/alert-*.json`（含執行中任務、各執行緒堆疊）＋事件 timeline `memdiag.alert`。
+- **新任務閘門**：警戒中「啟動收集／開視訊／送等待任務／記憶匯入」四個安全節點回 `MEM_GUARD` 拒絕；進行中工作（含 BIOS 更新與韌體寫入）一律不中斷、不 kill，所有讀取路徑（含 `/api/diag/memory` 本身）保持可用供調查。警戒解除需連續兩次樣本低於門檻一半，並發 `memdiag.cleared`。
+- **重要操作前後差值記錄**：`start_capture`／`video_open`／`memory_export`／`memory_import` 以 `op()` 記錄 commit／working set 前後值、耗時與單次成長 ≥ 64 MB 標記 `warn`。
+- **`mf.py` 影框大小防線**：`GetCurrentLength` 超過 64 MB 直接回 `MfError`，不讓損壞驅動回報轉成巨量配置。
+- **新 API／工具**：`GET /api/diag/memory`（read-only snapshot：最新樣本、近期趨勢、警戒狀態、環檔統計）；MCP 工具 `diag_memory`（共 44 個）。MCP bridge 程序也自帶取樣器寫入 `diag/mcp/`（事故程序可能是 bridge 而非 daemon）。
+- 驗證：新增 `tests/test_memdiag.py` 9 項（警戒升起一次／解除、閘門、op 記錄、環上限、非 Windows 停用規則）；壓測（2000 次取樣＋450 次重查詢＋閘門觸發）commit 成長有界（+2.2 MB）；實機 daemon `/api/diag/memory` 正常回讀。**本次 330 GB 事件因程序已消失無法事後取證**，此機制於下次複發時留下 alert 存證。
+
+### Video：「自動開啟」改為可勾選
+
+- 工具列新增「自動開啟」checkbox（預設勾選＝維持原行為：進入頁面自動開啟裝置、中斷每 8 秒自動重開）；取消後 closed／lost 不再自動開、提示改指「請按開啟」，選擇以 localStorage（`ba.vidAutoOpen`）記憶；勾回立即嘗試開啟一次。手動「開啟」與串流中換格式的重開不受影響。瀏覽器實機驗證：取消 9 秒零 open 請求、重載記憶保持、勾回立即發出 open。
+
 ### Video：可選擷取格式（Web UI）
 
 - Video 分頁新增「格式」下拉（fourcc × 解析度 × fps，由 `/api/video/formats` 填entry、重複 media type 去重；MJPG 群組置頂＝直通零解碼，群組內高解析度／高 fps 優先），開啟時把選定值帶入 `fourcc/width/height/fps`（後端 API 本來就支援，先前只有 UI 無法選）；「自動（建議）」維持交後端 `pick_format`。串流中選單鎖定（換格式須先關閉再開啟）並顯示使用中格式。

@@ -722,14 +722,19 @@ async function vidTick() {
     img.style.display = "none";
     empty.style.display = "";
     const now = Date.now();
+    const auto = $("vid-auto").checked;  // 自動開啟可關（localStorage 記憶）
     if (st.state === "closed") {
-      $("vid-empty-hint").textContent = "開啟裝置後這裡會顯示最新影格（自動開啟中…).";
+      $("vid-empty-hint").textContent = auto
+        ? "開啟裝置後這裡會顯示最新影格（自動開啟中…）。"
+        : "開啟裝置後這裡會顯示最新影格（自動開啟已停用，請按「開啟」）。";
       // 測試台預期「開頁面就看到畫面」：裝置關閉就自動開啟（含重插擷取卡後）
-      if (!vidOpenInFlight && now - vidAutoOpenFailAt > 5000) vidTryAutoOpen(false);
+      if (auto && !vidOpenInFlight && now - vidAutoOpenFailAt > 5000) vidTryAutoOpen(false);
     } else if (st.state === "lost") {
-      $("vid-empty-hint").textContent = `裝置中斷：${st.last_error || ""}（自動重開中…）`;
+      $("vid-empty-hint").textContent = auto
+        ? `裝置中斷：${st.last_error || ""}（自動重開中…）`
+        : `裝置中斷：${st.last_error || ""}（自動開啟已停用；接回來源後手動按「開啟」）`;
       // 源接回／裝置重新插上後免手動按：先 close 清掉 dead session 再開
-      if (!vidOpenInFlight && now - vidLostRetryAt > 8000) {
+      if (auto && !vidOpenInFlight && now - vidLostRetryAt > 8000) {
         vidLostRetryAt = now;
         vidTryAutoOpen(true);
       }
@@ -850,6 +855,14 @@ $("vid-live").addEventListener("change", () => {
   img.removeAttribute("src");
   vidStreamAttached = false;
   vidTick();
+});
+// 自動開啟為可選項（本工具第一個 localStorage 用法）：預設開；關掉後
+// closed/lost 不再自動開裝置，勾回立即嘗試開啟一次。
+$("vid-auto").checked = localStorage.getItem("ba.vidAutoOpen") !== "0";
+$("vid-auto").addEventListener("change", () => {
+  localStorage.setItem("ba.vidAutoOpen", $("vid-auto").checked ? "1" : "0");
+  if ($("vid-auto").checked) vidTick();
+  else $("vid-status").textContent = "已停用自動開啟：裝置關閉或中斷後需手動按「開啟」。";
 });
 
 /* ---------- memory (plan §12: operational memory; data only) ---------- */

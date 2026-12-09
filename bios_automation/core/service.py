@@ -18,6 +18,7 @@ import uuid
 from . import analysis, uart
 from .capture import CaptureManager
 from .dut import DutManager
+from .memdiag import MemDiag
 from .memory import MemoryManager
 from .video import VideoManager
 from .errors import ToolError
@@ -109,7 +110,30 @@ class Service:
         self.video = VideoManager()
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
+        # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
+        # with 6 GB working set). Started by the daemon; harmless when not.
+        self.memdiag = MemDiag(self.storage.root / "diag",
+                               context_fn=self._memdiag_context,
+                               event_sink=self._memdiag_event)
         self._started = time.monotonic()
+
+    # ----- memory diagnostics plumbing (plan §15.4) -----
+    def _memdiag_context(self):
+        """What the daemon is busy with, captured inside alert dumps."""
+        try:
+            return {"running_tasks": [t["kind"] for t in self.tasks.list()
+                                      if t["state"] == "running"],
+                    "active_captures": len([r for r in self.capture.list_active()
+                                            if r["state"] in ("running", "reconnecting",
+                                                               "starting")]),
+                    "video_state": self.video.status()["state"],
+                    "memory_available": self.memory.available()}
+        except Exception:  # noqa: BLE001 - context must never break sampling
+            return {}
+
+    def _memdiag_event(self, name, data):
+        # Same pseudo-DUT audit channel as memory import/export events.
+        self.storage.append_event("mcp", name, data)
 
     def recover(self):
         """Call once at daemon startup: mark sessions from a dead daemon interrupted."""
@@ -159,11 +183,15 @@ class Service:
 
     # ----- capture -----
     def start_capture(self, dut_id, kind="log", name="", options=None):
-        if kind == "console":
-            factory, port_info = self.duts.open_console(dut_id)
-        else:
-            factory, port_info = self.duts.open_log(dut_id)
-        return self.capture.start(dut_id, kind, name, factory, port_info, options or {})
+        # Safe point: starting a new capture while commit is anomalous would
+        # deepen the problem; running captures are never touched by the guard.
+        self.memdiag.guard("啟動 UART 收集")
+        with self.memdiag.op("start_capture", kind=kind):
+            if kind == "console":
+                factory, port_info = self.duts.open_console(dut_id)
+            else:
+                factory, port_info = self.duts.open_log(dut_id)
+            return self.capture.start(dut_id, kind, name, factory, port_info, options or {})
 
     def stop_capture(self, session_id):
         return self.capture.stop(session_id)
@@ -188,7 +216,9 @@ class Service:
         return self.video.formats(index)
 
     def video_open(self, **kwargs):
-        return self.video.open(**kwargs)
+        self.memdiag.guard("開啟視訊")  # allocates frame buffers (GB/s if anomalous)
+        with self.memdiag.op("video_open"):
+            return self.video.open(**kwargs)
 
     def video_close(self):
         return self.video.close()
@@ -234,7 +264,9 @@ class Service:
     def memory_export(self, **kw):
         # Returns (zip bytes, manifest). Export carries whole-project memory
         # (company data leaving the bench) → audit it like import does.
-        blob, manifest = self.memory.export_project(**kw)
+        with self.memdiag.op("memory_export") as extra:
+            blob, manifest = self.memory.export_project(**kw)
+            extra["bytes"] = len(blob)
         self.storage.append_event("mcp", "memory.exported", {
             "project": (manifest.get("project") or {}).get("id"),
             "options": manifest.get("options"),
@@ -243,7 +275,12 @@ class Service:
         return blob, manifest
 
     def memory_import(self, blob, **kw):
-        result = self.memory.import_package(blob, **kw)
+        # Import unpacks a package into memory: a heavy allocation, so it is
+        # both gated (new writes paused during an alert) and measured.
+        self.memdiag.guard("記憶匯入")
+        with self.memdiag.op("memory_import") as extra:
+            extra["bytes"] = len(blob)
+            result = self.memory.import_package(blob, **kw)
         # A real import changes shared memory: record it (without the blob).
         # A dry-run preview only reads → separate event type so the timeline
         # does not imply a write that never happened.
@@ -373,6 +410,7 @@ class Service:
     # ----- async wait tasks -----
     def wait_for(self, session_id, pattern, timeout_ms=30000, from_cursor=0,
                  ignore_case=True, poll_ms=250):
+        self.memdiag.guard("送出等待任務")
         if timeout_ms is not None and not (100 <= int(timeout_ms) <= 600_000):
             raise ToolError("INVALID_REQUEST", "timeout_ms 必須落在 100..600000。")
 

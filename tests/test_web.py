@@ -86,6 +86,16 @@ class HealthAndStaticTests(WebCase):
         status, body = self.request("GET", "/api/state", headers={})
         self.assertEqual(body["result"]["service"]["state"], "ok")
 
+    def test_diag_memory(self):
+        # 恢复路径：诊断读数永不被 guard 挡住
+        status, body = self.request("GET", "/api/diag/memory", headers={})
+        self.assertEqual(status, 200)
+        res = body["result"]
+        for key in ("alert", "latest", "recent", "thresholds", "ring",
+                    "context", "sampler_running"):
+            self.assertIn(key, res)
+        self.assertIn("alert_commit", res["thresholds"])
+
     def test_unknown_route(self):
         status, body = self.request("GET", "/api/nope", headers={})
         self.assertEqual(status, 404)

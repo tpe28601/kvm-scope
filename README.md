@@ -14,7 +14,7 @@
 | UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | ✅ COM10 loopback 5 分鐘 3.4 MB：54000/54000 records 零缺失／零重複／零順序異常／零 gap、CRC ok |
 | Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | ✅ TX 3.4 MB 經本機授權（console_hid）由 daemon 路由送出，loopback 全數收回 |
 | DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | ✅ 穩定 key 註冊認回 COM10；事件鏈與審計完整 |
-| MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 43 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
+| MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 44 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
 | Web UI（Log／Console／AI Activity／Video） | 完成（M1-8、M2-1） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集＋Video 分頁列裝置 ✅ |
 | Video（UVC 擷取） | 完成（M2-1） | 綠（38 項：FakeMf 狀態機＋HTTP 契約＋MCP schema＋卡死孤離＋MJPEG 串流） | ✅ 全鏈路：枚舉／開 MJPG 1080p60／影格內容在瀏覽器可見（手機→HDMI→擷取卡）／MJPEG 即時串流 60 fps／驅動卡死可復原（拔源→close 回 abandoned→立即重開成功） |
 | Operational Memory（Session Checkpoint＋記憶資料層） | 完成（Mem-1） | 綠（51 項：checkpoint 重啟還原、未驗證拒寫鐵律、DB 降級 503、HTTP 契約、MCP 端到端） | ✅ daemon 重啟後 checkpoint 完整還原（SQLite WAL）；其餘裝置端自動填報屬 Mem-2／3 |

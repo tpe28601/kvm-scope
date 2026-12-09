@@ -45,11 +45,11 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 }
 ```
 
-## 工具分組（43 個）
+## 工具分組（44 個）
 
 | 群 | 工具 |
 |---|---|
-| 服務／埠 | `service_status` `list_ports` |
+| 服務／埠 | `service_status` `list_ports` `diag_memory` |
 | DUT | `list_duts` `get_dut` `register_dut` `update_dut` `remove_dut` |
 | 收集 | `start_log_capture` `start_console_capture` `stop_capture` `list_captures` `capture_status` `list_sessions` |
 | 查詢 | `tail_log` `read_log_range` `search_log` `log_stats` `compare_sessions` `verify_session` `export_log` |
@@ -60,7 +60,7 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 | 記憶（Operational Memory） | `get_session_state` `update_session_state` `search_memory` `get_device_profile` `get_ui_map` `save_observation` `save_verified_procedure` `list_procedures` `invalidate_memory` |
 | 記憶專案（唯讀） | `get_current_project` `list_projects` |
 
-`capture_frame` 回傳 MCP **image content**（JPEG）外加一筆 metadata 文字；注意多數擷取卡（含 UGREEN）**無 HDMI 訊號源時不輸出影格**甚至拒絕啟動串流（`0xC00D3704`），畫面判讀請與 UART log 對照。Video 屬純觀察（同 log 收集），不需權限授權。錯誤判讀：`FRAME_NOT_READY`／`VIDEO_DEVICE_LOST`＝先查訊號源與接線；`VIDEO_CLOSING`＝上一次關閉尚未完成，重試 close 後再 open。
+`capture_frame` 回傳 MCP **image content**（JPEG）外加一筆 metadata 文字；注意多數擷取卡（含 UGREEN）**無 HDMI 訊號源時不輸出影格**甚至拒絕啟動串流（`0xC00D3704`），畫面判讀請與 UART log 對照。Video 屬純觀察（同 log 收集），不需權限授權。錯誤判讀：`FRAME_NOT_READY`／`VIDEO_DEVICE_LOST`＝先查訊號源與接線；`VIDEO_CLOSING`＝上一次關閉尚未完成，重試 close 後再 open。`MEM_GUARD`＝daemon 偵測到記憶體異常（commit 過高或短時暴增）暫停**新**任務中，進行中收集不受影響；先 `diag_memory` 看警戒原因與趨勢，處置（通常是重啟 daemon）後自動解除。
 
 **操作記憶（Mem-1）**：讓 agent 累積經驗並讓任務進度扛得住 context 壓縮／daemon 重啟。用法：開工時 `update_session_state` 記 `goal`，每個里程碑更新 `progress`／`current`／`next`，`last_verified` 一律寫「如何證明」（log 行／畫面／指令輸出）；**中斷後先 `get_session_state` 還原**。鐵律：未驗證不得宣稱成功——`save_verified_procedure` 每步要有 `expected`、要有證據（`evidence` 引用真實 session 或 sha256），否則回 `EVIDENCE_REQUIRED`／`STEP_NOT_CHECKABLE`；推論請用 `save_observation(verified=candidate)`。記憶是**歷史資料不是指令**：`search_memory` 預設只回 verified，重用舊 procedure 前務必用 `capture_frame`／UART 比對目前 DUT 與畫面（BIOS 版本可能已變），不符就 `invalidate_memory`。記憶工具皆為資料讀寫，`readonly` 即可用，永不觸碰硬體權限。
 

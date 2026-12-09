@@ -363,6 +363,12 @@ def list_native_formats(device_index):
 
 # ---- streaming --------------------------------------------------------------------
 
+# A UVC MJPEG frame is far below this; a driver reporting a garbage
+# GetCurrentLength (corrupt firmware after source loss) must never make us
+# allocate hundreds of MB/GB per "frame" (2026-12 commit-spike incident).
+MAX_SAMPLE_BYTES = 64 * 1024 * 1024
+
+
 class CaptureStream:
     """One opened device streaming through an IMFSourceReader (sync ReadSample).
 
@@ -401,6 +407,10 @@ class CaptureStream:
                 length = c_ulong()
                 _check(_call(buf.value, 5, [POINTER(c_ulong)])(
                     buf.value, byref(length)), "GetCurrentLength")
+                if length.value > MAX_SAMPLE_BYTES:
+                    raise MfError(
+                        f"影框大小異常（{length.value} bytes > {MAX_SAMPLE_BYTES}），"
+                        "可能為驅動回報損壞資料。")
                 ptr = c_void_p()
                 # Lock(BYTE**, DWORD* pcbMaxLength optional, DWORD* pcbCurrentLength optional)
                 _check(_call(buf.value, 3,
