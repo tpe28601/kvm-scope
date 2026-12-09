@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Video：可選擷取格式（Web UI）
+
+- Video 分頁新增「格式」下拉（fourcc × 解析度 × fps，由 `/api/video/formats` 填entry、重複 media type 去重；MJPG 群組置頂＝直通零解碼，群組內高解析度／高 fps 優先），開啟時把選定值帶入 `fourcc/width/height/fps`（後端 API 本來就支援，先前只有 UI 無法選）；「自動（建議）」維持交後端 `pick_format`。串流中選單鎖定（換格式須先關閉再開啟）並顯示使用中格式。
+- 修正既有競態：`videoEnter`／「重新枚舉」平行載入 devices 與 formats，formats 拿到尚未填入的裝置索引而永遠顯示空清單；改 `.then()` 串行。
+- 修正 Video 分頁啟動當機：Mem-1.5 把 boot `route()` 移到 video 區之前，第一次進入頁面即觸碰 `let vidTimer` 的 TDZ 拋 `ReferenceError`，中斷整個頂層啟動（状态轮询、Video 面板全死）；`vidTimer` 宣告移到 routing 區之前（commit 9ceb7b0）。
+
 ### Mem-1.5（記憶專案＋匯出匯入，§12.10）
 
 - `core/memory.py` schema v2：新增 `projects` 表（id／name／platforms／note），八張記憶表與 `session_state` 一律帶 `project_id`（預設 `default`），內容表帶 `imported_from` 來源標記。v1 資料庫啟動時 `_migrate_to_v2`（PRAGMA 檢查＋ALTER，既有列由欄位 DEFAULT 落入 `default`，不重寫資料）；較新 schema 仍拒開。
