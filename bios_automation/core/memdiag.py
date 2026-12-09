@@ -39,12 +39,39 @@ ALERT_COMMIT_BYTES = 16 * 1024 ** 3   # process commit ceiling that is abnormal
 ALERT_GROWTH_BYTES = 2 * 1024 ** 3    # growth over GROWTH_WINDOW while idle-ish
 ALERT_GROWTH_WINDOW = 300.0
 CLEAR_RATIO = 0.5                  # alert clears after 2 samples < ratio*alert
+# Freed heap blocks >= this many bytes are decommitted back to the OS instead of
+# kept committed in the NT heap's free lists (2026-12: 60fps MJPEG frame copies
+# drove tens of GB of commit with a ~3 GB working set - the 330 GB incident).
+DECOMMIT_FREE_BLOCK_THRESHOLD = 256 * 1024
 WARN_OP_DELTA = 64 * 1024 ** 3 // 1024  # 64 MB in one op -> warn line
 RING_KEEP_FILES = 4
 RING_MAX_BYTES = 4 * 1024 ** 1024
 
 
 # --------------------------------------------------------------------------- APIs
+
+def decommit_free_threshold(threshold=DECOMMIT_FREE_BLOCK_THRESHOLD):
+    """Ask the process heap (CRT default heap) to release commit when freeing
+    blocks >= threshold. Best-effort; returns the applied value or 0."""
+    if not IS_WIN:
+        return 0
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.GetProcessHeap.restype = ctypes.c_void_p
+        heap = k32.GetProcessHeap()
+        if not heap:
+            return 0
+        val = ctypes.c_size_t(threshold)
+        # HeapSetInformation(Heap, HeapDeCommitFreeBlockThreshold (=4), &val, sizeof)
+        k32.HeapSetInformation.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                           ctypes.c_void_p, ctypes.c_size_t]
+        k32.HeapSetInformation.restype = ctypes.c_int
+        if not k32.HeapSetInformation(heap, 4, ctypes.byref(val), ctypes.sizeof(val)):
+            return 0
+        return threshold
+    except Exception:  # noqa: BLE001 - diagnostics must never break the daemon
+        return 0
+
 
 class _PMC(ctypes.Structure):
     """PROCESS_MEMORY_COUNTERS_EX (PrivateUsage = "Private Bytes")."""
@@ -189,7 +216,7 @@ class MemDiag:
                  alert_commit=ALERT_COMMIT_BYTES, alert_growth=ALERT_GROWTH_BYTES,
                  growth_window=ALERT_GROWTH_WINDOW, warn_op_delta=WARN_OP_DELTA,
                  keep_files=RING_KEEP_FILES, max_file_bytes=RING_MAX_BYTES,
-                 context_fn=None, event_sink=None):
+                 context_fn=None, event_sink=None, alert_sink=None):
         self.dir = Path(diag_dir)
         self.interval = max(1.0, float(interval))
         self.alert_commit = int(alert_commit)
@@ -200,6 +227,7 @@ class MemDiag:
         self.max_file_bytes = max(64 * 1024, int(max_file_bytes))
         self.context_fn = context_fn          # -> dict: what is this daemon doing now
         self.event_sink = event_sink          # -> callable(event_name, dict)
+        self.alert_sink = alert_sink          # -> callable(alert dict) once per raise
         self._win = _load_win()
         self._lock = threading.Lock()
         self._samples = deque(maxlen=240)     # 240 x 30s = 2 h trend in RAM
@@ -214,6 +242,11 @@ class MemDiag:
     def start(self):
         if self._thread is not None:
             return
+        applied = decommit_free_threshold()
+        try:
+            self._write({"kind": "config", "decommit_free_block_bytes": applied})
+        except Exception:  # noqa: BLE001
+            pass
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="memdiag-sampler")
         self._thread.start()
@@ -253,6 +286,11 @@ class MemDiag:
         self._write(entry)
         if just_raised:
             self._write_alert_dump()
+            if self.alert_sink is not None:
+                try:
+                    self.alert_sink(dict(self._alert or {}))
+                except Exception:  # noqa: BLE001 - a sink failure must not kill sampling
+                    pass
         return entry
 
     def _eval_alert(self, entry):
@@ -261,20 +299,28 @@ class MemDiag:
         if self._win is None:
             return False  # no trustworthy commit counters → rules disabled
         commit = entry["commit"]
-        reason = None
+        reason, kind = None, None
         if commit >= self.alert_commit:
             reason = f"commit {commit / 1024 ** 3:.1f} GB >= {self.alert_commit / 1024 ** 3:.0f} GB"
+            kind = "ceiling"
         else:
             old = self._sample_at_least(self.growth_window)
             if old is not None and commit - old["commit"] >= self.alert_growth:
                 reason = (f"commit grew {((commit - old['commit']) / 1024 ** 2):.0f} MB in "
                           f"{int(self.growth_window)} s (>= {self.alert_growth / 1024 ** 2:.0f} MB)")
+                kind = "growth"
         if reason and self._alert is None:
-            self._alert = {"since_ms": entry["t_ms"], "reason": reason, "commit": commit}
+            self._alert = {"since_ms": entry["t_ms"], "reason": reason,
+                           "commit": commit, "kind": kind}
             self._clear_streak = 0
             return True
         if self._alert is not None:
-            if commit < self.alert_commit * CLEAR_RATIO and not reason:
+            # Growth alerts must clear once the growth stops even while commit
+            # sits below the ceiling gate (a leaked-but-stable heap is fine;
+            # a still-growing one is not).
+            prev = self._samples[-2] if len(self._samples) >= 2 else None
+            calm_step = prev is None or commit - prev["commit"] < self.alert_growth / 10.0
+            if not reason and calm_step and commit < self.alert_commit * CLEAR_RATIO:
                 self._clear_streak += 1
                 if self._clear_streak >= 2:
                     self._alert = None

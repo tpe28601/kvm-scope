@@ -11,6 +11,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -122,6 +123,52 @@ class MemDiagTests(unittest.TestCase):
         snap = diag.snapshot()
         self.assertIsNotNone(snap["alert"])
         self.assertIsNotNone(e2)
+
+    def test_alert_sink_fires_once_with_reason(self):
+        seen = []
+        diag = make_diag(self.tmp, alert_sink=seen.append)
+        with FakeWin():
+            memdiag.proc_counters = lambda win: (500, 5)
+            diag.sample()
+            diag.sample()  # alert already up: sink must fire exactly once
+        self.assertEqual(len(seen), 1)
+        self.assertIn("reason", seen[0])
+        self.assertIn("commit", seen[0])
+
+    def test_alert_sink_failure_does_not_break_sampling(self):
+        def boom(alert):
+            raise RuntimeError("sink exploded")
+        diag = make_diag(self.tmp, alert_sink=boom)
+        with FakeWin():
+            memdiag.proc_counters = lambda win: (500, 5)
+            e = diag.sample()  # sink error must not propagate
+        self.assertEqual(e["commit"], 500)
+        self.assertIsNotNone(diag.alert)
+
+    def test_growth_alert_clears_when_growth_stops(self):
+        # A growth alert must clear once the growth stops even though commit
+        # never reaches the ceiling gate (leaked-but-stable heap is tolerated).
+        events = []
+        diag = make_diag(self.tmp, alert_commit=10 ** 12, alert_growth=50, growth_window=0.001,
+                         event_sink=lambda n, d: events.append((n, d)))
+        seq = iter([(10, 5), (200, 5), (201, 5), (202, 5)])
+        with FakeWin():
+            memdiag.proc_counters = lambda win: next(seq)
+            diag.sample()
+            time.sleep(0.01)
+            diag.sample()
+            self.assertIsNotNone(diag.alert)
+            self.assertEqual(diag.alert["kind"], "growth")
+            diag.sample()
+            diag.sample()  # two calm steps (< alert_growth/10) → clear
+        self.assertIsNone(diag.alert)
+        self.assertIn("memdiag.cleared", [n for n, _ in events])
+
+    def test_decommit_free_threshold_is_safe(self):
+        # Windows: applies (returns threshold) or no-ops (0) - never raises.
+        # Other platforms: always 0.
+        result = memdiag.decommit_free_threshold()
+        self.assertIn(result, (0, memdiag.DECOMMIT_FREE_BLOCK_THRESHOLD))
 
     def test_alert_clears_after_two_low_samples(self):
         events = []

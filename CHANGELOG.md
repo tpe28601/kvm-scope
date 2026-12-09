@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### 記憶體閘門攔下真實洩漏：close→open 循環 driver 堆緩衝（2026-12-09）
+
+- **事件**：Video 頁顯示 `MEM_GUARD` 警戒——daemon 進程 commit 300 秒內 +8.4GB（閘門 2GB），與 330GB 事故同模式，**非誤報**；警報存證線程堆疊指向 `mf.read`/`_grab_loop`。取樣曲線：26MB → 恆速 ~250MB/s（≈60fps×4.15MB，一顆 1080p YUY2 影框）→ 停拍後 **持平不歸還**（commit 74GB／WS 3.37GB）。
+- **根因（受控重現）**：close→open 快速循環下再開 1080p60，**每次循環漏 1.8~5.6GB commit**；單一連續 session（90 秒 1080p60）完全乾淨（28MB 穩定）。觸發鏈：UI 自動開啟與手動 re-apply 互相搶裝置 → 快速 close/open 循環 → UVC 驅動在管線尚未完全拆毀時重新協商、堆積串流緩衝（commit 計在本機進程）。heap decommit 後 WS 仍小幅成長——屬驅動層行為，無法自程式端根治，以「減少循環＋異常即停」雙管抑制。
+- **保護升級**（memdiag alert 不再只擋新任務）：
+  - **警戒觸發即自動關閉視訊擷取**（`MemDiag.alert_sink` → `Service._memdiag_alert_action`）：擷取唯讀可重啟、且是實證洩漏向量；UART 收集／任務／flash **絕不動**。
+  - **growth 型警戒解除修正**：原解除條件綁 16GB 門檻一半，growth 事件（commit 未達門檻）實際上永不解除——改為「連續 2 樣本無規則觸發且單步成長 < 警戒/10」。
+  - **HeapDeCommitFreeBlockThreshold=256KB**（`decommit_free_threshold()`，daemon 啟動套用）：NT heap 釋放大區塊時歸還 commit 給 OS，消除既有堆積殘留（重啟前本機滯留 21.8GB 即此形態）。
+- **循環抑制**（video.py）：
+  - **open 冪等**：同裝置同effective格式的 open（UI 自動開啟撞上）直接回現況、不碰驅動；不同格式仍 VIDEO_BUSY。
+  - **teardown grace 1.5s**：close 後 1.5 秒內的 open 自動等驅動拆完再開。
+- 測試＋5（alert_sink 觸發／容錯、growth 解除、decommit 安全、冪等 open、grace 等待），276 項雙版本全綠。實測：修復後正常 1080p60 長時間擷取 90 秒 commit 穩定 28MB、close 後不滯留。
+
 ### Video 頁大視窗修正（2026-12-09）
 
 - **畫面不再放大超過原生解析度**：`.tb-vid-img` 原 `width:100%` 在寬視窗（CSS 寬 > 1920）會把 1080p 影框放大顯示、文字發糊；改 `max-width:100%` 後只縮不放，寬視窗 1:1 顯示、兩側留黑邊，全螢幕同理（實測 naturalWidth 1920 渲染寬 ≤1920）。殘留軟糊屬擷取鏈本身（MJPEG 壓縮、手機鏡像縮放、螢幕 DPR 重取樣），非顯示端設定。

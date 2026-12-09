@@ -60,10 +60,17 @@ def _try_source_shutdown(stream, note):
 
 
 class VideoManager:
+    # UVC drivers keep tearing the pipeline down after close(); a re-open that
+    # races that teardown (2026-12: UI auto-open vs. manual re-apply at
+    # 1080p60) makes the driver stack up stream buffers - several GB of process
+    # commit per cycle. Give the driver this much quiet time before a re-open.
+    TEARDOWN_GRACE_SEC = 1.5
+
     def __init__(self, ring_frames=60, ring_bytes=32 * 1024 * 1024):
         self._cond = threading.Condition(threading.RLock())
         self._session = None
         self._abandoned = 0  # wedged sessions orphaned by close(); see close()
+        self._last_close_mono = 0.0
         self.ring_frames = max(1, int(ring_frames))
         self.ring_bytes = max(1024, int(ring_bytes))
 
@@ -109,9 +116,18 @@ class VideoManager:
             raise ToolError("VIDEO_UNSUPPORTED",
                             f"此電腦無法使用 Media Foundation：{mf.unavailable_reason()}", 503)
         with self._cond:
-            if self._session:
-                raise ToolError("VIDEO_BUSY",
-                                f"{self._session['device_name']} 已在擷取中；請先 close。", 409)
+            session = self._session
+        if session is not None:
+            # Idempotent re-open (e.g. the UI's auto-open ticking while the
+            # device is already streaming with the settings it would pick):
+            # same effective format -> no-op, never touch the driver.
+            if self._noop_reopen(session, index, name, fourcc, width, height, fps):
+                return self.status()
+            raise ToolError("VIDEO_BUSY",
+                            f"{session['device_name']} 已在擷取中；請先 close。", 409)
+        grace = self.TEARDOWN_GRACE_SEC - (time.monotonic() - self._last_close_mono)
+        if 0 < grace:
+            time.sleep(grace)  # let the UVC driver finish tearing down
         rows = self.devices()
         target = self._select_device(rows, index, name)
         formats = self.formats(target["index"])
@@ -157,6 +173,21 @@ class VideoManager:
         return self.status()
 
     @staticmethod
+    def _noop_reopen(session, index, name, fourcc, width, height, fps):
+        """True when open(...) with these args would re-pick the exact format
+        the session already runs (same device) -> the open is a no-op."""
+        if index is not None and index != session["device_index"]:
+            return False
+        if name and name.lower() not in session["device_name"].lower():
+            return False
+        try:
+            chosen = pick_format(session["device_formats"], fourcc=fourcc,
+                                 width=width, height=height, fps=fps)
+        except ToolError:
+            return False
+        return chosen == session["format"]
+
+    @staticmethod
     def _select_device(rows, index, name):
         if not rows:
             raise ToolError("VIDEO_NO_DEVICE", "找不到任何 UVC 擷取裝置。", 404)
@@ -189,6 +220,7 @@ class VideoManager:
             if session is None:
                 return {"state": "closed"}
             session["stop"].set()
+            self._last_close_mono = time.monotonic()
             # closing 讓 frame()/stream 在整個關閉期間快速失敗，不再供舊影格
             session["state"] = "closing"
         thread = session["thread"]

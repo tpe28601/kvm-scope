@@ -114,7 +114,8 @@ class Service:
         # with 6 GB working set). Started by the daemon; harmless when not.
         self.memdiag = MemDiag(self.storage.root / "diag",
                                context_fn=self._memdiag_context,
-                               event_sink=self._memdiag_event)
+                               event_sink=self._memdiag_event,
+                               alert_sink=self._memdiag_alert_action)
         self._started = time.monotonic()
 
     # ----- memory diagnostics plumbing (plan §15.4) -----
@@ -134,6 +135,21 @@ class Service:
     def _memdiag_event(self, name, data):
         # Same pseudo-DUT audit channel as memory import/export events.
         self.storage.append_event("mcp", name, data)
+
+    def _memdiag_alert_action(self, alert):
+        """Commit anomaly confirmed: stop the one activity that is read-only,
+        resumable and a proven commit-leak vector (the 2026-12 MF/UVC pipeline
+        grew ~250 MB/s while capturing). UART captures, tasks and flash are
+        NEVER touched here - they may hold evidence or irreversible work."""
+        def _stop():
+            try:
+                if self.video.status()["state"] != "closed":
+                    self.video.close()
+                    self._memdiag_event("memdiag.video_stopped",
+                                        {"reason": str(alert.get("reason", ""))})
+            except Exception:  # noqa: BLE001 - the sampler thread must stay alive
+                pass
+        threading.Thread(target=_stop, daemon=True, name="memdiag-video-stop").start()
 
     def recover(self):
         """Call once at daemon startup: mark sessions from a dead daemon interrupted."""

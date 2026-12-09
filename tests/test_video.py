@@ -144,6 +144,9 @@ class ManagerCase(unittest.TestCase):
         patcher = mock.patch.object(video, "mf", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
+        grace = mock.patch.object(video.VideoManager, "TEARDOWN_GRACE_SEC", 0.0)
+        grace.start()
+        self.addCleanup(grace.stop)
 
     def wait_for(self, predicate, timeout=3.0):
         deadline = time.monotonic() + timeout
@@ -250,6 +253,37 @@ class OpenCloseFrameTests(ManagerCase):
 
     def test_close_idempotent(self):
         self.assertEqual(video.VideoManager().close()["state"], "closed")
+
+    def test_reopen_same_format_is_idempotent(self):
+        # UI auto-open ticking while the device already streams the very
+        # settings it would pick: no-op, the driver is never touched again.
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        st = mgr.open(index=0)
+        self.assertEqual(st["state"], "starting")
+        self.assertEqual(len(self.fake.open_calls), 1)
+
+    def test_reopen_different_format_still_busy(self):
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        with self.assertRaises(ToolError) as ctx:
+            mgr.open(index=0, width=1280, height=720, fps=30)
+        self.assertEqual(ctx.exception.code, "VIDEO_BUSY")
+        self.assertEqual(len(self.fake.open_calls), 1)
+
+    def test_open_waits_teardown_grace_after_close(self):
+        # UVC drivers need quiet time between close and re-open (2026-12
+        # driver buffer pile-up): open serializes itself against it.
+        mgr = video.VideoManager()
+        mgr.TEARDOWN_GRACE_SEC = 0.3
+        mgr.open(index=0)
+        mgr.close()
+        start = time.monotonic()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertGreaterEqual(time.monotonic() - start, 0.25)
 
     def test_no_frame_within_wait(self):
         mgr = video.VideoManager()
