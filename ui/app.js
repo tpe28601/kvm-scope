@@ -49,6 +49,10 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+// 必須在 boot 的 route() 之前宣告：videoEnter/videoLeave 會存取它，
+// let 的 TDZ 會讓第一次 route() 拋 ReferenceError 並中斷整個頂層啟動。
+let vidTimer = null;
+
 /* ---------- theme ---------- */
 $("theme-toggle").addEventListener("click", () => {
   const cur = window.TbTheme && TbTheme.get();
@@ -517,7 +521,7 @@ async function conFollowTick() {
 }
 
 /* ---------- video (M2: UVC capture, MJPG passthrough) ---------- */
-let vidTimer = null;
+// vidTimer 宣告在 routing 區（boot 之前），避免 route() 觸碰 TDZ。
 
 function vidIndex() {
   const v = $("vid-device").value;
