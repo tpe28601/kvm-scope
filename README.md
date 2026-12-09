@@ -16,7 +16,7 @@
 | DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | ✅ 穩定 key 註冊認回 COM10；事件鏈與審計完整 |
 | MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 43 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
 | Web UI（Log／Console／AI Activity／Video） | 完成（M1-8、M2-1） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集＋Video 分頁列裝置 ✅ |
-| Video（UVC 擷取） | 完成（M2-1） | 綠（29 項：FakeMf 狀態機＋HTTP 契約＋MCP schema） | 部分：枚舉／開 MJPG #54 1080p60／關／錯誤傳播 ✅；**影格內容待驗**——目前無 HDMI 訊號源，UGREEN 無訊號時不啟動串流（0xC00D3704 MF_E_HW_MFT_FAILED_START_STREAMING）；先前有訊號時 probe 曾取 41 KB 合法 JPEG |
+| Video（UVC 擷取） | 完成（M2-1） | 綠（38 項：FakeMf 狀態機＋HTTP 契約＋MCP schema＋卡死孤離＋MJPEG 串流） | ✅ 全鏈路：枚舉／開 MJPG 1080p60／影格內容在瀏覽器可見（手機→HDMI→擷取卡）／MJPEG 即時串流 60 fps／驅動卡死可復原（拔源→close 回 abandoned→立即重開成功） |
 | Operational Memory（Session Checkpoint＋記憶資料層） | 完成（Mem-1） | 綠（51 項：checkpoint 重啟還原、未驗證拒寫鐵律、DB 降級 503、HTTP 契約、MCP 端到端） | ✅ daemon 重啟後 checkpoint 完整還原（SQLite WAL）；其餘裝置端自動填報屬 Mem-2／3 |
 | 記憶專案＋匯出匯入（§12.10） | 完成（Mem-1.5） | 綠（26 項：專案 CRUD／作用域搜尋、v1→v2 遷移、`.bamem.zip` checksum 拒收、衝突 keep-both／skip／overwrite、匯入冪等、HTTP 契約、body 上限、CLI 端到端） | ✅ 兩 daemon（A 機匯出 → B 機匯入）經 CLI 實測：來源標記 `imported_from`、跨專案隔離、重用前須三段檢查（強制在 Mem-4）；切換／匯入匯出不做成 MCP 工具，AI 無法自我提權或灌入記憶 |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |

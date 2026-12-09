@@ -108,6 +108,54 @@ class Api:
         self.server = server
         self.started = time.monotonic()
 
+    # ------------------------------------------------------------------
+    MJPEG_MAX_SECONDS = 30 * 60
+
+    def serve_mjpeg(self, handler):
+        """GET /api/video/stream (handled before routing): live view over the
+        browser-native multipart/x-mixed-replace. MJPG passthrough frames are
+        whole JPEGs, so each part is the ring-buffer frame itself - no
+        transcoding, no per-second refresh gap. Writes to the socket until the
+        viewer disconnects, the capture ends or the session can no longer
+        serve MJPEG. Read-only like /api/video/frame (no X-Toolbox-Request:
+        plain <img> tags cannot send custom headers)."""
+        if handler.command != "GET":
+            raise HttpError(405, "METHOD_NOT_ALLOWED", "Video stream only supports GET。")
+        st = self.service.video_status()
+        if st["state"] not in ("running", "starting"):
+            raise HttpError(409, "VIDEO_NOT_RUNNING",
+                            f"裝置目前沒有在擷取（{st['state']}），請先以 MJPG 格式開啟裝置。")
+        fourcc = (st.get("format") or {}).get("fourcc")
+        if fourcc and fourcc != "MJPG":
+            # wait_frame serves nothing for raw formats and would spin the
+            # loop until the max duration: reject at the door instead.
+            raise HttpError(409, "FRAME_NOT_JPEG",
+                            f"目前格式是 {fourcc}，無法輸出 MJPEG 串流；請以 MJPG 重新開啟裝置。")
+        handler.send_response(200)
+        handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=vbframe")
+        handler.send_header("Cache-Control", "no-store, no-transform")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.close_connection = True
+        last_seq = 0
+        deadline = time.monotonic() + self.MJPEG_MAX_SECONDS
+        try:
+            while time.monotonic() < deadline:
+                out = self.service.video_wait_frame(after_seq=last_seq, timeout=2.0)
+                if out is None:
+                    if self.service.video_status()["state"] in ("closed", "lost", "closing"):
+                        break  # capture ended: close so <img> can show the failure state
+                    continue   # starting / static scene frame-skip: keep waiting
+                meta, jpeg = out
+                last_seq = meta["seq"]
+                handler.wfile.write(b"--vbframe\r\nContent-Type: image/jpeg\r\n"
+                                    b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n")
+                handler.wfile.write(jpeg)
+                handler.wfile.write(b"\r\n")
+        except (ConnectionError, OSError, TimeoutError):
+            pass  # the viewer closed the tab: normal end of a live stream
+
+    # ------------------------------------------------------------------
     def route(self, method, path, query, body):
         try:
             return self.dispatch(method, path, query, body)

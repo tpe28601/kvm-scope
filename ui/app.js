@@ -52,6 +52,10 @@ window.addEventListener("hashchange", route);
 // 必須在 boot 的 route() 之前宣告：videoEnter/videoLeave 會存取它，
 // let 的 TDZ 會讓第一次 route() 拋 ReferenceError 並中斷整個頂層啟動。
 let vidTimer = null;
+let vidStreamAttached = false;  // <img> 目前是否掛在 /api/video/stream 上
+let vidOpenInFlight = false;    // 同時只讓一個 open/close 自動流程在跑
+let vidAutoOpenFailAt = 0;      // closed 自動開啟失敗的時間戳（5s 限縮重試）
+let vidLostRetryAt = 0;         // lost 自動重開的限縮時間戳
 
 /* ---------- theme ---------- */
 $("theme-toggle").addEventListener("click", () => {
@@ -521,7 +525,8 @@ async function conFollowTick() {
 }
 
 /* ---------- video (M2: UVC capture, MJPG passthrough) ---------- */
-// vidTimer 宣告在 routing 區（boot 之前），避免 route() 觸碰 TDZ。
+// vidTimer／vidStreamAttached 宣告在 routing 區（boot 之前）：route() 會經
+// videoEnter→vidTick 觸碰它們，let 的 TDZ 會让整个頂層啟動當機。
 
 function vidIndex() {
   const v = $("vid-device").value;
@@ -635,24 +640,86 @@ async function vidTick() {
   const empty = $("vid-empty");
   if (st.state !== "running") {
     img.removeAttribute("src");
+    vidStreamAttached = false;
     img.style.display = "none";
     empty.style.display = "";
-    $("vid-empty-hint").textContent = st.state === "closed" ? "開啟裝置後這裡會顯示最新影格。"
-      : st.state === "lost" ? `裝置中斷：${st.last_error || "請關閉後重新開啟"}`
-      : "已開啟，等待影格中（HDMI 可能無訊號源）…";
+    const now = Date.now();
+    if (st.state === "closed") {
+      $("vid-empty-hint").textContent = "開啟裝置後這裡會顯示最新影格（自動開啟中…).";
+      // 測試台預期「開頁面就看到畫面」：裝置關閉就自動開啟（含重插擷取卡後）
+      if (!vidOpenInFlight && now - vidAutoOpenFailAt > 5000) vidTryAutoOpen(false);
+    } else if (st.state === "lost") {
+      $("vid-empty-hint").textContent = `裝置中斷：${st.last_error || ""}（自動重開中…）`;
+      // 源接回／裝置重新插上後免手動按：先 close 清掉 dead session 再開
+      if (!vidOpenInFlight && now - vidLostRetryAt > 8000) {
+        vidLostRetryAt = now;
+        vidTryAutoOpen(true);
+      }
+    } else if (st.state === "closing") {
+      $("vid-empty-hint").textContent = "裝置關閉中…";
+    } else {
+      $("vid-empty-hint").textContent = "已開啟，等待影格中（HDMI 可能無訊號源）…";
+    }
     return;
   }
   empty.style.display = "none";
   img.style.display = "";
-  if ($("vid-auto").checked || !img.src) img.src = `/api/video/frame?ts=${Date.now()}`;
+  if ($("vid-live").checked) {
+    // 即時串流：src 只掛一次，瀏覽器自行接 MJPEG part（每秒重設會閃）
+    if (!vidStreamAttached) {
+      img.src = "/api/video/stream";
+      vidStreamAttached = true;
+    }
+  } else {
+    img.src = `/api/video/frame?ts=${Date.now()}`;
+    vidStreamAttached = false;
+  }
+}
+
+// 開啟裝置（手動按鈕與自動開啟/重連共用）。retry=true：lost 自動重開，
+// 先 close 清掉 dead session（open 對残存 session 會回 VIDEO_BUSY）。
+async function vidTryAutoOpen(retry) {
+  if (vidOpenInFlight) return;
+  vidOpenInFlight = true;
+  const body = {};
+  const idx = vidIndex();
+  if (idx != null) body.index = idx;
+  const fv = $("vid-format").value;  // "" = 自動（後端預設挑選）
+  if (fv) {
+    const [fourcc, w, h, fps] = fv.split("|");
+    body.fourcc = fourcc;
+    body.width = parseInt(w, 10);
+    body.height = parseInt(h, 10);
+    body.fps = parseFloat(fps);
+  }
+  $("vid-status").textContent = retry ? "裝置中斷，自動重開中…" : "自動開啟裝置…";
+  try {
+    if (retry) {
+      try { await post("/api/video/close", {}); } catch { /* 清不掉也要試開啟 */ }
+    }
+    const st = await post("/api/video/open", body);
+    vidShowStatus(st);
+    vidButtons(true);
+    vidLoadFormats();  // 同步「使用中」格式到選單（自動開機時才知道選了什麼）
+    vidTick();
+  } catch (err) {
+    vidAutoOpenFailAt = Date.now();
+    $("vid-status").textContent = (retry ? "自動重開失敗：" : "自動開啟失敗：") + err.message;
+  } finally {
+    vidOpenInFlight = false;
+  }
 }
 
 // MJPG 模組在 HDMI 無訊號時可能完全不吐影格：img 載入失敗要回到提示狀態。
 $("vid-img").addEventListener("error", () => {
+  const streamWas = vidStreamAttached;
+  vidStreamAttached = false;  // 裝置若仍 running，下一秒 tick 自動重連串流
   if ($("video").hidden) return;
   $("vid-img").style.display = "none";
   $("vid-empty").style.display = "";
-  $("vid-empty-hint").textContent = "影格尚未就緒（HDMI 無訊號源時 MJPG 可能不輸出影格）。";
+  $("vid-empty-hint").textContent = streamWas
+    ? "即時串流中斷（裝置已關閉？若仍在擷取會自動重連）。"
+    : "影格尚未就緒（HDMI 無訊號源時 MJPG 可能不輸出影格）。";
 });
 
 function videoEnter() {
@@ -665,34 +732,20 @@ function videoEnter() {
 
 function videoLeave() {
   if (vidTimer) { clearInterval(vidTimer); vidTimer = null; }
+  // 卸下串流 src：不然離開分頁後 daemon 仍對隱形 <img> 推影格，白佔一條連線
+  $("vid-img").removeAttribute("src");
+  vidStreamAttached = false;
 }
 
 $("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(vidLoadFormats); });
 $("vid-device").addEventListener("change", vidLoadFormats);
-$("vid-open").addEventListener("click", async () => {
-  const idx = vidIndex();
-  const body = idx == null ? {} : { index: idx };
-  const fv = $("vid-format").value;  // "" = 自動（後端預設挑選）
-  if (fv) {
-    const [fourcc, w, h, fps] = fv.split("|");
-    body.fourcc = fourcc;
-    body.width = parseInt(w, 10);
-    body.height = parseInt(h, 10);
-    body.fps = parseFloat(fps);
-  }
-  $("vid-status").textContent = "開啟中…";
-  try {
-    const st = await post("/api/video/open", body);
-    vidShowStatus(st);
-    vidButtons(true);
-    vidLoadFormats();  // 同步「使用中」格式到選單（自動開機時才知道選了什麼）
-    vidTick();
-  } catch (err) { $("vid-status").textContent = err.message; }
-});
+$("vid-open").addEventListener("click", () => { vidTryAutoOpen(false); });
 $("vid-close").addEventListener("click", async () => {
   try {
     const r = await post("/api/video/close", {});
-    if (r.state === "closing") $("vid-status").textContent = "擷取執行緒還在 ReadSample，請稍後再按一次關閉。";
+    if (r.state === "abandoned") {
+      $("vid-status").textContent = r.hint || "驅動卡死：已孤離擷取工作，接回訊號源或重插擷取卡後重試開啟。";
+    }
     await vidLoadDevices();
     await vidLoadFormats();
   } catch (err) { $("vid-status").textContent = err.message; }
@@ -702,6 +755,19 @@ $("vid-save").addEventListener("click", () => {
   a.href = `/api/video/frame?ts=${Date.now()}`;
   a.download = "frame.jpg";
   a.click();
+});
+$("vid-fs").addEventListener("click", () => {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  $("vid-box").requestFullscreen().catch(() => {
+    $("vid-status").textContent = "瀏覽器拒絕全螢幕（需由使用者點擊觸發）。";
+  });
+});
+$("vid-live").addEventListener("change", () => {
+  // 切換顯示模式：先卸下舊 src，讓 tick 依新模式重新附著
+  const img = $("vid-img");
+  img.removeAttribute("src");
+  vidStreamAttached = false;
+  vidTick();
 });
 
 /* ---------- memory (plan §12: operational memory; data only) ---------- */

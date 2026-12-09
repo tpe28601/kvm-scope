@@ -9,6 +9,7 @@ from pathlib import Path
 import json
 import queue
 import shutil
+import socket
 import tempfile
 import threading
 import time
@@ -42,12 +43,18 @@ DEVICES = [{"index": 0, "name": "UGREEN HDMI Capture", "link": "\\\\?\\usb#vid_3
 
 
 class FakeStream:
-    def __init__(self, fmt, frames=None, fail_after=None):
+    def __init__(self, fmt, frames=None, fail_after=None, hang_after=None):
         self.format = dict(fmt)
         self.q = queue.Queue()
         for frame in (frames or []):
             self.q.put(frame)
         self.fail_after = fail_after
+        # hang_after: from that read on, block like a sync ReadSample in a
+        # dying UVC driver (HDMI source unplugged) until shutdown() is called.
+        self.hang_after = hang_after
+        self.hanging = threading.Event()
+        self._unblock = threading.Event()
+        self.shutdown_calls = 0
         self.reads = 0
         self.closed = False
 
@@ -57,6 +64,11 @@ class FakeStream:
     def read(self):
         if self.fail_after is not None and self.reads >= self.fail_after:
             raise MfError("simulated device failure")
+        if (self.hang_after is not None and self.reads >= self.hang_after
+                and not self._unblock.is_set()):
+            self.hanging.set()
+            self._unblock.wait()  # like ReadSample that never returns
+            raise MfError("ReadSample 失敗：HRESULT 0xC00D36B5")
         self.reads += 1
         try:
             item = self.q.get(timeout=0.02)
@@ -64,8 +76,14 @@ class FakeStream:
             return b""
         return b"" if item is None else item
 
+    def shutdown(self):
+        # IMFMediaSource::Shutdown: unblocks the wedged read (MF_E_SHUTDOWN)
+        self.shutdown_calls += 1
+        self._unblock.set()
+
     def close(self):
         self.closed = True
+        self._unblock.set()  # wake a hanging read so the thread can exit
         self.q.put(None)  # wake a blocked read; grab loop exits via stop flag
 
 
@@ -288,6 +306,120 @@ class OpenCloseFrameTests(ManagerCase):
         self.assertTrue(any(r["chosen"] for r in rows))
         self.assertEqual(sum(1 for r in rows if r["chosen"]), 1)
 
+    def test_wait_frame_streams_then_times_out(self):
+        # MJPEG 串流的底層等待：只回「比 after_seq 新」的影格，
+        # 沒有新影格／裝置已關 → None（串流端決定續等或收工）。
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(4))
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertTrue(self.wait_for(lambda: mgr.status()["frames"] >= 1))
+        out = mgr.wait_frame(after_seq=0, timeout=2.0)
+        self.assertIsNotNone(out)
+        meta, jpeg = out
+        self.assertEqual(meta["seq"], 1)  # 4 送 3 跳（STARTUP_SKIP_FRAMES）
+        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        self.assertIsNone(mgr.wait_frame(after_seq=meta["seq"], timeout=0.3))
+        mgr.close()
+        self.assertIsNone(mgr.wait_frame(after_seq=0, timeout=0.3))
+
+    def test_close_unblocks_wedged_readsample(self):
+        # HDMI 源被拔掉時 UVC 驅動永不返回：close() 必須下發
+        # IMFMediaSource::Shutdown 逼 ReadSample 返回，裝置才真的釋放
+        # （修前：卡 closing 只能重啟 daemon）。
+        with mock.patch.object(video, "JOIN_TIMEOUT_SEC", 0.3):
+            self.fake.stream_factory = (
+                lambda index, fmt: FakeStream(fmt, frames_payload(3), hang_after=3))
+            mgr = video.VideoManager()
+            mgr.open(index=0)
+            stream = self.fake.streams[0]
+            self.assertTrue(self.wait_for(lambda: stream.hanging.is_set()))
+            out = mgr.close()
+            self.assertEqual(out, {"state": "closed"})
+        self.assertEqual(stream.shutdown_calls, 1)
+        self.assertTrue(stream.closed)
+        self.assertEqual(mgr.status()["state"], "closed")
+
+    def test_close_survives_hung_shutdown(self):
+        # 最壞情況：驅動死到連 Shutdown 都不返回。close() 仍必須返回
+        # （best-effort helper 執行緒）並孤離工作讓 daemon 恢復可用，
+        # 不能把 daemon 的 shutdown 路徑一起拖死。
+        class DeadStream(FakeStream):
+            def shutdown(self):
+                self.shutdown_calls += 1
+                time.sleep(10)  # 驅動鎖被卡死的 ReadSample 持有
+
+        with mock.patch.object(video, "JOIN_TIMEOUT_SEC", 0.2):
+            self.fake.stream_factory = lambda index, fmt: DeadStream(fmt, hang_after=0)
+            mgr = video.VideoManager()
+            mgr.open(index=0)
+            stream = self.fake.streams[0]
+            self.assertTrue(self.wait_for(lambda: stream.hanging.is_set()))
+            start = time.monotonic()
+            out = mgr.close()
+            elapsed = time.monotonic() - start
+        # 放不掉 → 孤離釋放：daemon 立即可用（不可再卡 closing 等重啟）
+        self.assertEqual(out["state"], "abandoned")
+        self.assertEqual(out["abandoned_sessions"], 1)
+        self.assertLess(elapsed, 3.5)  # 0.2 join + min(2, hung shutdown) + 0.2
+        self.assertFalse(stream.closed)  # COM 未釋放（執行緒還在用，進程級洩漏）
+        self.assertEqual(mgr.status()["state"], "closed")
+        self.assertEqual(mgr.status()["abandoned_sessions"], 1)
+        # 孤離後可重試開啟（換正常流）：video 功能不再被單次卡死永久鎖死
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(4))
+        st = mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertIn(st["state"], ("starting", "running"))
+
+    def test_closing_state_during_hung_close(self):
+        # 關閉進行中（最長 ~6s）：status 必須報 closing（不是繼續 running），
+        # frame() 快速失敗 VIDEO_CLOSING，不供將死 session 的舊影格。
+        class DeadStream(FakeStream):
+            def shutdown(self):
+                self.shutdown_calls += 1
+                time.sleep(10)
+
+        with mock.patch.object(video, "JOIN_TIMEOUT_SEC", 0.3):
+            self.fake.stream_factory = lambda index, fmt: DeadStream(fmt, hang_after=0)
+            mgr = video.VideoManager()
+            mgr.open(index=0)
+            stream = self.fake.streams[0]
+            self.assertTrue(self.wait_for(lambda: stream.hanging.is_set()))
+            t = threading.Thread(target=mgr.close)
+            t.start()
+            self.addCleanup(t.join, 15)
+            self.assertTrue(self.wait_for(
+                lambda: mgr.status()["state"] == "closing", timeout=2.0))
+            with self.assertRaises(ToolError) as ctx:
+                mgr.frame()
+            self.assertEqual(ctx.exception.code, "VIDEO_CLOSING")
+            t.join(15)
+        self.assertEqual(mgr.status()["state"], "closed")
+
+    def test_concurrent_close_orphans_only_once(self):
+        # 兩個 close 並行（UI 連點＋MCP 各發一次）：只能有一次 abandoned
+        # 計數；後完成者發現 session 已不屬於自己时必须不動新狀態。
+        class DeadStream(FakeStream):
+            def shutdown(self):
+                self.shutdown_calls += 1
+                time.sleep(10)
+
+        with mock.patch.object(video, "JOIN_TIMEOUT_SEC", 0.2):
+            self.fake.stream_factory = lambda index, fmt: DeadStream(fmt, hang_after=0)
+            mgr = video.VideoManager()
+            mgr.open(index=0)
+            stream = self.fake.streams[0]
+            self.assertTrue(self.wait_for(lambda: stream.hanging.is_set()))
+            outs = []
+            threads = [threading.Thread(target=lambda: outs.append(mgr.close()))
+                       for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(15)
+        self.assertEqual(sorted(o["state"] for o in outs), ["abandoned", "closed"])
+        self.assertEqual(mgr.status()["abandoned_sessions"], 1)
+
 
 class RouteCase(unittest.TestCase):
     """HTTP 契約測試：以 FakeVideo 注入 Service，不觸碰真實 mf。"""
@@ -331,6 +463,11 @@ class RouteCase(unittest.TestCase):
                      "format": {"fourcc": "MJPG", "width": 1920, "height": 1080, "fps": 60.0},
                      "device_index": 0, "device_name": "FakeCap",
                      "frames": 7, "measured_fps": 59.9}, b"\xff\xd8x")
+
+        def wait_frame(self, after_seq=0, timeout=1.0):
+            if self.state["state"] != "running" or after_seq >= 7:
+                return None
+            return self.frame(0)
 
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="ba-video-")
@@ -398,6 +535,45 @@ class RouteCase(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
         self.assertEqual(self.fake.open_calls, [])
+
+    def test_stream_requires_running(self):
+        status, body = self.json_request("GET", "/api/video/stream")
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"]["code"], "VIDEO_NOT_RUNNING")
+
+    def test_stream_rejects_non_mjpg(self):
+        # 非 MJPG（YUY2/NV12 原始影格）沒有可直通的 JPEG：必須在入口 409，
+        # 不能讓 serve_mjpeg 對 wait_frame==None 空轉燒 CPU。
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        self.fake.state["format"] = {"fourcc": "YUY2", "width": 1280,
+                                     "height": 720, "fps": 30.0}
+        status, body = self.json_request("GET", "/api/video/stream")
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"]["code"], "FRAME_NOT_JPEG")
+
+    def test_stream_serves_mjpeg_parts(self):
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(f"GET /api/video/stream HTTP/1.1\r\nHost: 127.0.0.1:{self.port}"
+                      f"\r\nConnection: close\r\n\r\n".encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                block = s.recv(512)
+                if not block:
+                    break
+                head += block
+            header_part, body = head.split(b"\r\n\r\n", 1)
+            self.assertIn(b" 200 ", header_part)
+            self.assertIn(b"multipart/x-mixed-replace; boundary=vbframe", header_part)
+            # the first part may already ride along in the same TCP segment
+            while b"\xff\xd8x" not in body and len(body) < 8192:
+                block = s.recv(256)
+                if not block:
+                    break
+                body += block
+            self.assertIn(b"--vbframe\r\n", body)
+            self.assertIn(b"Content-Type: image/jpeg\r\n", body)
+            self.assertIn(b"Content-Length: 3\r\n\r\n\xff\xd8x", body)
 
     def test_frame_binary_with_provenance_headers(self):
         self.json_request("POST", "/api/video/open", {"index": 0})
@@ -485,6 +661,28 @@ class ReadSampleFlagTests(unittest.TestCase):
 
     def test_plain_flag_without_sample_returns_empty(self):
         self.assertEqual(self._read_with_flags(0), b"")
+
+
+class SourceShutdownTests(unittest.TestCase):
+    """CaptureStream.shutdown → IMFMediaSource::Shutdown。vtable 依 mfidl.h：
+    IUnknown 0-2 ＋ IMFMediaEventGenerator 3-7 ＋ IMFMediaSource 由 8 起
+    （GetCharacteristics 8, CreatePresentationDescriptor 9, Start 10,
+    Stop 11, Pause 12, Shutdown 13）；BeginSequence/EndSequence 14/15 是
+    Win8 追加在尾部，不是比較新的繼承 → Shutdown 是槽 13。"""
+
+    def test_shutdown_calls_media_source_slot(self):
+        calls = []
+
+        def fake_call(this, index, argtypes=(), restype=None):
+            calls.append((this, index))
+            return lambda *a: 0
+
+        stream = mf.CaptureStream(dlls={}, reader=None, source=0x1234, fmt={})
+        with mock.patch.object(mf, "_call", fake_call):
+            stream.shutdown()
+            stream._source = None
+            stream.shutdown()  # 已釋放 → 不再打 COM
+        self.assertEqual(calls, [(0x1234, 13)])
 
 
 if __name__ == "__main__":

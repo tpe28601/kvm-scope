@@ -232,6 +232,11 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/favicon.ico":
                 self.send_bytes(204, "image/x-icon", b"")
                 return
+            if path == "/api/video/stream":
+                # MJPEG live view writes chunks until the viewer leaves:
+                # cannot follow the (status, json) route protocol.
+                self.server.api.serve_mjpeg(self)
+                return
             query = parse_qs(raw_query, keep_blank_values=True)
             status, result = self.server.api.route(method, path, query, body)
             if isinstance(result, Download):

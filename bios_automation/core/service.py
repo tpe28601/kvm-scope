@@ -196,6 +196,9 @@ class Service:
     def video_frame(self, wait_ms=0):
         return self.video.frame(wait_ms)
 
+    def video_wait_frame(self, after_seq=0, timeout=1.0):
+        return self.video.wait_frame(after_seq, timeout)
+
     # ----- operational memory (plan §12; data only — never touches permissions) -----
     def _session_active_safe(self):
         try:

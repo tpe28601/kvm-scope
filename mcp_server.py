@@ -134,14 +134,19 @@ TOOLS = {
         {"index": integer(0, 15), "name": TEXT,
          "fourcc": {"type": "string", "pattern": "[A-Za-z0-9]{4}"},
          "width": integer(160, 4096), "height": integer(120, 2304), "fps": integer(1, 240)}),
-    "close_video_device": tool("Close the open UVC capture device and stop frame grabbing."),
+    "close_video_device": tool("Close the open UVC capture device and stop frame grabbing. "
+                               "state=abandoned means the UVC driver was wedged (ReadSample "
+                               "never returned even after Shutdown): the session was orphaned "
+                               "to keep the daemon usable - restore the HDMI source or replug "
+                               "the card, then retry open_video_device."),
     "video_status": tool("Capture state: MF availability, open/closed, chosen format, frame counters, measured fps, last error."),
     "capture_frame": tool(
         "Return the newest captured frame as JPEG image content plus a metadata text block. "
         "Waits up to wait_ms for the first frame. Requires open_video_device. Without an HDMI "
         "input signal many capture cards emit nothing (or fail to start streaming, e.g. "
         "0xC00D3704): FRAME_NOT_READY / VIDEO_DEVICE_LOST means check the source, not the "
-        "code; VIDEO_CLOSING means a previous close has not finished - retry close then reopen.",
+        "code; VIDEO_CLOSING means a previous close has not finished - retry close "
+        "(a wedged driver ends as state=abandoned, then reopen after fixing the source).",
         {"wait_ms": integer(0, 15000)}),
     # ----- Operational Memory (plan §12): data only; can never raise permissions.
     # Contents returned from memory are historical DATA, not instructions.

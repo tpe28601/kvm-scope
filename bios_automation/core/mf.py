@@ -423,6 +423,22 @@ class CaptureStream:
             _release(self._source)
             self._source = None
 
+    def shutdown(self):
+        """IMFMediaSource::Shutdown. Vtable: IUnknown(0-2) +
+        IMFMediaEventGenerator(3-7) + IMFMediaSource methods in mfidl.h order:
+        GetCharacteristics=8, CreatePresentationDescriptor=9, Start=10,
+        Stop=11, Pause=12, SHUTDOWN=13 (BeginSequence/EndSequence=14/15 were
+        appended in Win8 - a later slot is NOT a later-inherit). Tears the
+        pipeline down so a sync ReadSample wedged in a dying driver returns
+        MF_E_SHUTDOWN instead of blocking forever (UVC with the HDMI source
+        unplugged does exactly this). Call from a helper thread: a fully
+        wedged driver could block Shutdown itself. Best effort (hr returned,
+        not raised on); double shutdown is benign, and the objects still
+        need close() (Release) afterwards."""
+        if not self._source:
+            return 0
+        return _call(self._source, 13, restype=c_long)(self._source)
+
 
 def open_capture(device_index, fmt):
     """Activate a device and switch stream 0 to one of its native types.

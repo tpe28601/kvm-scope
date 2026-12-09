@@ -29,3 +29,15 @@
 
 .tb-toolbar { padding-left: 0; padding-right: 0; }
 #log-banner { margin-bottom: 8px; }
+
+/* Video live view: the picture scales with the window (inline style attrs
+   are blocked by our CSP), letterboxed on black, fullscreen-capable. */
+.tb-vid-card { padding: 8px; }
+.tb-vid-details { padding: 8px; margin-top: 12px; }
+.tb-vid-box { position: relative; background: #000; overflow: hidden;
+  border-radius: var(--tb-radius-lg); min-height: 180px;
+  display: flex; align-items: center; justify-content: center; }
+.tb-vid-img { display: block; width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
+.tb-vid-box:fullscreen { border-radius: 0; }
+.tb-vid-box:fullscreen .tb-vid-img { max-height: 100vh; }
+#vid-empty { position: absolute; inset: 8px; border: none; }

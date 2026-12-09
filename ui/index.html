@@ -147,16 +147,19 @@
         <button id="vid-refresh" class="tb-btn" type="button"><i data-tb-icon="refresh-cw"></i>重新枚舉</button>
         <button id="vid-open" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>開啟</button>
         <button id="vid-close" class="tb-btn" type="button" disabled>關閉</button>
-        <label class="tb-check"><input id="vid-auto" type="checkbox" checked>自動更新畫面（1s）</label>
+        <label class="tb-check"><input id="vid-live" type="checkbox" checked title="MJPEG 串流即時推送（預設）；取消改回每秒輪詢">即時串流</label>
         <span class="tb-spacer"></span>
+        <button id="vid-fs" class="tb-btn" type="button"><i data-tb-icon="maximize"></i>全螢幕</button>
         <button id="vid-save" class="tb-btn" type="button"><i data-tb-icon="download"></i>另存影格</button>
       </div>
       <p id="vid-status" class="tb-muted tb-small"></p>
-      <div class="tb-card" style="padding:8px">
-        <img id="vid-img" alt="擷取畫面" style="max-width:100%;display:none">
-        <div id="vid-empty" class="tb-empty"><strong>尚未擷取</strong><span id="vid-empty-hint" class="tb-muted">開啟裝置後這裡會顯示最新影格。</span></div>
+      <div class="tb-card tb-vid-card">
+        <div class="tb-vid-box" id="vid-box">
+          <img id="vid-img" class="tb-vid-img" alt="擷取畫面">
+          <div id="vid-empty" class="tb-empty"><strong>尚未擷取</strong><span id="vid-empty-hint" class="tb-muted">開啟裝置後這裡會顯示最新影格。</span></div>
+        </div>
       </div>
-      <details class="tb-card" style="padding:8px;margin-top:12px">
+      <details class="tb-card tb-vid-details">
         <summary class="tb-muted tb-small">裝置原生格式</summary>
         <div class="tb-table-wrap"><table class="tb-table">
           <thead><tr><th>#</th><th>fourcc</th><th>解析度</th><th>fps</th><th></th></tr></thead>

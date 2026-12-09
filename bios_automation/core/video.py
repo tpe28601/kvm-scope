@@ -45,10 +45,25 @@ def pick_format(formats, fourcc="MJPG", width=0, height=0, fps=0):
     return max(candidates, key=rank)
 
 
+def _try_source_shutdown(stream, note):
+    """Best effort IMFMediaSource::Shutdown from the close() helper thread.
+    The HRESULT goes into `note` for status.last_error: whether Shutdown
+    itself failed or the driver ignored it decides the operator's next step
+    (retry close vs replug). Any exception is non-actionable: the caller
+    simply re-joins the grab thread and reports state as before."""
+    try:
+        hr = stream.shutdown()
+        if isinstance(hr, int):
+            note.append(f"Shutdown hr=0x{hr & 0xFFFFFFFF:08X}")
+    except Exception as exc:  # noqa: BLE001 - cleanup path, nothing to do with it
+        note.append(f"Shutdown 例外：{exc}")
+
+
 class VideoManager:
     def __init__(self, ring_frames=60, ring_bytes=32 * 1024 * 1024):
         self._cond = threading.Condition(threading.RLock())
         self._session = None
+        self._abandoned = 0  # wedged sessions orphaned by close(); see close()
         self.ring_frames = max(1, int(ring_frames))
         self.ring_bytes = max(1024, int(ring_bytes))
 
@@ -56,7 +71,8 @@ class VideoManager:
     def status(self):
         with self._cond:
             out = {"available": mf.available(),
-                   "state": self._session["state"] if self._session else "closed"}
+                   "state": self._session["state"] if self._session else "closed",
+                   "abandoned_sessions": self._abandoned}
             if self._session:
                 out.update(self._session_public())
             return out
@@ -173,17 +189,52 @@ class VideoManager:
             if session is None:
                 return {"state": "closed"}
             session["stop"].set()
+            # closing 讓 frame()/stream 在整個關閉期間快速失敗，不再供舊影格
+            session["state"] = "closing"
         thread = session["thread"]
+        stream = session["stream"]
+        note = []
+        killer = None
         if thread and thread.is_alive():
             thread.join(JOIN_TIMEOUT_SEC)
+            if thread.is_alive() and stream is not None:
+                # Still inside ReadSample: typical when the HDMI source
+                # disappears and the UVC driver never completes the sample.
+                # IMFMediaSource::Shutdown tears the pipeline down so the
+                # blocked call returns MF_E_SHUTDOWN and the thread unwinds.
+                # Best effort on a helper thread: a fully wedged driver could
+                # block Shutdown itself, and close() must stay responsive
+                # (daemon shutdown waits on it).
+                killer = threading.Thread(target=_try_source_shutdown,
+                                          args=(stream, note), daemon=True,
+                                          name="video-shutdown")
+                killer.start()
+                killer.join(2.0)
+                thread.join(JOIN_TIMEOUT_SEC)
         with self._cond:
-            if thread and thread.is_alive():
-                # Still inside ReadSample: releasing the COM objects now would
-                # crash the thread, so leave them to the next close()/daemon exit.
-                session["state"] = "closing"
-                session["last_error"] = "擷取執行緒仍卡在 ReadSample，稍後再 close 一次。"
-                return self._session_public()
-            stream = session["stream"]
+            if self._session is not session:
+                # A concurrent close already orphaned this session (or a new
+                # one opened while we were joining): never mutate state that
+                # no longer belongs to us.
+                return {"state": "closed"}
+            if (thread and thread.is_alive()) or (killer and killer.is_alive()):
+                # Neither join nor Shutdown freed the grab thread (or the
+                # Shutdown helper is still stuck inside the COM call):
+                # releasing the COM objects now would be a use-after-release
+                # crash, and keeping the session wedges the whole video
+                # feature until a daemon restart, so ORPHAN it instead:
+                # detach the session so open/close work again; the stuck
+                # thread stays daemon and unwinds by itself if the driver
+                # ever frees the device; its COM refs then leak until daemon
+                # exit (bounded: only wedged closes do this).
+                self._abandoned += 1
+                self._session = None
+                return {"state": "abandoned",
+                        "abandoned_sessions": self._abandoned,
+                        "hint": ("UVC 驅動卡死（" + ("; ".join(note) or "Shutdown 未生效")
+                                 + "）：已孤離這次擷取工作，daemon 其餘功能正常。"
+                                 "請接回訊號源或重插擷取卡後再開啟；若開啟說裝置被佔用，"
+                                 "表示核心還沒釋放，稍後重試。")}
             self._session = None
         if stream:
             stream.close()
@@ -218,11 +269,35 @@ class VideoManager:
                                     f"等待 {wait_ms} ms 仍沒有影格（HDMI 可能無訊號源）。", 409)
                 self._cond.wait(min(remaining, 0.25))
             latest = session["latest"]
-            meta = {"seq": latest["seq"], "captured_utc_ms": latest["utc_ms"],
-                    "bytes": len(latest["data"]), "format": dict(session["format"]),
-                    "device_index": session["device_index"], "device_name": session["device_name"],
-                    "frames": session["frames"], "measured_fps": self._measured_fps(session)}
-            return meta, latest["data"]
+            return self._frame_meta(session, latest), latest["data"]
+
+    def wait_frame(self, after_seq=0, timeout=1.0):
+        """Block until a frame with seq > after_seq arrives (MJPEG live
+        streaming). Returns (meta, jpeg), or None on timeout or when the
+        session can no longer serve MJPEG frames - the stream endpoint then
+        decides between waiting and ending the response."""
+        deadline = time.monotonic() + max(0.0, min(float(timeout), 15.0))
+        with self._cond:
+            while True:
+                session = self._session
+                if session is None or session["state"] in ("lost", "closing"):
+                    return None
+                if session["format"]["fourcc"] != "MJPG":
+                    return None
+                latest = session["latest"]
+                if latest is not None and latest["seq"] > after_seq:
+                    return self._frame_meta(session, latest), latest["data"]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._cond.wait(min(remaining, 0.25))
+
+    @staticmethod
+    def _frame_meta(session, latest):
+        return {"seq": latest["seq"], "captured_utc_ms": latest["utc_ms"],
+                "bytes": len(latest["data"]), "format": dict(session["format"]),
+                "device_index": session["device_index"], "device_name": session["device_name"],
+                "frames": session["frames"], "measured_fps": VideoManager._measured_fps(session)}
 
     # ------------------------------------------------------------------
     def _grab_loop(self, session):
