@@ -58,6 +58,11 @@
 .tb-vid-box { position: relative; background: #000; overflow: hidden;
   border-radius: var(--tb-radius-lg); min-height: 180px;
   display: flex; align-items: center; justify-content: center; }
+/* 黑底擷取框不隨主題：框內文字固定淺色系（主題 muted 在淺色下是深灰，
+   黑底上讀不到）。 */
+.tb-vid-box { color: #c9ccd3; }
+#vid-empty strong { color: #e6e8ed; }
+#vid-empty-hint { color: #a9adb7; }
 .tb-vid-img { display: block; width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
 .tb-vid-box:fullscreen { border-radius: 0; }
 .tb-vid-box:fullscreen .tb-vid-img { max-height: 100vh; }
