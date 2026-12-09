@@ -71,7 +71,9 @@
 .tb-vid-box { color: #c9ccd3; }
 #vid-empty strong { color: #e6e8ed; }
 #vid-empty-hint { color: #a9adb7; }
-.tb-vid-img { display: block; width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
+/* 畫面不超過原生解析度：超寬視窗下 1:1 顯示、兩側留黑邊，
+   不用放大填滿（放大是畫面發糊的主因）；視窗較小時才縮小適應。 */
+.tb-vid-img { display: block; max-width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
 .tb-vid-box:fullscreen { border-radius: 0; }
 .tb-vid-box:fullscreen .tb-vid-img { max-height: 100vh; }
 #vid-empty { position: absolute; inset: 8px; border: none; }

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Video 頁大視窗修正（2026-12-09）
+
+- **畫面不再放大超過原生解析度**：`.tb-vid-img` 原 `width:100%` 在寬視窗（CSS 寬 > 1920）會把 1080p 影框放大顯示、文字發糊；改 `max-width:100%` 後只縮不放，寬視窗 1:1 顯示、兩側留黑邊，全螢幕同理（實測 naturalWidth 1920 渲染寬 ≤1920）。殘留軟糊屬擷取鏈本身（MJPEG 壓縮、手機鏡像縮放、螢幕 DPR 重取樣），非顯示端設定。
+- **工具列聚攏**：移除 `tb-spacer`，「全螢幕／另存影格」紧跟控制群組，不再被推到超寬視窗的最右端與左群組脫節。
+
 ### Hub 嵌入主題接線（玻璃效果）＋總覽狀態卡（2026-12-09）
 
 - **CSP 放行 Hub 背景樣式（玻璃效果的根因）**：`tb-theme.js` 在嵌入時會跨源載入 Hub 的 `tool-theme.css`（graphite／glass／liquid 等背景風格都定義在該檔），但本工具 CSP 只有 `style-src 'self'`，該樣式表一直被擋、嵌入 Hub 後永遠是無風格外殼（本工具是 repo 內唯一漏此項的 tool）。比照 Build-Runner／Code-Flow 模式改為 `style-src 'self' {hub_origin}/tool-theme.css`（127.0.0.1 與 localhost 兩種寫法）；`tests/test_web` 加契約斷言防回歸。實測 Hub（glass）嵌入後 `tool-theme.css` 200 載入、卡片與分頁呈半透明玻璃。
