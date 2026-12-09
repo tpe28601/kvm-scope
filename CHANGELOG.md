@@ -2,18 +2,28 @@
 
 ## [Unreleased]
 
+### 根治 UVC commit 洩漏：單次 activate＋孤兒自釋＋斜率閘門（2026-12-09）
+
+承接上一節事件，依跨 AI 回評逐條對 code 驗證後落地低風險修正（不做 worker 子程序重構、不做錄影）：
+
+- **單次 activate 開啟**（`mf.open_capture(..., picker=)`、`video.open`）：原 `formats()` 先 activate 一次列格式、`open_capture()` 再 activate 一次，等於每次 open 對驅動做一次快速 close→open（正是緩衝堆積觸發）。改為在單一 activate 內列 native 格式並交 picker 選格式，一次 open 只 activate 一次。
+- **錯誤路徑必釋 sample**（`mf.read`）：`READERF_ERROR`/`EOF` 檢查移入 `try/finally`；每顆未釋放的 MJPEG sample = 驅動依 `dwMaxVideoFrameBufferSize` 配的 4.15 MB commit 緩衝，錯誤時也必須 Release。
+- **關閉先 Shutdown 再 Release**（`CaptureStream.close`）：先 `IMFMediaSource::Shutdown` 再放 reader/source，避免 source 停在 started 讓 sample 緩衝一直被 commit。
+- **孤兒 session 由單一 janitor 獨佔釋放**（`video._reap_video_pipeline`）：close 被迫孤離卡死的擷取時（join 逾時），不再讓 COM 參考洩漏到 daemon 結束。改由一條 janitor 執行緒先 `join` 完 grab 與 shutdown helper、確認都沒在执行 COM 呼叫後才 `stream.close()`——避免「把釋放交給 grab 執行緒」在 grab 已解脫而 shutdown helper 仍卡住時永不釋放，也避免兩條執行緒並發 Release 同組 COM（use-after-release）。janitor／shutdown helper 都補上 `ensure_thread_com`／`uninit_thread_com`（每個碰 COM 的執行緒都要自己的 apartment）。並行 close 只建立一顆共用的 Shutdown helper（鎖下登入 session），不再有人沒被 join 的第二顆。
+- **閘門改斜率**（`memdiag`、`service`）：新增 commit 斜率偵測（60 秒視窗、≥40MB/s 觸發 `kind=slope`）。實測同進程重開以 110~250MB/s 洩漏，原 ceiling(16GB) 與 growth(2GB/300s) 在窗口填滿前**完全偵測不到**（`alert=False`），斜率規則約一分鐘即攔下。alert 加 `active` 旗標（斜率 ≥10MB/s＝仍在成長）：guard 仍擋任何警戒，但**自動關擷取只在 `active`**——高但平的歷史滯留只告警、不誤殺正常長擷取。警戒解除改依斜率＋門檻（不再綁累計 growth，消除計時脆弱性）。alert 存證補 `video_abandoned_sessions` 辨識孤兒。
+- 測試＋10（單次 activate、錯誤路徑釋 sample、close 先 Shutdown、孤兒後解脫自釋、斜率觸發／滯留不動作、service 端 active gating），285 項雙版本全綠。
+
 ### 記憶體閘門攔下真實洩漏：close→open 循環 driver 堆緩衝（2026-12-09）
 
 - **事件**：Video 頁顯示 `MEM_GUARD` 警戒——daemon 進程 commit 300 秒內 +8.4GB（閘門 2GB），與 330GB 事故同模式，**非誤報**；警報存證線程堆疊指向 `mf.read`/`_grab_loop`。取樣曲線：26MB → 恆速 ~250MB/s（≈60fps×4.15MB，一顆 1080p YUY2 影框）→ 停拍後 **持平不歸還**（commit 74GB／WS 3.37GB）。
-- **根因（受控重現）**：close→open 快速循環下再開 1080p60，**每次循環漏 1.8~5.6GB commit**；單一連續 session（90 秒 1080p60）完全乾淨（28MB 穩定）。觸發鏈：UI 自動開啟與手動 re-apply 互相搶裝置 → 快速 close/open 循環 → UVC 驅動在管線尚未完全拆毀時重新協商、堆積串流緩衝（commit 計在本機進程）。heap decommit 後 WS 仍小幅成長——屬驅動層行為，無法自程式端根治，以「減少循環＋異常即停」雙管抑制。
+- **根因（受控重現）**：close→open 快速循環下再開 1080p60，**每次循環漏 1.8~5.6GB commit**；單一連續 session（90 秒 1080p60）完全乾淨（28MB 穩定）。觸發鏈：UI 自動開啟與手動 re-apply 互相搶裝置 → 快速 close/open 循環 → UVC 驅動在管線尚未完全拆毀時重新協商、堆積串流緩衝（commit 計在本機進程）。停拍後殘留的 commit 屬驅動層持有，無法自使用者端 free——以「減少循環＋異常即停」雙管抑制，daemon 重啟即歸零。
 - **保護升級**（memdiag alert 不再只擋新任務）：
   - **警戒觸發即自動關閉視訊擷取**（`MemDiag.alert_sink` → `Service._memdiag_alert_action`）：擷取唯讀可重啟、且是實證洩漏向量；UART 收集／任務／flash **絕不動**。
   - **growth 型警戒解除修正**：原解除條件綁 16GB 門檻一半，growth 事件（commit 未達門檻）實際上永不解除——改為「連續 2 樣本無規則觸發且單步成長 < 警戒/10」。
-  - **HeapDeCommitFreeBlockThreshold=256KB**（`decommit_free_threshold()`，daemon 啟動套用）：NT heap 釋放大區塊時歸還 commit 給 OS，消除既有堆積殘留（重啟前本機滯留 21.8GB 即此形態）。
 - **循環抑制**（video.py）：
   - **open 冪等**：同裝置同effective格式的 open（UI 自動開啟撞上）直接回現況、不碰驅動；不同格式仍 VIDEO_BUSY。
   - **teardown grace 1.5s**：close 後 1.5 秒內的 open 自動等驅動拆完再開。
-- 測試＋5（alert_sink 觸發／容錯、growth 解除、decommit 安全、冪等 open、grace 等待），276 項雙版本全綠。實測：修復後正常 1080p60 長時間擷取 90 秒 commit 穩定 28MB、close 後不滯留。
+- 測試＋4（alert_sink 觸發／容錯、growth 解除、冪等 open、grace 等待），275 項雙版本全綠。實測：修復後正常 1080p60 長時間擷取 90 秒 commit 穩定 28MB、close 後不滯留。
 
 ### Video 頁大視窗修正（2026-12-09）
 

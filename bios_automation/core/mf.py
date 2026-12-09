@@ -381,25 +381,32 @@ class CaptureStream:
         self._reader = reader
         self._source = source
         self.format = dict(fmt)
+        self.formats = []  # native list, filled by open_capture(); single enumeration
 
     def read(self) -> bytes:
         """Blocks until the next frame. b'' = skipped (tick/null). Raises
         MfError when the device or stream fails."""
         sample = c_void_p()
         actual, flags, ts = c_ulong(), c_ulong(), ctypes.c_longlong()
-        _check(_call(self._reader, 9,
-                     [c_ulong, c_ulong, POINTER(c_ulong), POINTER(c_ulong),
-                      POINTER(ctypes.c_longlong), POINTER(c_void_p)])(
-            self._reader, 0, 0, byref(actual), byref(flags), byref(ts), byref(sample)),
-            "ReadSample")
-        # flags is a ctypes c_ulong: bitwise ops need .value (c_ulong & int raises).
-        if flags.value & READERF_ERROR:
-            raise MfError("擷取裝置回報錯誤（READERF_ERROR）")
-        if flags.value & READERF_ENDOFSTREAM:
-            raise MfError("擷取裝置結束資料流（ENDOFSTREAM）")
-        if not sample.value:
-            return b""
+        hr = _call(self._reader, 9,
+                   [c_ulong, c_ulong, POINTER(c_ulong), POINTER(c_ulong),
+                    POINTER(ctypes.c_longlong), POINTER(c_void_p)])(
+            self._reader, 0, 0, byref(actual), byref(flags), byref(ts), byref(sample))
+        # Everything after ReadSample must release `sample`: a failing driver may
+        # return hr<0 OR READERF_ERROR / ENDOFSTREAM while still handing back a
+        # sample (2026-12: every unreleased MJPEG sample = one 4.15 MB committed
+        # buffer sized to dwMaxVideoFrameBufferSize). _release is NULL-safe, so
+        # the normal failure path (sample NULL) has no side effect. _check is
+        # inside the try for exactly this reason.
         try:
+            _check(hr, "ReadSample")
+            # flags is a ctypes c_ulong: bitwise ops need .value (c_ulong & int raises).
+            if flags.value & READERF_ERROR:
+                raise MfError("擷取裝置回報錯誤（READERF_ERROR）")
+            if flags.value & READERF_ENDOFSTREAM:
+                raise MfError("擷取裝置結束資料流（ENDOFSTREAM）")
+            if not sample.value:
+                return b""
             buf = c_void_p()
             _check(_call(sample.value, 41, [POINTER(c_void_p)])(
                 sample.value, byref(buf)), "ConvertToContiguousBuffer")
@@ -426,6 +433,15 @@ class CaptureStream:
             _release(sample.value)
 
     def close(self):
+        # Shut the pipeline down explicitly before releasing. The reader only
+        # shuts the source down when ITS last ref drops; if any sample/buffer
+        # ref is still outstanding (grab thread just unwound), Release alone
+        # leaves the UVC source started and its sample buffers committed.
+        # Shutdown is idempotent and safe to call first (2026-12 review #2.3).
+        try:
+            self.shutdown()
+        except Exception:  # noqa: BLE001 - best effort; must still Release below
+            pass
         if self._reader:
             _release(self._reader)
             self._reader = None
@@ -450,14 +466,22 @@ class CaptureStream:
         return _call(self._source, 13, restype=c_long)(self._source)
 
 
-def open_capture(device_index, fmt):
-    """Activate a device and switch stream 0 to one of its native types.
+def open_capture(device_index, fmt=None, picker=None):
+    """Activate a device ONCE and switch stream 0 to one of its native types.
 
-    `fmt` comes from list_native_formats()/CaptureStream of the SAME device
-    enumeration round. Returns a CaptureStream; caller closes it."""
+    picker(native_formats) -> chosen-format-dict is the single-activation path:
+    native formats are enumerated here (on the live reader) and handed to
+    `picker`, so the caller never needs a separate list_native_formats() -- a
+    whole extra ActivateObject -- first. 2026-12 review #2.1: opening a device
+    must not be a close->open on itself (the exact pattern the UVC driver
+    piles stream buffers under). `fmt` is the legacy path naming a format the
+    caller already enumerated. Returns a CaptureStream whose `.formats` is the
+    native list; caller closes it."""
     dlls = _load()
     if not dlls:
         raise MfError(unavailable_reason() or "Media Foundation 不可用")
+    if picker is None and fmt is None:
+        raise MfError("open_capture 需要 picker 或 fmt 其中之一")
     init_process()
     activates = _enumerate_activates(dlls)
     try:
@@ -471,21 +495,24 @@ def open_capture(device_index, fmt):
             raise
         try:
             native = _native_formats(reader)
+            chosen = picker(native) if picker is not None else fmt
             match = next((t for t in native
-                          if t["index"] == fmt["index"] and t["fourcc"] == fmt["fourcc"]),
+                          if t["index"] == chosen["index"] and t["fourcc"] == chosen["fourcc"]),
                          None)
             if match is None:
-                raise MfError(f"裝置已改變格式（找不到 {fmt['fourcc']} #{fmt['index']}），請重試")
+                raise MfError(f"裝置已改變格式（找不到 {chosen['fourcc']} #{chosen['index']}），請重試")
             mt = c_void_p()
             _check(_call(reader, 5, [c_ulong, c_ulong, POINTER(c_void_p)])(
-                reader, 0, fmt["index"], byref(mt)), "GetNativeMediaType")
+                reader, 0, chosen["index"], byref(mt)), "GetNativeMediaType")
             try:
                 _check(_call(reader, 7, [c_ulong, POINTER(c_ulong), c_void_p])(
                     reader, 0, None, mt.value), "SetCurrentMediaType")
             finally:
                 _release(mt.value)
-            return CaptureStream(dlls, reader, source, fmt)
-        except MfError:
+            stream = CaptureStream(dlls, reader, source, chosen)
+            stream.formats = native
+            return stream
+        except Exception:  # MfError from an MF call, or ToolError from picker
             _release(reader)
             _release(source)
             raise

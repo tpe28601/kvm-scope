@@ -39,39 +39,26 @@ ALERT_COMMIT_BYTES = 16 * 1024 ** 3   # process commit ceiling that is abnormal
 ALERT_GROWTH_BYTES = 2 * 1024 ** 3    # growth over GROWTH_WINDOW while idle-ish
 ALERT_GROWTH_WINDOW = 300.0
 CLEAR_RATIO = 0.5                  # alert clears after 2 samples < ratio*alert
-# Freed heap blocks >= this many bytes are decommitted back to the OS instead of
-# kept committed in the NT heap's free lists (2026-12: 60fps MJPEG frame copies
-# drove tens of GB of commit with a ~3 GB working set - the 330 GB incident).
-DECOMMIT_FREE_BLOCK_THRESHOLD = 256 * 1024
+# Slope is the fast detector the 300 s growth window is too slow to be: the
+# 2026-12 UVC leak ran 110-250 MB/s and would sit under BOTH the 16 GB ceiling
+# and the 2 GB/300 s growth rule until ~9 GB had piled up. A steep commit slope
+# over a short window catches it within ~one minute; a high-but-flat commit is
+# historical retention (warn, guard blocks new work) but NOT active, so a stable
+# long capture is never auto-stopped for a past leak. 2026-12 review section 4.
+SLOPE_WINDOW = 60.0                # ~2 samples: measure commit slope here
+ALERT_SLOPE_BPS = 40 * 1024 ** 2   # commit rising >= this over SLOPE_WINDOW -> alert
+# "active" = the leak is moving NOW (auto-stop the capture); a high-but-flat
+# commit is retention (warn only). Set BELOW the growth rule's implied rate
+# (2 GB / 300 s ~= 6.7 MB/s) so a sustained leak in that band is still caught,
+# yet above the noise of any legitimate steady state (this daemon idles ~0).
+SLOPE_STALL_BPS = 5 * 1024 ** 2    # >= this -> "active" (still leaking), not stale
 WARN_OP_DELTA = 64 * 1024 ** 3 // 1024  # 64 MB in one op -> warn line
 RING_KEEP_FILES = 4
 RING_MAX_BYTES = 4 * 1024 ** 1024
+ALERT_DUMP_KEEP = 20               # most recent alert-*.json kept; older pruned
 
 
 # --------------------------------------------------------------------------- APIs
-
-def decommit_free_threshold(threshold=DECOMMIT_FREE_BLOCK_THRESHOLD):
-    """Ask the process heap (CRT default heap) to release commit when freeing
-    blocks >= threshold. Best-effort; returns the applied value or 0."""
-    if not IS_WIN:
-        return 0
-    try:
-        k32 = ctypes.windll.kernel32
-        k32.GetProcessHeap.restype = ctypes.c_void_p
-        heap = k32.GetProcessHeap()
-        if not heap:
-            return 0
-        val = ctypes.c_size_t(threshold)
-        # HeapSetInformation(Heap, HeapDeCommitFreeBlockThreshold (=4), &val, sizeof)
-        k32.HeapSetInformation.argtypes = [ctypes.c_void_p, ctypes.c_int,
-                                           ctypes.c_void_p, ctypes.c_size_t]
-        k32.HeapSetInformation.restype = ctypes.c_int
-        if not k32.HeapSetInformation(heap, 4, ctypes.byref(val), ctypes.sizeof(val)):
-            return 0
-        return threshold
-    except Exception:  # noqa: BLE001 - diagnostics must never break the daemon
-        return 0
-
 
 class _PMC(ctypes.Structure):
     """PROCESS_MEMORY_COUNTERS_EX (PrivateUsage = "Private Bytes")."""
@@ -216,12 +203,17 @@ class MemDiag:
                  alert_commit=ALERT_COMMIT_BYTES, alert_growth=ALERT_GROWTH_BYTES,
                  growth_window=ALERT_GROWTH_WINDOW, warn_op_delta=WARN_OP_DELTA,
                  keep_files=RING_KEEP_FILES, max_file_bytes=RING_MAX_BYTES,
+                 slope_window=SLOPE_WINDOW, slope_stall_bps=SLOPE_STALL_BPS,
+                 alert_slope_bps=ALERT_SLOPE_BPS,
                  context_fn=None, event_sink=None, alert_sink=None):
         self.dir = Path(diag_dir)
         self.interval = max(1.0, float(interval))
         self.alert_commit = int(alert_commit)
         self.alert_growth = int(alert_growth)
         self.growth_window = float(growth_window)
+        self.slope_window = max(self.interval, float(slope_window))
+        self.slope_stall_bps = int(slope_stall_bps)
+        self.alert_slope_bps = int(alert_slope_bps)
         self.warn_op_delta = int(warn_op_delta)
         self.keep_files = max(2, int(keep_files))
         self.max_file_bytes = max(64 * 1024, int(max_file_bytes))
@@ -242,11 +234,6 @@ class MemDiag:
     def start(self):
         if self._thread is not None:
             return
-        applied = decommit_free_threshold()
-        try:
-            self._write({"kind": "config", "decommit_free_block_bytes": applied})
-        except Exception:  # noqa: BLE001
-            pass
         self._thread = threading.Thread(target=self._loop, daemon=True,
                                         name="memdiag-sampler")
         self._thread.start()
@@ -299,10 +286,21 @@ class MemDiag:
         if self._win is None:
             return False  # no trustworthy commit counters → rules disabled
         commit = entry["commit"]
+        if commit == 0 and self._alert is not None:
+            # A transient psapi failure returns commit 0. Reading that as
+            # "flat/low" would falsely clear a live alert, so skip judgement.
+            return False
+        slope = self._slope_bps(entry)
         reason, kind = None, None
         if commit >= self.alert_commit:
             reason = f"commit {commit / 1024 ** 3:.1f} GB >= {self.alert_commit / 1024 ** 3:.0f} GB"
             kind = "ceiling"
+        elif slope >= self.alert_slope_bps:
+            # Fast leak: caught here long before the 16 GB ceiling or the slow
+            # growth window fill (the 2026-12 UVC leak ran 110-250 MB/s).
+            reason = (f"commit rising {slope / 1024 ** 2:.0f} MB/s over "
+                      f"{int(self.slope_window)} s (>= {self.alert_slope_bps / 1024 ** 2:.0f} MB/s)")
+            kind = "slope"
         else:
             old = self._sample_at_least(self.growth_window)
             if old is not None and commit - old["commit"] >= self.alert_growth:
@@ -311,16 +309,22 @@ class MemDiag:
                 kind = "growth"
         if reason and self._alert is None:
             self._alert = {"since_ms": entry["t_ms"], "reason": reason,
-                           "commit": commit, "kind": kind}
+                           "commit": commit, "kind": kind,
+                           "slope_bps": slope, "active": slope >= self.slope_stall_bps}
             self._clear_streak = 0
             return True
         if self._alert is not None:
-            # Growth alerts must clear once the growth stops even while commit
-            # sits below the ceiling gate (a leaked-but-stable heap is fine;
-            # a still-growing one is not).
-            prev = self._samples[-2] if len(self._samples) >= 2 else None
-            calm_step = prev is None or commit - prev["commit"] < self.alert_growth / 10.0
-            if not reason and calm_step and commit < self.alert_commit * CLEAR_RATIO:
+            # active tracks whether the leak is moving NOW (drives the auto-stop
+            # action), refreshed every sample so a stopped leak goes stale.
+            self._alert["slope_bps"] = slope
+            self._alert["active"] = slope >= self.slope_stall_bps
+            # Clear only once NO rule fires and commit has fallen back under half
+            # the ceiling, held for 2 consecutive samples. Clearing must follow
+            # the rules themselves, not slope alone: a steady sub-ceiling leak
+            # keeps the growth rule firing, and clearing on a flat slope would
+            # re-raise it every cycle -- churning alert dumps and opening a guard
+            # hole once per cycle (2026-12 review section 4).
+            if reason is None and commit < self.alert_commit * CLEAR_RATIO:
                 self._clear_streak += 1
                 if self._clear_streak >= 2:
                     self._alert = None
@@ -329,6 +333,16 @@ class MemDiag:
             else:
                 self._clear_streak = 0
         return False
+
+    def _slope_bps(self, entry):
+        """commit bytes/sec over ~slope_window (0.0 when history is too short)."""
+        old = self._sample_at_least(self.slope_window)
+        if old is None or old is entry:
+            return 0.0
+        dt = (entry["t_ms"] - old["t_ms"]) / 1000.0
+        if dt <= 0:
+            return 0.0
+        return max(0.0, (entry["commit"] - old["commit"]) / dt)
 
     def _sample_at_least(self, window_sec):
         if len(self._samples) < 2:
@@ -362,6 +376,14 @@ class MemDiag:
             self.dir.mkdir(parents=True, exist_ok=True)
             (self.dir / name).write_text(
                 json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+            # Names sort chronologically; bound the directory like the ring log
+            # so long-running daemons never pile up evidence files unbounded.
+            old = sorted(glob.glob(str(self.dir / "alert-*.json")))
+            for stale in old[:-ALERT_DUMP_KEEP]:
+                try:
+                    os.remove(stale)
+                except OSError:
+                    pass
         except OSError:
             pass
         self._emit("memdiag.alert", alert)
@@ -437,6 +459,9 @@ class MemDiag:
                 "thresholds": {"alert_commit": self.alert_commit,
                                "alert_growth": self.alert_growth,
                                "growth_window_sec": self.growth_window,
+                               "slope_stall_bps": self.slope_stall_bps,
+                               "alert_slope_bps": self.alert_slope_bps,
+                                "slope_window_sec": self.slope_window,
                                "interval_sec": self.interval},
                 "ring": ring,
                 "context": self._context(),

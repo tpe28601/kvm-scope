@@ -213,5 +213,42 @@ class ServiceStatusTests(ServiceCase):
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
 
 
+class MemDiagAlertActionTests(ServiceCase):
+    """Review section 4: the action layer auto-stops a capture only when the
+    commit alert is ACTIVE (still growing), never for a high-but-flat retention."""
+
+    class Recorder:
+        def __init__(self):
+            self.closed = 0
+
+        def status(self):
+            return {"state": "running"}
+
+        def close(self):
+            self.closed += 1
+            return {"state": "closed"}
+
+    def _wait(self, pred, timeout=3.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_stale_alert_does_not_stop_capture(self):
+        rec = MemDiagAlertActionTests.Recorder()
+        self.svc.video = rec
+        self.svc._memdiag_alert_action({"reason": "commit 20 GB", "active": False})
+        time.sleep(0.2)
+        self.assertEqual(rec.closed, 0)
+
+    def test_active_alert_stops_capture(self):
+        rec = MemDiagAlertActionTests.Recorder()
+        self.svc.video = rec
+        self.svc._memdiag_alert_action({"reason": "commit grew", "active": True})
+        self.assertTrue(self._wait(lambda: rec.closed == 1))
+
+
 if __name__ == "__main__":
     unittest.main()

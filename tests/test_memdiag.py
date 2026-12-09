@@ -148,27 +148,27 @@ class MemDiagTests(unittest.TestCase):
     def test_growth_alert_clears_when_growth_stops(self):
         # A growth alert must clear once the growth stops even though commit
         # never reaches the ceiling gate (leaked-but-stable heap is tolerated).
+        # Driven with explicit t_ms so clearing is deterministic, not tied to
+        # wall-clock scheduling between samples.
         events = []
-        diag = make_diag(self.tmp, alert_commit=10 ** 12, alert_growth=50, growth_window=0.001,
-                         event_sink=lambda n, d: events.append((n, d)))
-        seq = iter([(10, 5), (200, 5), (201, 5), (202, 5)])
-        with FakeWin():
-            memdiag.proc_counters = lambda win: next(seq)
-            diag.sample()
-            time.sleep(0.01)
-            diag.sample()
-            self.assertIsNotNone(diag.alert)
-            self.assertEqual(diag.alert["kind"], "growth")
-            diag.sample()
-            diag.sample()  # two calm steps (< alert_growth/10) → clear
+        diag = make_diag(self.tmp, alert_commit=10 ** 12, alert_growth=50,
+                         growth_window=10.0, event_sink=lambda n, d: events.append((n, d)))
+
+        def step(t_ms, commit):
+            entry = {"kind": "sample", "t_ms": t_ms, "commit": commit}
+            diag._samples.append(entry)
+            with diag._lock:
+                diag._eval_alert(entry)
+
+        step(0, 10)
+        step(11_000, 200)   # +190 over 11 s (>= 50) -> growth raises
+        self.assertIsNotNone(diag.alert)
+        self.assertEqual(diag.alert["kind"], "growth")
+        step(22_000, 201)   # growth stopped: 1st calm sample, alert still held
+        self.assertIsNotNone(diag.alert)
+        step(33_000, 202)   # 2nd calm sample -> clears
         self.assertIsNone(diag.alert)
         self.assertIn("memdiag.cleared", [n for n, _ in events])
-
-    def test_decommit_free_threshold_is_safe(self):
-        # Windows: applies (returns threshold) or no-ops (0) - never raises.
-        # Other platforms: always 0.
-        result = memdiag.decommit_free_threshold()
-        self.assertIn(result, (0, memdiag.DECOMMIT_FREE_BLOCK_THRESHOLD))
 
     def test_alert_clears_after_two_low_samples(self):
         events = []
@@ -184,6 +184,52 @@ class MemDiagTests(unittest.TestCase):
         self.assertIsNone(diag.alert)
         diag.guard("開啟視訊")  # no raise
         self.assertEqual([n for n, _ in events], ["memdiag.alert", "memdiag.cleared"])
+
+    def test_active_flag_true_when_slope_high(self):
+        # Review section 4: an alert that is climbing (steep slope) is ACTIVE ->
+        # the action layer may auto-stop the leaking capture.
+        MB = 1024 ** 2
+        diag = make_diag(self.tmp, alert_commit=1000, alert_growth=10 ** 12,
+                         slope_window=10.0, slope_stall_bps=10 * MB)
+        diag._samples.append({"kind": "sample", "t_ms": 0, "commit": 0})
+        entry = {"kind": "sample", "t_ms": 30_000, "commit": 400 * MB}  # ~13 MB/s
+        diag._samples.append(entry)
+        with diag._lock:
+            self.assertTrue(diag._eval_alert(entry))
+        self.assertTrue(diag.alert["active"])
+        self.assertEqual(diag.alert["kind"], "ceiling")
+        self.assertGreaterEqual(diag.alert["slope_bps"], 10 * MB)
+
+    def test_stale_flag_when_commit_high_but_flat(self):
+        # A high-but-flat commit is historical retention: alert stays (guard
+        # still blocks new work) but active=False -> never kills a healthy
+        # running capture for a past leak.
+        MB = 1024 ** 2
+        diag = make_diag(self.tmp, alert_commit=1000, alert_growth=10 ** 12,
+                         slope_window=10.0, slope_stall_bps=10 * MB)
+        diag._samples.append({"kind": "sample", "t_ms": 0, "commit": 200 * MB})
+        entry = {"kind": "sample", "t_ms": 30_000, "commit": 202 * MB}  # ~0.07 MB/s
+        diag._samples.append(entry)
+        with diag._lock:
+            self.assertTrue(diag._eval_alert(entry))  # ceiling crossed
+        self.assertFalse(diag.alert["active"])
+        self.assertLess(diag.alert["slope_bps"], 10 * MB)
+
+    def test_slope_rule_raises_fast_leak(self):
+        # The whole point of the slope gate: a fast leak is caught here even
+        # though the ceiling and the slow growth window are both parked far
+        # away (this is exactly the 16 GB-ceiling gap the 2026-12 incident hit).
+        MB = 1024 ** 2
+        diag = make_diag(self.tmp, alert_commit=10 ** 12, alert_growth=10 ** 12,
+                         slope_window=60.0, alert_slope_bps=40 * MB)
+        diag._samples.append({"kind": "sample", "t_ms": 0, "commit": 20 * MB})
+        entry = {"kind": "sample", "t_ms": 60_000, "commit": 2_720 * MB}  # 45 MB/s
+        diag._samples.append(entry)
+        with diag._lock:
+            self.assertTrue(diag._eval_alert(entry))
+        self.assertEqual(diag.alert["kind"], "slope")
+        self.assertTrue(diag.alert["active"])
+        self.assertGreaterEqual(diag.alert["slope_bps"], 40 * MB)
 
     def test_growth_rule_raises(self):
         # absolute rule parked far away so only the growth rule can fire

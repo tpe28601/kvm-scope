@@ -50,13 +50,60 @@ def _try_source_shutdown(stream, note):
     The HRESULT goes into `note` for status.last_error: whether Shutdown
     itself failed or the driver ignored it decides the operator's next step
     (retry close vs replug). Any exception is non-actionable: the caller
-    simply re-joins the grab thread and reports state as before."""
+    simply re-joins the grab thread and reports state as before.
+
+    This helper calls into COM (Shutdown is a vtable call), so it needs its
+    own apartment like every other COM-touching thread (2026-12 review)."""
+    try:
+        mf.ensure_thread_com()
+    except Exception as exc:  # noqa: BLE001 - no apartment -> cannot safely call COM
+        note.append(f"Shutdown COM 初始化失敗：{exc}")
+        return
     try:
         hr = stream.shutdown()
         if isinstance(hr, int):
             note.append(f"Shutdown hr=0x{hr & 0xFFFFFFFF:08X}")
     except Exception as exc:  # noqa: BLE001 - cleanup path, nothing to do with it
         note.append(f"Shutdown 例外：{exc}")
+    finally:
+        mf.uninit_thread_com()
+
+
+def _reap_video_pipeline(thread, killer, stream):
+    """Sole owner of a wedged session's teardown (2026-12 review #2.2).
+
+    A close() that could not clear every thread that may still be inside a COM
+    call on this pipeline must NOT release it here (use-after-release) nor hand
+    ownership to the grab thread's finally (the grab thread may already have
+    unwound while the shutdown helper stayed wedged -> nothing would ever
+    release, the exact leak). Instead ONE janitor waits for both helper threads
+    to leave the COM objects, then is the only caller of stream.close(). If the
+    driver never unwinds this daemon thread stays parked (bounded: only wedged
+    closes spawn one) and the refs are reclaimed at process exit, exactly as
+    before -- but the moment the driver frees the device the committed sample
+    buffers go away instead of leaking at ~250 MB/s forever.
+
+    The janitor performs the final Shutdown + Release, so it must run on a
+    COM-initialised apartment (mf invariant); releasing without one is undefined
+    for objects whose last Release destructs and re-enters MF services."""
+    try:
+        mf.ensure_thread_com()
+    except Exception:  # noqa: BLE001 - proceed anyway: skipping the Release would leak the pipeline
+        pass
+    try:
+        if thread is not None:
+            thread.join()          # never release while the grab thread is live
+        if killer is not None:
+            killer.join()          # ... or while Shutdown is still in a COM call
+        if stream is not None:
+            stream.close()
+    except Exception:  # noqa: BLE001 - best effort; nothing left to report to
+        pass
+    finally:
+        try:
+            mf.uninit_thread_com()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 class VideoManager:
@@ -130,15 +177,29 @@ class VideoManager:
             time.sleep(grace)  # let the UVC driver finish tearing down
         rows = self.devices()
         target = self._select_device(rows, index, name)
-        formats = self.formats(target["index"])
-        if not formats:
-            raise ToolError("VIDEO_NO_FORMATS", f"{target['name']} 沒有回傳任何媒體格式。", 409)
-        chosen = pick_format(formats, fourcc=fourcc, width=width, height=height, fps=fps)
+        # Single activation: open_capture enumerates the native formats on the
+        # live reader and lets pick_format choose among them, so open() never
+        # does a separate list_native_formats() activate (which would make
+        # every open a rapid close->open on the driver -- 2026-12 review #2.1).
+        # pick_format's ToolError (e.g. requested fourcc absent) bubbles up
+        # unchanged; open_capture releases the COM refs before re-raising.
+        def _picker(native):
+            return pick_format(native, fourcc=fourcc, width=width, height=height, fps=fps)
         try:
-            stream = mf.open_capture(target["index"], chosen)
+            stream = mf.open_capture(target["index"], picker=_picker)
         except mf.MfError as exc:
             raise ToolError("VIDEO_OPEN_FAILED",
                             f"開啟 {target['name']} 失敗：{exc}", 500) from exc
+        # stream.formats is the native list enumerated inside open_capture; if
+        # it is empty we are already unreachable (pick_format raised ToolError on
+        # an empty list, re-raised here after open_capture released the refs). Do
+        # NOT call self.formats() as a fallback -- that would re-activate the
+        # device, the very close->open #2.1 removed.
+        formats = list(getattr(stream, "formats", None) or [])
+        if not formats:
+            stream.close()  # release the opened pipeline before failing (#2.1)
+            raise ToolError("VIDEO_NO_FORMATS", f"{target['name']} 沒有回傳任何媒體格式。", 409)
+        chosen = dict(stream.format)
         session = {
             "stream": stream,
             "device_index": target["index"],
@@ -148,6 +209,7 @@ class VideoManager:
             "format": dict(chosen),
             "stop": threading.Event(),
             "thread": None,
+            "killer": None,      # single IMFMediaSource::Shutdown helper (see close())
             "state": "starting",
             "ring": deque(),
             "ring_bytes": 0,
@@ -236,31 +298,40 @@ class VideoManager:
                 # blocked call returns MF_E_SHUTDOWN and the thread unwinds.
                 # Best effort on a helper thread: a fully wedged driver could
                 # block Shutdown itself, and close() must stay responsive
-                # (daemon shutdown waits on it).
-                killer = threading.Thread(target=_try_source_shutdown,
-                                          args=(stream, note), daemon=True,
-                                          name="video-shutdown")
-                killer.start()
-                killer.join(2.0)
+                # (daemon shutdown waits on it). ONE helper per session, created
+                # under the lock: two concurrent closes must not each spawn a
+                # killer, or the loser's un-joined killer would still be inside
+                # Shutdown when the reap janitor Releases (2026-12 review).
+                with self._cond:
+                    if self._session is session and session["killer"] is None:
+                        k = threading.Thread(target=_try_source_shutdown,
+                                             args=(stream, note), daemon=True,
+                                             name="video-shutdown")
+                        session["killer"] = k
+                        k.start()
+                    killer = session["killer"]
+                if killer is not None:
+                    killer.join(2.0)
                 thread.join(JOIN_TIMEOUT_SEC)
         with self._cond:
             if self._session is not session:
-                # A concurrent close already orphaned this session (or a new
-                # one opened while we were joining): never mutate state that
-                # no longer belongs to us.
+                # A concurrent close already reaped this session (or a new one
+                # opened while we were joining): never mutate state that no
+                # longer belongs to us, and never spawn a second janitor.
                 return {"state": "closed"}
             if (thread and thread.is_alive()) or (killer and killer.is_alive()):
-                # Neither join nor Shutdown freed the grab thread (or the
-                # Shutdown helper is still stuck inside the COM call):
-                # releasing the COM objects now would be a use-after-release
-                # crash, and keeping the session wedges the whole video
-                # feature until a daemon restart, so ORPHAN it instead:
-                # detach the session so open/close work again; the stuck
-                # thread stays daemon and unwinds by itself if the driver
-                # ever frees the device; its COM refs then leak until daemon
-                # exit (bounded: only wedged closes do this).
+                # Neither join nor Shutdown cleared every thread that may still
+                # be inside a COM call (grab wedged in ReadSample, or the
+                # Shutdown helper wedged in IMFMediaSource::Shutdown). Releasing
+                # here would be use-after-release, and either thread could have
+                # unwound first, so we cannot hand ownership to one of them.
+                # Detach the session so open/close work again and hand teardown
+                # to ONE janitor that joins both before releasing (#2.2).
                 self._abandoned += 1
                 self._session = None
+                threading.Thread(target=_reap_video_pipeline,
+                                 args=(thread, killer, stream), daemon=True,
+                                 name="video-reap").start()
                 return {"state": "abandoned",
                         "abandoned_sessions": self._abandoned,
                         "hint": ("UVC 驅動卡死（" + ("; ".join(note) or "Shutdown 未生效")
@@ -374,6 +445,13 @@ class VideoManager:
                         session["state"] = "running"
                     self._cond.notify_all()
         finally:
+            # Never release the COM pipeline from here. Teardown belongs to
+            # exactly one thread (close() normal path, or the reap janitor for a
+            # wedged session): this thread and the shutdown helper can both be
+            # inside a COM call, and whichever released last would free objects
+            # the other is still using (2026-12 review). The janitor joins this
+            # thread before it releases, so the pipeline is torn down once, and
+            # only after no thread can touch it.
             mf.uninit_thread_com()
 
     def _mark_lost(self, session, message):

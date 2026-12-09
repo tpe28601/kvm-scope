@@ -122,12 +122,17 @@ class Service:
     def _memdiag_context(self):
         """What the daemon is busy with, captured inside alert dumps."""
         try:
+            vstat = self.video.status()
             return {"running_tasks": [t["kind"] for t in self.tasks.list()
                                       if t["state"] == "running"],
                     "active_captures": len([r for r in self.capture.list_active()
                                             if r["state"] in ("running", "reconnecting",
                                                                "starting")]),
-                    "video_state": self.video.status()["state"],
+                    "video_state": vstat["state"],
+                    # abandoned>0 means a wedged UVC pipeline still holds COM
+                    # refs off-manager: the leak source survives close(), so an
+                    # alert here points at the orphan, not the running capture.
+                    "video_abandoned_sessions": vstat.get("abandoned_sessions", 0),
                     "memory_available": self.memory.available()}
         except Exception:  # noqa: BLE001 - context must never break sampling
             return {}
@@ -137,10 +142,16 @@ class Service:
         self.storage.append_event("mcp", name, data)
 
     def _memdiag_alert_action(self, alert):
-        """Commit anomaly confirmed: stop the one activity that is read-only,
-        resumable and a proven commit-leak vector (the 2026-12 MF/UVC pipeline
-        grew ~250 MB/s while capturing). UART captures, tasks and flash are
-        NEVER touched here - they may hold evidence or irreversible work."""
+        """A commit anomaly was confirmed. Stop the one activity that is
+        read-only, resumable and a proven commit-leak vector (the 2026-12 MF/UVC
+        pipeline grew ~250 MB/s) -- but ONLY when the alert is *active* (slope
+        high, still growing). A high-but-flat alert is historical retention: the
+        capture is not leaking now, so killing it would punish a healthy long
+        capture for a past leak. UART captures, tasks and flash are NEVER
+        touched here -- they may hold evidence or irreversible work."""
+        if not alert.get("active", True):
+            return
+
         def _stop():
             try:
                 if self.video.status()["state"] != "closed":

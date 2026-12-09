@@ -126,9 +126,12 @@ class FakeMf:
             raise MfError(f"no device {index}")
         return [dict(t) for t in table[index]]
 
-    def open_capture(self, index, fmt):
-        self.open_calls.append((index, dict(fmt)))
-        stream = self.stream_factory(index, fmt)
+    def open_capture(self, index, fmt=None, picker=None):
+        native = self.list_native_formats(index)
+        chosen = picker(native) if picker is not None else fmt
+        self.open_calls.append((index, dict(chosen)))
+        stream = self.stream_factory(index, chosen)
+        stream.formats = native
         self.streams.append(stream)
         return stream
 
@@ -272,6 +275,44 @@ class OpenCloseFrameTests(ManagerCase):
             mgr.open(index=0, width=1280, height=720, fps=30)
         self.assertEqual(ctx.exception.code, "VIDEO_BUSY")
         self.assertEqual(len(self.fake.open_calls), 1)
+
+    def test_open_activates_device_once(self):
+        # 2.1: opening must not be a close->open on itself. formats() used to
+        # activate the device to list formats, then open_capture() activated it
+        # again -> one open = two enumerations (the driver buffer-pile-up
+        # trigger). open_capture now enumerates native formats AND picks in a
+        # single activation, so a bare open triggers exactly one each.
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertEqual(len(self.fake.open_calls), 1)
+        self.assertEqual(len(self.fake.format_calls), 1)
+
+    def test_orphan_released_when_thread_later_unwinds(self):
+        # 2.2: a close() forced to ORPHAN (driver stuck, Shutdown ignored) must
+        # not leak the pipeline forever. The grab thread owns the COM apartment;
+        # once the driver finally unwinds its ReadSample, that thread tears the
+        # pipeline down itself.
+        class UninterruptibleStream(FakeStream):
+            def read(self):
+                self.hanging.set()
+                self._unblock.wait(5)   # like ReadSample stuck in a dying driver
+                raise MfError("ReadSample 失敗：HRESULT 0xC00D36B5")
+
+            def shutdown(self):
+                self.shutdown_calls += 1  # driver ignores Shutdown: no unblock
+
+        self.fake.stream_factory = lambda index, fmt: UninterruptibleStream(fmt)
+        with mock.patch.object(video, "JOIN_TIMEOUT_SEC", 0.2):
+            mgr = video.VideoManager()
+            mgr.open(index=0)
+            stream = self.fake.streams[0]
+            self.assertTrue(self.wait_for(lambda: stream.hanging.is_set()))
+            out = mgr.close()
+        self.assertEqual(out["state"], "abandoned")
+        self.assertFalse(stream.closed)   # close() must not release a live thread
+        stream._unblock.set()             # the driver finally frees the device
+        self.assertTrue(self.wait_for(lambda: stream.closed, timeout=3.0))
 
     def test_open_waits_teardown_grace_after_close(self):
         # UVC drivers need quiet time between close and re-open (2026-12
@@ -453,6 +494,10 @@ class OpenCloseFrameTests(ManagerCase):
                 t.join(15)
         self.assertEqual(sorted(o["state"] for o in outs), ["abandoned", "closed"])
         self.assertEqual(mgr.status()["abandoned_sessions"], 1)
+        # 2026-12 review: exactly ONE Shutdown helper per wedged session -- the
+        # loser must not spawn a second killer that nobody joins before the
+        # reap janitor Releases.
+        self.assertEqual(stream.shutdown_calls, 1)
 
 
 class RouteCase(unittest.TestCase):
@@ -717,6 +762,64 @@ class SourceShutdownTests(unittest.TestCase):
             stream._source = None
             stream.shutdown()  # 已釋放 → 不再打 COM
         self.assertEqual(calls, [(0x1234, 13)])
+
+
+class CloseTeardownTests(unittest.TestCase):
+    """2.3：close() 必須先 IMFMediaSource::Shutdown 再 Release，避免還有
+    sample 參考時 reader 未隨最後 Release 關閉 source，讓 UVC source 停在
+    started、sample buffer 一直被 commit。"""
+
+    def test_close_shuts_down_then_releases(self):
+        calls, releases = [], []
+
+        def fake_call(this, index, argtypes=(), restype=None):
+            calls.append((this, index))
+            return lambda *a: 0
+
+        stream = mf.CaptureStream(dlls={}, reader=0x100, source=0x1234, fmt={})
+        with mock.patch.object(mf, "_call", fake_call), \
+                mock.patch.object(mf, "_release", lambda o: releases.append(o)):
+            stream.close()
+        self.assertEqual(calls, [(0x1234, 13)])           # Shutdown first
+        self.assertEqual(releases, [0x100, 0x1234])       # Release reader, source
+        self.assertIsNone(stream._reader)
+        self.assertIsNone(stream._source)
+
+
+class ReadSampleReleaseTests(unittest.TestCase):
+    """2.4：READERF_ERROR／ENDOFSTREAM 時 reader 仍可能回非 NULL 的 sample，
+    每個未釋放的 MJPEG sample = 驅動依 dwMaxVideoFrameBufferSize 配的一顆
+    4.15 MB commit buffer。錯誤路徑也必須 Release。"""
+
+    class _Ref:
+        def __init__(self, obj):
+            self.contents = obj
+
+    def _error_releases_sample(self, flag):
+        released = []
+
+        def fake_call(this, index, argtypes=(), restype=None):
+            self.assertEqual(index, 9)
+
+            def read_sample(reader, stream, ctrl, p_actual, p_flags, p_ts, p_sample):
+                p_flags.contents.value = flag
+                p_sample.contents.value = 0xBEEF  # 非 NULL sample
+                return 0
+            return read_sample
+
+        stream = mf.CaptureStream(dlls={}, reader=0x1, source=None, fmt={})
+        with mock.patch.object(mf, "_call", fake_call), \
+                mock.patch.object(mf, "byref", ReadSampleReleaseTests._Ref), \
+                mock.patch.object(mf, "_release", released.append):
+            with self.assertRaises(mf.MfError):
+                stream.read()
+        self.assertEqual(released, [0xBEEF])
+
+    def test_error_flag_releases_sample(self):
+        self._error_releases_sample(mf.READERF_ERROR)
+
+    def test_endofstream_flag_releases_sample(self):
+        self._error_releases_sample(mf.READERF_ENDOFSTREAM)
 
 
 if __name__ == "__main__":
