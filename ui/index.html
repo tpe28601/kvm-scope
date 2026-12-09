@@ -19,7 +19,7 @@
     <button id="theme-toggle" class="tb-btn tb-btn--icon" type="button" aria-label="切換主題"><i data-tb-icon="sun"></i></button>
   </header>
 
-  <nav class="tb-tabs" aria-label="BIOS Automation 導覽">
+  <nav class="tb-tabs tool-tabs" aria-label="BIOS Automation 導覽">
     <a class="tb-tab" href="#overview"><i data-tb-icon="layout-dashboard"></i>總覽</a>
     <a class="tb-tab" href="#log"><i data-tb-icon="scroll-text"></i>Log</a>
     <a class="tb-tab" href="#console"><i data-tb-icon="terminal"></i>Console</a>
@@ -34,11 +34,11 @@
     <!-- ================= 總覽 ================= -->
     <section id="overview">
       <div class="tb-page-head"><div><h2>總覽</h2><p class="tb-muted">Core Service 即時狀態。收集由 daemon 持續執行，不受此頁面開關影響。</p></div></div>
-      <div class="tb-grid">
-        <div class="tb-card"><span class="tb-card__label"><span id="dot-service" class="tb-dot"></span>服務</span><strong id="ov-service">—</strong></div>
-        <div class="tb-card"><span class="tb-card__label"><span class="tb-dot tb-dot--busy"></span>進行中收集</span><strong id="ov-captures">0</strong></div>
-        <div class="tb-card"><span class="tb-card__label">執行中 task</span><strong id="ov-tasks">0</strong></div>
-        <div class="tb-card"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
+      <div class="ba-metrics">
+        <div class="tb-card ba-metric"><span class="tb-card__label"><span id="dot-service" class="tb-dot"></span>服務</span><strong id="ov-service">—</strong></div>
+        <div class="tb-card ba-metric"><span class="tb-card__label"><span class="tb-dot tb-dot--busy"></span>進行中收集</span><strong id="ov-captures">0</strong></div>
+        <div class="tb-card ba-metric"><span class="tb-card__label">執行中 task</span><strong id="ov-tasks">0</strong></div>
+        <div class="tb-card ba-metric"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
       </div>
       <h3 class="tb-section-title">進行中的收集</h3>
       <div id="ov-capture-list" class="tb-list" data-empty="目前沒有進行中的收集：在 Log 分頁或 DUT 頁啟動後會顯示在這裡。"></div>

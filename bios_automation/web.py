@@ -96,8 +96,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         ancestors = " ".join(("'self'", *self.server.hub_origins))
+        # The Hub's tool-theme.css is injected by tb-theme.js when embedded; without
+        # these sources the Hub background styles (incl. glass) silently never load.
+        theme_sources = " ".join(f"{origin}/tool-theme.css" for origin in self.server.hub_origins)
         self.send_header("Content-Security-Policy",
-                         f"default-src 'self'; style-src 'self'; script-src 'self'; "
+                         f"default-src 'self'; style-src 'self' {theme_sources}; script-src 'self'; "
                          f"base-uri 'none'; form-action 'none'; frame-ancestors {ancestors}")
         self.send_header("Cache-Control", "no-store")
         super().end_headers()

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Hub 嵌入主題接線（玻璃效果）＋總覽狀態卡（2026-12-09）
+
+- **CSP 放行 Hub 背景樣式（玻璃效果的根因）**：`tb-theme.js` 在嵌入時會跨源載入 Hub 的 `tool-theme.css`（graphite／glass／liquid 等背景風格都定義在該檔），但本工具 CSP 只有 `style-src 'self'`，該樣式表一直被擋、嵌入 Hub 後永遠是無風格外殼（本工具是 repo 內唯一漏此項的 tool）。比照 Build-Runner／Code-Flow 模式改為 `style-src 'self' {hub_origin}/tool-theme.css`（127.0.0.1 與 localhost 兩種寫法）；`tests/test_web` 加契約斷言防回歸。實測 Hub（glass）嵌入後 `tool-theme.css` 200 載入、卡片與分頁呈半透明玻璃。
+- **分頁列補 `tool-tabs` class**：tool-theme.css 的玻璃工具列規則以 `.tool-tabs` 為目標（Build-Runner 同款），原本只有 `tb-tabs` 不會套用。
+- **總覽狀態卡堆疊**：4 張卡原 label 與數字同線擠在一起、Hub 嵌入寬度下第 4 張換行——比照 Build-Runner `.metric` 新增 `ba-metrics`/`ba-metric`（label 上、28px 數字下、單列四格）。
+- Hub 背景風格屬 Hub 設定（Hub「管理工具」頁，存 localStorage `hub.bg`）；本次驗證已把本機 Hub 設為 glass。
+
 ### UI 視覺審查（全分頁，2026-12-09）
 
 - **未知 hash 不再白屏**：打錯連結（如 `#dut` ≠ `#duts`）改回落總覽並亮起對應頁籤（`route()` fallback）。

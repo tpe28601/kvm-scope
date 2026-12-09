@@ -36,6 +36,14 @@
 /* 取代 inline style 屬性（自家 CSP style-src 'self' 會擋 inline style）。 */
 .ba-mt-8 { margin-top: 8px; }
 
+/* 總覽狀態卡：label 與數字上下堆疊（同 Build-Runner 的 .metric），
+   4 張在 Hub 嵌入寬度下維持單列。 */
+.ba-metrics { display: grid; gap: var(--tb-space-3);
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: var(--tb-space-4); }
+.ba-metric { display: grid; gap: 5px; align-content: start; }
+.ba-metric strong { font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.ba-metric .tb-card__label { display: flex; align-items: center; gap: 6px; }
+
 /* 空清單／空檢視的提示：內容由 JS 填入後 :empty 自動失效。 */
 [data-empty]:empty::after {
   content: attr(data-empty);

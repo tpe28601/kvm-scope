@@ -169,6 +169,9 @@ class HealthAndStaticTests(WebCase):
         self.assertEqual(resp.status, 200)
         self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
         self.assertIn("frame-ancestors", resp.getheader("Content-Security-Policy"))
+        csp = resp.getheader("Content-Security-Policy")
+        # Hub 嵌入时 tb-theme.js 会跨源载入 tool-theme.css（玻璃等背景样式的来源）。
+        self.assertIn("http://127.0.0.1:8700/tool-theme.css", csp)
 
 
 class SecurityMiddlewareTests(WebCase):
