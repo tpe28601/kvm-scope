@@ -14,6 +14,7 @@
 - **`GET /api/video/stream`（MJPEG 即時串流）**：`multipart/x-mixed-replace` 直接推送影格環形緩衝的完整 JPEG（零轉碼）；新 `VideoManager.wait_frame(after_seq, timeout)` 以條件變量等新影格（無影格靜態場景不忙等）；裝置關閉即斷流、`starting` 可掛住等新影格；Viewer 關分頁屬正常結束。Video 分頁預設以 `<img src=/api/video/stream>` 顯示（「即時串流」勾選，取消回退 1 秒輪詢），串流中斷自動重連；實機 60 fps 推送、瀏覽器連續顯示。
 - **畫面隨視窗縮放**：影格改放 `.tb-vid-box`（黑底置中、`width:100%; object-fit:contain`）並新增「全螢幕」按鈕（`:fullscreen` 下自動放滿）；原先 `max-width:100%` 寫在 inline style，被本工具的 CSP（`style-src 'self'`）擋掉而從未生效（1920 原生寬溢出裁切）——這是「畫面不隨視窗縮放」的真正原因，改入 tool.css 後如預期縮放。
 - **Video 分頁自動開啟**（測試台情境：開頁面就要看到畫面，不必手動按開啟）：裝置為 `closed` 時自動呼叫開啟（沿用畫面選的格式，失敗 5 秒後再試）；`lost`（源中斷／裝置被拔）每 8 秒自動 close＋重開，接回線即恢復；手動「開啟裝置」按鈕與自動路徑共用同一函式（防並發重複 open）。
+- **格式改三個下拉＋串流中直接換**：單一格選拆為「編碼（MJPG 置頂＝建議，直通零解碼）／解析度（依編碼連動）／fps（依編碼＋解析度連動）」，解析度與 fps 各有「自動」；**串流中改選任一項即自動 close→open 套用**（實機：@60→@30、MJPG→NV12→回 MJPG 全程免手動關閉、影格即恢復），不再是「開著就鎖選單」。非 MJPG 格式瀏覽器無法顯示原始影格（零轉碼設計），畫面區改顯示明確提示而非破圖。
 - 測試 41 項 video（新增：卡死 close 解卡／孤離釋放＋重開、關閉中的 closing／VIDEO_CLOSING、並發 close 只孤離一次、Shutdown vtable 槽 13、wait_frame 語意、stream HTTP 契約 multipart 標頭與 part 主體、非 MJPG 串流 409）；全套 Python 3.12／3.14 雙綠。
 
 ### Mem-1.5（記憶專案＋匯出匯入，§12.10）

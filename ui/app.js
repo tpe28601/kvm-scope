@@ -56,6 +56,7 @@ let vidStreamAttached = false;  // <img> 目前是否掛在 /api/video/stream �
 let vidOpenInFlight = false;    // 同時只讓一個 open/close 自動流程在跑
 let vidAutoOpenFailAt = 0;      // closed 自動開啟失敗的時間戳（5s 限縮重試）
 let vidLostRetryAt = 0;         // lost 自動重開的限縮時間戳
+let vidFmtRows = [];            // /api/video/formats 的原生格式列（三個下拉的資料源）
 
 /* ---------- theme ---------- */
 $("theme-toggle").addEventListener("click", () => {
@@ -536,8 +537,7 @@ function vidIndex() {
 function vidButtons(opened) {
   $("vid-open").disabled = opened;
   $("vid-close").disabled = !opened;
-  // 換格式必須 close → open：串流中鎖住選單，避免改了以為生效
-  $("vid-format").disabled = opened;
+  // 格式下拉不再鎖：串流中改選＝自動 close→open 套用（vidOnFormatPick）
 }
 
 function vidShowStatus(st) {
@@ -577,57 +577,135 @@ async function vidLoadDevices() {
   }
 }
 
+// fps 選項鍵：去尾零（59.94→"59.94"、60.0→"60"），下拉 value 與比對都用它
+function vidFpsKey(fps) { return String(Math.round(fps * 100) / 100); }
+
 async function vidLoadFormats() {
   const rows = $("vid-format-rows");
   rows.replaceChildren();
-  const selF = $("vid-format");
-  const keep = selF.value;  // 重新載入後盡量保留使用者選的格式
-  selF.replaceChildren();
-  selF.append(el("option", "", "自動（建議）"));  // value ""：交給後端預設挑選
+  // 重新載入後盡量保留使用者選的；使用中格式（chosen）優先對齊
+  const keepCc = $("vid-fourcc").value;
+  const keepRes = $("vid-res").value;
+  const keepFps = $("vid-fps").value;
   const idx = vidIndex();
-  if (idx == null) return;
-  try {
-    const fmts = await get(`/api/video/formats?index=${idx}`);
-    const byCc = {};
-    for (const t of fmts) {
+  vidFmtRows = [];
+  if (idx != null) {
+    try { vidFmtRows = await get(`/api/video/formats?index=${idx}`); }
+    catch (err) {
+      const td = el("td", "tb-muted", err.message);
+      td.colSpan = 5;
       const tr = el("tr");
-      tr.append(el("td", "", "#" + t.index), el("td", "", t.fourcc),
-                el("td", "", `${t.width}x${t.height}`), el("td", "", String(Math.round(t.fps * 100) / 100)),
-                el("td", "tb-muted", t.chosen ? "使用中" : ""));
+      tr.append(td);
       rows.append(tr);
-      (byCc[t.fourcc] = byCc[t.fourcc] || []).push(t);
     }
-    // MJPG 群組放最前（直通零解碼），群組內高解析度／高 fps 優先
-    const order = Object.keys(byCc).sort((a, b) =>
-      (a === "MJPG" ? -1 : 0) - (b === "MJPG" ? -1 : 0) || a.localeCompare(b));
-    const seen = new Set();
-    let chosenVal = "";
-    for (const cc of order) {
-      const grp = el("optgroup");
-      grp.label = cc;
-      const list = byCc[cc].slice().sort((a, b) =>
-        (b.width * b.height - a.width * a.height) || (b.fps - a.fps));
-      for (const t of list) {
-        const val = `${t.fourcc}|${t.width}|${t.height}|${t.fps}`;
-        if (seen.has(val)) continue;  // 同一 fourcc 可能列重複 media type
-        seen.add(val);
-        const opt = el("option", "", `${t.width}x${t.height} @ ${Math.round(t.fps * 100) / 100}`);
-        opt.value = val;
-        grp.append(opt);
-        if (t.chosen) chosenVal = val;
-      }
-      selF.append(grp);
-    }
-    if (chosenVal) selF.value = chosenVal;       // 串流中：顯示實際使用中
-    else if (keep) selF.value = keep;
-  } catch (err) {
-    const td = el("td", "tb-muted", err.message);
-    td.colSpan = 5;
+  }
+  for (const t of vidFmtRows) {
     const tr = el("tr");
-    tr.append(td);
+    tr.append(el("td", "", "#" + t.index), el("td", "", t.fourcc),
+              el("td", "", `${t.width}x${t.height}`), el("td", "", vidFpsKey(t.fps)),
+              el("td", "tb-muted", t.chosen ? "使用中" : ""));
     rows.append(tr);
   }
+  const chosen = vidFmtRows.find(t => t.chosen);
+  vidFillFourccs(chosen ? chosen.fourcc : keepCc);
+  vidFillRes(chosen ? `${chosen.width}x${chosen.height}` : keepRes);
+  vidFillFps(chosen ? vidFpsKey(chosen.fps) : keepFps);
 }
+
+function vidFillFourccs(keep) {
+  const sel = $("vid-fourcc");
+  sel.replaceChildren();
+  // MJPG 置頂（直通零解碼＝建議），其餘去重字母序
+  const ccs = [...new Set(vidFmtRows.map(t => t.fourcc))].sort((a, b) =>
+    (a === "MJPG" ? -1 : 0) - (b === "MJPG" ? -1 : 0) || a.localeCompare(b));
+  for (const cc of ccs) {
+    const opt = el("option", "", cc === "MJPG" ? "MJPG（建議）" : cc);
+    opt.value = cc;
+    sel.append(opt);
+  }
+  if (!ccs.length) {  // 尚未枚舉到裝置：維持交後端預設（MJPG）
+    const opt = el("option", "", "自動");
+    opt.value = "";
+    sel.append(opt);
+  }
+  if (ccs.includes(keep)) sel.value = keep;
+}
+
+function vidFillRes(keep) {
+  const sel = $("vid-res");
+  sel.replaceChildren();
+  const auto = el("option", "", "自動");
+  auto.value = "";
+  sel.append(auto);
+  const cc = $("vid-fourcc").value;
+  const sizes = [...new Set(vidFmtRows
+    .filter(t => !cc || t.fourcc === cc)
+    .map(t => `${t.width}x${t.height}`))]
+    .sort((a, b) => {
+      const [aw, ah] = a.split("x").map(Number);
+      const [bw, bh] = b.split("x").map(Number);
+      return bw * bh - aw * ah;
+    });
+  for (const s of sizes) {
+    const opt = el("option", "", s);
+    opt.value = s;
+    sel.append(opt);
+  }
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+
+function vidFillFps(keep) {
+  const sel = $("vid-fps");
+  sel.replaceChildren();
+  const auto = el("option", "", "自動");
+  auto.value = "";
+  sel.append(auto);
+  const cc = $("vid-fourcc").value;
+  const res = $("vid-res").value;
+  const [w, h] = (res || "").split("x").map(Number);
+  const fpsList = [...new Set(vidFmtRows
+    .filter(t => (!cc || t.fourcc === cc) && (!res || (t.width === w && t.height === h)))
+    .map(t => vidFpsKey(t.fps)))]
+    .sort((a, b) => b - a);
+  for (const f of fpsList) {
+    const opt = el("option", "", f);
+    opt.value = f;
+    sel.append(opt);
+  }
+  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+
+// 三個下拉 → open 的 body；空白＝該項交後端預設（fourcc 預設 MJPG、
+// 解析度/fps 為 0 時 pick_format 挑 1080p 以下最佳）
+function vidFormatBody() {
+  const body = {};
+  const idx = vidIndex();
+  if (idx != null) body.index = idx;
+  const cc = $("vid-fourcc").value;
+  const res = $("vid-res").value;
+  const fps = $("vid-fps").value;
+  if (cc) body.fourcc = cc;
+  if (res) {
+    const [w, h] = res.split("x").map(Number);
+    body.width = w;
+    body.height = h;
+  }
+  if (fps) body.fps = parseFloat(fps);
+  return body;
+}
+
+// 串流中／starting 中改選任一格式：立即套用（自動 close→open），
+// 不必手動關閉——源協商錯格式時（無影格）免盲試。
+async function vidOnFormatPick() {
+  let st;
+  try { st = await get("/api/video/status"); } catch { return; }
+  if (st.state === "closed") return;  // 沒在擷取：只記住選擇
+  vidTryAutoOpen(true, "套用新格式…");
+}
+
+$("vid-fourcc").addEventListener("change", () => { vidFillRes(); vidFillFps(); vidOnFormatPick(); });
+$("vid-res").addEventListener("change", () => { vidFillFps(); vidOnFormatPick(); });
+$("vid-fps").addEventListener("change", () => { vidOnFormatPick(); });
 
 async function vidTick() {
   if ($("video").hidden) return;
@@ -662,6 +740,17 @@ async function vidTick() {
     }
     return;
   }
+  if (st.format && st.format.fourcc && st.format.fourcc !== "MJPG") {
+    // YUY2/NV12 等原始影格不是 JPEG：本工具零轉碼設計，瀏覽器無法顯示。
+    // 不掛 <img>（挂了必破圖），直接給提示；影格計數仍照常更新。
+    img.removeAttribute("src");
+    vidStreamAttached = false;
+    img.style.display = "none";
+    empty.style.display = "";
+    $("vid-empty-hint").textContent =
+      `${st.format.fourcc} 為原始格式（未經轉碼），瀏覽器無法直接預覽影格；影格計數仍正常。改選 MJPG 即可看畫面。`;
+    return;
+  }
   empty.style.display = "none";
   img.style.display = "";
   if ($("vid-live").checked) {
@@ -676,23 +765,14 @@ async function vidTick() {
   }
 }
 
-// 開啟裝置（手動按鈕與自動開啟/重連共用）。retry=true：lost 自動重開，
-// 先 close 清掉 dead session（open 對残存 session 會回 VIDEO_BUSY）。
-async function vidTryAutoOpen(retry) {
+// 開啟裝置（手動按鈕、自動開啟/重連、換格式重開共用）。retry=true：
+// 先 close 清掉現有/dead session（open 對残存 session 會回 VIDEO_BUSY）。
+async function vidTryAutoOpen(retry, label) {
   if (vidOpenInFlight) return;
   vidOpenInFlight = true;
-  const body = {};
-  const idx = vidIndex();
-  if (idx != null) body.index = idx;
-  const fv = $("vid-format").value;  // "" = 自動（後端預設挑選）
-  if (fv) {
-    const [fourcc, w, h, fps] = fv.split("|");
-    body.fourcc = fourcc;
-    body.width = parseInt(w, 10);
-    body.height = parseInt(h, 10);
-    body.fps = parseFloat(fps);
-  }
-  $("vid-status").textContent = retry ? "裝置中斷，自動重開中…" : "自動開啟裝置…";
+  const body = vidFormatBody();
+  $("vid-status").textContent = label
+    || (retry ? "裝置中斷，自動重開中…" : "自動開啟裝置…");
   try {
     if (retry) {
       try { await post("/api/video/close", {}); } catch { /* 清不掉也要試開啟 */ }
@@ -704,7 +784,9 @@ async function vidTryAutoOpen(retry) {
     vidTick();
   } catch (err) {
     vidAutoOpenFailAt = Date.now();
-    $("vid-status").textContent = (retry ? "自動重開失敗：" : "自動開啟失敗：") + err.message;
+    const head = label ? label.replace(/\u2026$/, "")
+                       : (retry ? "自動重開失敗" : "自動開啟失敗");
+    $("vid-status").textContent = `${head}：${err.message}`;
   } finally {
     vidOpenInFlight = false;
   }
@@ -739,7 +821,7 @@ function videoLeave() {
 
 $("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(vidLoadFormats); });
 $("vid-device").addEventListener("change", vidLoadFormats);
-$("vid-open").addEventListener("click", () => { vidTryAutoOpen(false); });
+$("vid-open").addEventListener("click", () => { vidTryAutoOpen(false, "開啟中…"); });
 $("vid-close").addEventListener("click", async () => {
   try {
     const r = await post("/api/video/close", {});

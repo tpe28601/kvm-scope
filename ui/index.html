@@ -142,8 +142,12 @@
       <div class="tb-toolbar">
         <label class="tb-field"><span class="tb-field__label">裝置</span>
           <select id="vid-device" class="tb-select"></select></label>
-        <label class="tb-field"><span class="tb-field__label">格式</span>
-          <select id="vid-format" class="tb-select" title="擷取格式（fourcc＋解析度＋fps）；開啟中需先關閉才能換"><option value="">自動（建議）</option></select></label>
+        <label class="tb-field"><span class="tb-field__label">編碼</span>
+          <select id="vid-fourcc" class="tb-select" title="擷取編碼；MJPG 直通零解碼（建議）。串流中可直接換，自動重開套用"></select></label>
+        <label class="tb-field"><span class="tb-field__label">解析度</span>
+          <select id="vid-res" class="tb-select" title="解析度（依所選編碼）；自動＝1080p 以下最佳"></select></label>
+        <label class="tb-field"><span class="tb-field__label">fps</span>
+          <select id="vid-fps" class="tb-select" title="更新率（依所選編碼＋解析度）"></select></label>
         <button id="vid-refresh" class="tb-btn" type="button"><i data-tb-icon="refresh-cw"></i>重新枚舉</button>
         <button id="vid-open" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>開啟</button>
         <button id="vid-close" class="tb-btn" type="button" disabled>關閉</button>
