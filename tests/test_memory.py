@@ -11,6 +11,7 @@ import json
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -273,9 +274,46 @@ class SearchTests(ManagerCase):
         r = self.mem.search("Secure Boot")
         self.assertEqual(r["count"], 0)
 
-    def test_empty_query_rejected(self):
-        with self.assertRaises(ToolError):
-            self.mem.search("   ")
+    def test_empty_query_browses_newest_first(self):
+        # 瀏覽模式：空白 query 依時間倒序回全部（不再是 INVALID_REQUEST），
+        # 並沿用同樣的 verified_only／kinds 規則
+        r = self.mem.search("")
+        self.assertTrue(r["browse"])
+        self.assertEqual([h["id"] for h in r["hits"]], [self.proc["id"]])  # candidate 預設不被看見
+        time.sleep(0.02)  # Windows 時鐘解析度 ~16ms：確保與 setUp 寫入的 updated_utc_ms 不同
+        newer = self.mem.save_observation(kind="misc", summary="browse newest")
+        r = self.mem.search("   ", verified_only=False)  # 純空白也算浏览
+        self.assertTrue(r["browse"])
+        self.assertEqual(r["count"], 3)
+        self.assertEqual(r["hits"][0]["id"], newer["id"])  # 最新一筆排最前
+
+    def test_browse_respects_kinds_and_invalidated(self):
+        self.mem.invalidate_memory(self.proc["id"], "BIOS 改版選單改變")
+        r = self.mem.search("", verified_only=False, kinds=["procedure"])
+        self.assertEqual(r["count"], 0)
+        r = self.mem.search("", verified_only=False)
+        self.assertEqual([h["kind"] for h in r["hits"]], ["debug"])
+
+    def test_browse_limit_takes_newest_not_scan_order(self):
+        # LIMIT 前必須 ORDER BY：否則 SQLite 回掃描序前 N 筆，
+        # 表列數超過 limit 時「最近 N 筆」會取錯（reviewer 抓出）。
+        # 自鋪舊列（可辨識摘要），不依賴 setUp 的內容
+        for i in range(4):
+            self.mem.save_observation(kind="misc", summary=f"filler {i}")
+            time.sleep(0.02)
+        r = self.mem.search("", verified_only=False, limit=2)
+        self.assertEqual(r["count"], 2)
+        self.assertEqual([h["preview"] for h in r["hits"]], ["filler 3", "filler 2"])
+
+    def test_browse_kinds_filter_not_starved_by_limit(self):
+        # kinds 過濾要下沉到 SQL：行內過濾在 LIMIT 之後，
+        # 想要的 kind 可能被其他 kind 擠出子集（reviewer 抓出）
+        for _ in range(3):
+            self.mem.save_observation(kind="debug", summary="filler debug")
+            time.sleep(0.02)
+        needle = self.mem.save_observation(kind="misc", summary="needle misc")
+        r = self.mem.search("", verified_only=False, kinds=["misc"], limit=3)
+        self.assertEqual([h["id"] for h in r["hits"]], [needle["id"]])
 
 
 class InvalidateTests(ManagerCase):
@@ -526,6 +564,21 @@ class MemoryApiTests(unittest.TestCase):
         status, body = self.request("GET", "/api/memory/search?query=keyboard&verified_only=0")
         self.assertEqual(status, 200)
         self.assertEqual(body["result"]["count"], 1)
+
+    def test_search_route_empty_query_is_browse_mode(self):
+        # 不帶 query 參數＝瀏覽模式（200 + browse:True），不再回 400
+        self.request("POST", "/api/memory/observation",
+                     {"kind": "misc", "summary": "browse route note"})
+        status, body = self.request("GET", "/api/memory/search?verified_only=0")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["result"]["browse"])
+        self.assertGreaterEqual(body["result"]["count"], 1)
+
+    def test_search_route_rejects_overlong_query(self):
+        # HTTP 端比照 MCP schema 的 200 字元上限（三入口行為一致）
+        status, body = self.request("GET", "/api/memory/search?query=" + "x" * 201)
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
 
     def test_procedure_and_invalidate_routes(self):
         status, body = self.request("POST", "/api/memory/procedure", {

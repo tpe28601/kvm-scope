@@ -357,8 +357,12 @@ class Api:
                 project_id=body_opt_str(body, "project_id")))
         if method == "GET" and path == "/api/memory/search":
             kinds_raw = query.get("kinds", [""])[0]
+            # query 允許留空＝瀏覽模式（依時間倒序回最近 N 筆）
+            q_raw = query.get("query", [""])[0]
+            if len(q_raw) > 200:  # same cap as the MCP schema
+                raise HttpError(400, "INVALID_REQUEST", "query 長度上限 200 字元。")
             return ok(self.service.memory_search(
-                query=qs_str(query, "query"),
+                query=q_raw,
                 kinds=[k for k in kinds_raw.split(",") if k] or None,
                 platform=query.get("platform", [None])[0] or None,
                 bios_version=query.get("bios_version", [None])[0] or None,

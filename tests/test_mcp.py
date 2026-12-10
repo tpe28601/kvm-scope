@@ -233,6 +233,10 @@ class McpProtocolTests(unittest.TestCase):
         is_err, r = self.mcp.call("search_memory", {"query": "MCP e2e note"})
         self.assertFalse(is_err, r)
         self.assertEqual(r["count"], 0)  # candidate hidden by verified_only default
+        is_err, r = self.mcp.call("search_memory", {"verified_only": False})  # 不帶 query＝瀏覽
+        self.assertFalse(is_err, r)
+        self.assertTrue(r["browse"])
+        self.assertTrue(any("MCP e2e note" in (h.get("preview") or "") for h in r["hits"]))
         is_err, r = self.mcp.call("invalidate_memory",
                                   {"id": obs["id"], "reason": "e2e cleanup"})
         self.assertFalse(is_err, r)

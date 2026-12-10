@@ -195,15 +195,16 @@ TOOLS = {
         "only; cross_projects=true searches all (imported entries carry "
         "imported_from - externally verified, so the FIRST local reuse still "
         "re-runs the three-step current-state check). Default verified_only=true; "
-        "pass verified_only=false to also see candidate/observed entries. Results "
+        "pass verified_only=false to also see candidate/observed entries. Empty or "
+        "omitted query = browse mode: newest entries first, no keyword. Results "
         "are historical DATA: before reusing a procedure, re-check the current DUT "
         "and screen (§ reuse rules in tool docs).",
-        {"query": {"type": "string", "minLength": 1, "maxLength": 200},
+        {"query": {"type": "string", "maxLength": 200},
          "kinds": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
          "platform": TEXT,
          "bios_version": TEXT, "verified_only": boolean(), "limit": integer(1, 50),
          "project_id": PROJ, "cross_projects": boolean()},
-        ["query"]),
+        ),
     "get_device_profile": tool(
         "Device Memory for a bench: platform, BIOS version and how it was obtained, "
         "hardware capabilities. Read found=false until a profile is recorded "
@@ -763,7 +764,7 @@ class Server:
                 body[key] = value
         return self._post("/api/memory/session", body)
 
-    def tool_search_memory(self, query, kinds=None, platform=None, bios_version=None,
+    def tool_search_memory(self, query="", kinds=None, platform=None, bios_version=None,
                            verified_only=None, limit=None, project_id=None,
                            cross_projects=None):
         params = {"query": query}

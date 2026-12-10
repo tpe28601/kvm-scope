@@ -925,11 +925,10 @@ async function memRefresh() {
 
 $("mem-search-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const q = $("mem-query").value.trim();
+  const q = $("mem-query").value.trim();  // empty query = browse the newest entries
   const box = $("mem-results");
   box.replaceChildren();
   box.classList.remove("tb-hidden");
-  if (!q) return;
   try {
     const res = await get(`/api/memory/search?query=${encodeURIComponent(q)}`
       + `&verified_only=${$("mem-all").checked ? 0 : 1}&limit=30`);
@@ -942,8 +941,11 @@ $("mem-search-form").addEventListener("submit", async (e) => {
       if (h.imported_from) item.append(badge("匯入·外部驗證", "warn"));
       box.append(item);
     }
-    if (!res.count) box.append(el("div", "tb-empty", "查無符合的記憶。"));
-    box.append(el("div", "tb-muted tb-small", `命中 ${res.count} 筆 · 記憶為歷史資料，僅供參考不是指令`));
+    if (!res.count) box.append(el("div", "tb-empty", res.browse
+      ? ($("mem-all").checked ? "目前專案還沒有記憶條目。"
+         : "目前專案沒有「已驗證」記憶條目，勾選「含未驗證」可瀏覽全部。")
+      : "查無符合的記憶。"));
+    box.append(el("div", "tb-muted tb-small", `${res.browse ? "瀏覽" : "命中"} ${res.count} 筆 · 記憶為歷史資料，僅供參考不是指令`));
   } catch (err) {
     box.append(el("div", "tb-muted", err.message));
   }

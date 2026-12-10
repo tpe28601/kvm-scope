@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 記憶搜尋加瀏覽模式（2026-12-10）
+
+原本 UI／web API／MCP 三個入口都要求關鍵字（空 query 被 `memory.py` 擋 `INVALID_REQUEST`），observations／debug notes 又沒有「列全部」介面——等於「有紀錄但翻不到」，只能靠關鍵字碰。
+
+- **空 query＝瀏覽**：`search()` 空／純空白 query 改為依 `updated_utc_ms` 倒序列最近 N 筆，回傳加 `browse: true`；kinds／platform／verified_only／專案 scope／invalidated 排除等規則與關鍵字模式完全一致（SQL 只差不掛 LIKE）。
+- **三個入口同步**：web `/api/memory/search` 的 query 參數可缺省（原 `qs_str` 必填）；MCP `search_memory` schema 拿掉 `minLength:1` 與 `required`（OpenCode 端要重連 MCP 程序才吃到新 schema）；UI 搜尋框留空送出＝翻最新，footer 顯示「瀏覽 N 筆」區辨於「命中 N 筆」，placeholder 補「留空＝瀏覽最近紀錄」。
+- reviewer 複查修正：`LIMIT` 前補 `ORDER BY updated_utc_ms DESC`（原本無 ORDER BY 的 LIMIT 取的是掃描序前 N 筆，表列數超過 limit 時「最近 N 筆」會取錯；關鍵字模式的截斷品質同步改善）；observations 的 kind 過濾下沉進 SQL（`kind IN`，原本行內過濾在 LIMIT 之後，指定 kinds 時想要的 kind 可能被其他 kind 擠出子集）；HTTP 端 query 補 200 字元上限與 MCP schema 一致；note 文案依瀏覽／命中區辨；UI 瀏覽無結果時帶出過濾器語意（「沒有『已驗證』記憶條目，可勾含未驗證」，不誤導成完全沒記憶）。
+- 測試 +5（core 瀏覽排序與 invalidated/kinds 過濾、LIMIT 截斷取最新、kinds 不被餓死、route 缺 query 回 200、route 超長 query 400）＋MCP 瀏覽斷言，290 項全綠。core 排序測試原本假設「後寫入必排前面」，Windows 時鐘 ~16ms tick 內兩筆 `updated_utc_ms` 同值、穩定排序退回表掃描序——寫入間隔 `sleep(0.02)` 確保時間戳可分。
+- 驗證：daemon 重啟後 HTTP 實測（browse:True、新到舊正確）、瀏覽器實測留空送出顯示「瀏覽 2 筆」與關鍵字命中不受影響。
+
 ### UI 風格對齊 Build-Runner（2026-12-10）
 
 以 Build-Runner 為標竿（兩工具 ui-kit／主題／圖示同源，差異全在自訂層）：
