@@ -546,8 +546,10 @@ async function conFollowTick() {
 // videoEnter→vidTick 觸碰它們，let 的 TDZ 會让整个頂層啟動當機。
 
 function vidIndex() {
-  const v = $("vid-device").value;
-  return v === "" ? null : parseInt(v, 10);
+  // parseInt("") is NaN; the no-device placeholder option also falls back to
+  // its text as value. Treat any non-numeric pick as "no device".
+  const n = parseInt($("vid-device").value, 10);
+  return Number.isNaN(n) ? null : n;
 }
 
 function vidButtons(opened) {
@@ -574,7 +576,9 @@ async function vidLoadDevices() {
   try {
     const devices = await get("/api/video/devices");
     if (!devices.length) {
-      sel.append(el("option", "", "（找不到 UVC 裝置）"));
+      const none = el("option", "", "（找不到 UVC 裝置）");
+      none.value = "";  // option value would otherwise fall back to the label text
+      sel.append(none);
       vidButtons(false);
       $("vid-status").textContent = "找不到 UVC 擷取裝置（HDMI 擷取卡未插入？）";
       return;

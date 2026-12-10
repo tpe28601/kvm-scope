@@ -12,6 +12,8 @@
 - **內容區／tabs 列**：`main.tb-content` 改全寬內距 `clamp(20px,3vw,48px)`（窄屏 12px）＋section `padding-top:12px`；`tool-tabs` 原本只掛 class 無規則，補齊（padding-block 8px、下框線）；Hub 嵌入隱藏頂欄不受影響。
 - **log 檢視（UART Log／Console 共用）**：高度 `clamp(240px,48vh,650px)`＋可拉大（`resize: vertical`）＋`overscroll-behavior: contain`＋focus 外框；列改三欄網格（行號 7ch｜時間戳｜文字），**行號用持久計數器** `logView.lineNo`/`conView.lineNo`——用 `childElementCount+1` 在 trim 到 5000 後每筆新行都會卡在同一號（reviewer 抓出）；搜尋高亮 `.ba-match` 補 `color: var(--tb-text)`（原本只蓋背景，`<mark>` UA 黑字在暗色主題不可讀）。
 - 指標卡數字 28px（原 1.75rem≈23.6px，比標竿小一圈）。
+- **工具列底邊對齊**（使用者回饋：Log 頁按鈕浮在 select 上方 13px）：ui-kit `.tb-toolbar` 預設置中，列內含帶 label 的欄位（label＋select 高 ≈59px）時 34px 按鈕懸空——改 `align-items: flex-end`（同 Build-Runner `.log-job-controls`；四處工具列與換行列皆底齊）；Console 的權限 badge 與通道文字同抬 6px 保持同線；記憶頁專案列（`tb-input-row` 含欄位）原被 stretch 把按鈕拉高成欄位全高，補 `:has(.tb-field)` 底邊對齊，其 label 誤用 ui-kit 不存在的 `tb-label`（無樣式、列高多 2px）一併改 `tb-field__label`。
+- **Video 空裝置清單不再打 `formats?index=NaN` 400**：佔位 option「（找不到 UVC 裝置）」沒設 value，取值退回選項文字，`parseInt` 出 NaN 且 `NaN != null` 為真、繞過 `if (idx != null)` 守門；佔位補 `value=""`，`vidIndex()` 改非數字一律回 null。
 - 驗證：285 項全綠；瀏覽器實測暗／淺主題、嵌入隱藏、5010 行 trim 後列號 11..5010 連續無重複、port 標籤顯示。
 
 ### 根治 UVC commit 洩漏：單次 activate＋孤兒自釋＋斜率閘門（2026-12-09）

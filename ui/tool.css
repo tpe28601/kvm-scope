@@ -64,7 +64,15 @@ main > section { padding-top: 12px; }
 .ba-event__t { color: var(--tb-muted); font-family: var(--tb-mono); font-size: 0.78rem; flex: none; }
 .ba-event__d { color: var(--tb-muted); overflow-wrap: anywhere; }
 
-.tb-toolbar { padding-left: 0; padding-right: 0; }
+/* 工具列含帶 label 的欄位時底邊對齊（同 Build-Runner .log-job-controls）：
+   ui-kit 預設 center 會讓 34px 按鈕浮在 select 上方 13px。
+   橫向內距刻意歸 0、交給 main.tb-content（含窄屏 media 規則），故這裡也無視
+   ui-kit 窄屏給 tb-toolbar 的 8px。 */
+.tb-toolbar { align-items: flex-end; padding-left: 0; padding-right: 0; }
+/* Console 工具列的權限 badge 與通道文字：貼底後同抬 6px，兩者保持同線。 */
+.tb-toolbar #con-perm, .tb-toolbar #con-wire { margin-bottom: 6px; }
+/* 含欄位的 tb-input-row（記憶頁專案列）：預設 stretch 會把按鈕拉高成欄位全高。 */
+.tb-input-row:has(.tb-field) { align-items: flex-end; }
 #log-banner { margin-bottom: 8px; }
 
 /* 空選單不再塌成一個小方塊（如 log 尚無 session 時的 Session 下拉）。 */
