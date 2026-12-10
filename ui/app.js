@@ -41,8 +41,11 @@ function route() {
   let name = location.hash.replace("#", "") || "overview";
   if (!SECTIONS.includes(name)) name = "overview";  // 打錯連結不再白屏（如 #dut ≠ #duts）
   for (const s of SECTIONS) $(s).hidden = s !== name;
-  document.querySelectorAll(".tb-tab").forEach((a) =>
-    a.classList.toggle("tb-tab--active", a.getAttribute("href") === "#" + name));
+  // Active tab via aria-current (ui-kit has no .tb-tab--active rule).
+  document.querySelectorAll(".tb-tab").forEach((a) => {
+    if (a.getAttribute("href") === "#" + name) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
   if (name === "duts") refreshDuts();
   if (name === "activity") refreshActivity(true);
   if (name === "video") videoEnter(); else videoLeave();
@@ -71,8 +74,6 @@ async function pollState() {
     const st = await get("/api/state");
     $("svc-state").textContent = "運作中";
     $("svc-state").className = "tb-badge tb-badge--ok";
-    // The page itself is served by the daemon, so location.port is its port.
-    $("svc-detail").textContent = `pid ${st.service.pid} · port ${location.port} · 上線 ${Math.round(st.service.uptime_sec)}s`;
     $("dot-service").className = "tb-dot tb-dot--ok";
     $("ov-service").textContent = "ok";
     $("ov-captures").textContent = st.captures.filter((c) => c.state === "running" || c.state === "reconnecting").length;
@@ -139,13 +140,18 @@ const LEVEL_RX = [
   [/\b(INFO|NOTICE)\b/, "ba-lv-info"],
 ];
 
-const logView = { session: null, cursor: 0, follow: false, rangeMode: false, banner: null };
+const logView = { session: null, cursor: 0, follow: false, rangeMode: false, banner: null, lineNo: 0 };
 
-function logLineNode(line) {
-  const row = el("div", "");
-  row.append(el("span", "ba-log__ts", fmtTime(line.t_ms)));
-  const text = el("span", "ba-log__text", line.text);
-  for (const [rx, cls] of LEVEL_RX) if (rx.test(line.text)) { row.className = cls; break; }
+// n: display line number; textNodes: optional child nodes for the text span
+// (e.g. search-highlighted segments) instead of the plain line text.
+function logLineNode(line, n, textNodes) {
+  const row = el("div", "ba-log__row");
+  row.append(el("span", "ba-log__n", String(n ?? "")),
+             el("span", "ba-log__ts", fmtTime(line.t_ms)));
+  const text = el("span", "ba-log__text");
+  if (textNodes) textNodes.forEach((n) => text.append(n));
+  else text.append(document.createTextNode(line.text));
+  for (const [rx, cls] of LEVEL_RX) if (rx.test(line.text)) { row.classList.add(cls); break; }
   row.append(text);
   return row;
 }
@@ -176,7 +182,7 @@ async function logFollowTick() {
     const res = await get(`/api/log/tail?session_id=${encodeURIComponent(logView.session)}&max_bytes=32768&cursor=${logView.cursor}`);
     if (res.lines.length) {
       const view = $("log-view");
-      for (const line of res.lines) view.append(logLineNode(line));
+      for (const line of res.lines) view.append(logLineNode(line, ++logView.lineNo));
       trimLogView();
       if ($("log-autoscroll").checked) view.scrollTop = view.scrollHeight;
     }
@@ -189,6 +195,7 @@ async function logFollowTick() {
 $("log-session").addEventListener("change", (e) => {
   logView.session = e.target.value || null;
   logView.cursor = 0;
+  logView.lineNo = 0;
   logView.rangeMode = false;
   $("log-view").replaceChildren();
   $("log-results").classList.add("tb-hidden");
@@ -213,7 +220,8 @@ $("log-follow").addEventListener("click", async () => {
   if (!logView.follow) {
     // Jump straight to the end so follow only shows new data from now on.
     const res = await get(`/api/log/tail?session_id=${encodeURIComponent(logView.session)}&max_bytes=32768`);
-    $("log-view").replaceChildren(...res.lines.map(logLineNode));
+    $("log-view").replaceChildren(...res.lines.map((l, i) => logLineNode(l, i + 1)));
+    logView.lineNo = res.lines.length;
     logView.cursor = res.cursor;
     logView.follow = true;
     $("log-follow").innerHTML = '<i data-tb-icon="pause"></i>暫停跟隨';
@@ -247,31 +255,31 @@ $("log-search-form").addEventListener("submit", async (e) => {
 });
 
 async function viewAround(goffset, pattern) {
+  let rx;
+  try {
+    rx = new RegExp(pattern, "gi");  // Python-side patterns may be invalid in JS: validate before clearing the view
+  } catch (err) { showBanner(String(err), "tb-badge--danger"); return; }
   logView.follow = false;
   logView.rangeMode = true;
   const start = Math.max(0, goffset - 4096);
   const res = await get(`/api/log/range?session_id=${encodeURIComponent(logView.session)}&start=${start}&length=32768`);
   const view = $("log-view");
-  view.replaceChildren();
-  const rx = new RegExp(pattern, "gi");
-  for (const line of res.lines) {
-    const row = el("div", "");
-    row.append(el("span", "ba-log__ts", fmtTime(line.t_ms)));
-    const text = el("span", "ba-log__text");
+  const rows = res.lines.map((line, i) => {
+    const nodes = [];
     let last = 0;
     rx.lastIndex = 0;
     let m;
     while ((m = rx.exec(line.text)) !== null) {
-      text.append(document.createTextNode(line.text.slice(last, m.index)));
-      text.append(el("mark", "ba-match", m[0]));
+      nodes.push(document.createTextNode(line.text.slice(last, m.index)));
+      nodes.push(el("mark", "ba-match", m[0]));
       last = m.index + m[0].length;
       if (m[0].length === 0) rx.lastIndex++;
     }
-    text.append(document.createTextNode(line.text.slice(last)));
-    for (const [lrx, cls] of LEVEL_RX) if (lrx.test(line.text)) { row.className = cls; break; }
-    row.append(text);
-    view.append(row);
-  }
+    nodes.push(document.createTextNode(line.text.slice(last)));
+    return logLineNode(line, i + 1, nodes);
+  });
+  view.replaceChildren(...rows);
+  logView.lineNo = rows.length;
   showBanner(`檢視 offset ${start} 起的 ${res.lines.length} 行（點「跟隨最新」回即時）`);
   const el2 = view.querySelector(".ba-match");
   if (el2) el2.scrollIntoView({ block: "center" });
@@ -299,7 +307,7 @@ $("log-export-txt").addEventListener("click", () => exportLog("txt"));
 $("log-export-json").addEventListener("click", () => exportLog("json"));
 
 /* ---------- console ---------- */
-const conView = { session: null, cursor: 0, follow: false };
+const conView = { session: null, cursor: 0, follow: false, lineNo: 0 };
 
 function fillConsoleDutSelect(duts) {
   const sel = $("con-dut");
@@ -328,14 +336,15 @@ async function refreshConsoleTarget() {
     conView.cursor = 0;
   }
 }
-$("con-dut").addEventListener("change", () => { conView.follow = false; $("con-view").replaceChildren(); refreshConsoleTarget(); });
+$("con-dut").addEventListener("change", () => { conView.follow = false; conView.lineNo = 0; $("con-view").replaceChildren(); refreshConsoleTarget(); });
 
 $("con-follow").addEventListener("click", async () => {
   if (!conView.session) { $("con-feedback").textContent = "尚未開始收集，無法跟隨輸出"; return; }
   conView.follow = !conView.follow;
   if (conView.follow) {
     const res = await get(`/api/log/tail?session_id=${encodeURIComponent(conView.session)}&max_bytes=16384`);
-    $("con-view").replaceChildren(...res.lines.map(logLineNode));
+    $("con-view").replaceChildren(...res.lines.map((l, i) => logLineNode(l, i + 1)));
+    conView.lineNo = res.lines.length;
     conView.cursor = res.cursor;
   }
   $("con-follow").innerHTML = conView.follow ? '<i data-tb-icon="pause"></i>暫停' : '<i data-tb-icon="play"></i>跟隨輸出';
@@ -510,6 +519,12 @@ $("act-dut").addEventListener("change", () => refreshActivity(true));
 /* ---------- boot ---------- */
 route();
 pollState();
+// Topbar port label: /api/health answers a flat body (no {ok,result} envelope),
+// so read it with plain fetch instead of api(). Build-Runner parity.
+fetch("/api/health", { headers: { "X-Toolbox-Request": "1" } })
+  .then((r) => r.json())
+  .then((p) => { if (p && p.port) $("svc-port").textContent = `本機服務 port ${p.port}`; })
+  .catch(() => {});
 setInterval(pollState, 2000);
 setInterval(logFollowTick, 1000);
 setInterval(() => { if (!$("console").hidden && conView.follow && conView.session) conFollowTick(); }, 1000);
@@ -519,7 +534,7 @@ async function conFollowTick() {
   try {
     const res = await get(`/api/log/tail?session_id=${encodeURIComponent(conView.session)}&max_bytes=16384&cursor=${conView.cursor}`);
     const view = $("con-view");
-    for (const line of res.lines) view.append(logLineNode(line));
+    for (const line of res.lines) view.append(logLineNode(line, ++conView.lineNo));
     while (view.childElementCount > MAX_LINES) view.firstElementChild.remove();
     view.scrollTop = view.scrollHeight;
     conView.cursor = res.cursor;

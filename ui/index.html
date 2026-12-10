@@ -11,15 +11,16 @@
   <script defer src="/app.js"></script>
 </head>
 <body class="tb-app">
-  <header class="tb-topbar">
-    <div class="tb-brand"><span class="tb-card__icon"><i data-tb-icon="terminal" data-size="17"></i></span>BIOS Automation</div>
-    <div class="tb-spacer"></div>
-    <span id="svc-state" class="tb-badge" role="status">連線中…</span>
-    <span id="svc-detail" class="tb-muted tb-small"></span>
-    <button id="theme-toggle" class="tb-btn tb-btn--icon" type="button" aria-label="切換主題"><i data-tb-icon="sun"></i></button>
+  <header class="tool-topbar tb-hide-embedded">
+    <div class="tool-topbar__brand"><span class="tb-card__icon"><i data-tb-icon="terminal" data-size="17"></i></span>BIOS Automation</div>
+    <div class="tb-row tb-row--end tool-topbar__controls">
+      <span id="svc-port" class="tool-topbar__port">本機服務 port —</span>
+      <span id="svc-state" class="tb-badge" role="status">連線中…</span>
+      <button id="theme-toggle" class="tb-btn tb-btn--icon" type="button" aria-label="切換主題"><i data-tb-icon="sun"></i></button>
+    </div>
   </header>
 
-  <nav class="tb-tabs tool-tabs" aria-label="BIOS Automation 導覽">
+  <nav class="tb-tabs nav tool-tabs" aria-label="BIOS Automation 導覽">
     <a class="tb-tab" href="#overview"><i data-tb-icon="layout-dashboard"></i>總覽</a>
     <a class="tb-tab" href="#log"><i data-tb-icon="scroll-text"></i>Log</a>
     <a class="tb-tab" href="#console"><i data-tb-icon="terminal"></i>Console</a>
@@ -40,9 +41,9 @@
         <div class="tb-card ba-metric"><span class="tb-card__label">執行中 task</span><strong id="ov-tasks">0</strong></div>
         <div class="tb-card ba-metric"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
       </div>
-      <h3 class="tb-section-title">進行中的收集</h3>
+      <h2 class="section-title">進行中的收集</h2>
       <div id="ov-capture-list" class="tb-list" data-empty="目前沒有進行中的收集：在 Log 分頁或 DUT 頁啟動後會顯示在這裡。"></div>
-      <h3 class="tb-section-title">最近事件</h3>
+      <h2 class="section-title">最近事件</h2>
       <div id="ov-events" class="tb-list" data-empty="尚無事件記錄。"></div>
     </section>
 
@@ -100,7 +101,7 @@
           <tbody id="dut-rows"></tbody>
         </table>
       </div>
-      <h3 class="tb-section-title" id="dut-form-title">註冊 DUT</h3>
+      <h2 class="section-title" id="dut-form-title">註冊 DUT</h2>
       <form id="dut-form" class="tb-card tb-grid">
         <input type="hidden" id="dut-mode" value="create">
         <label class="tb-field"><span class="tb-field__label">dut_id</span><input id="dut-id" class="tb-input tb-input--mono" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}"></label>
@@ -118,7 +119,7 @@
         <div class="tb-row"><button class="tb-btn tb-btn--primary" type="submit">儲存</button>
           <button id="dut-form-cancel" class="tb-btn tb-hidden" type="button">取消編輯</button></div>
       </form>
-      <h3 class="tb-section-title">可用的序列埠</h3>
+      <h2 class="section-title">可用的序列埠</h2>
       <div class="tb-table-wrap">
         <table class="tb-table">
           <thead><tr><th>裝置</th><th>穩定識別鍵</th><th>描述</th><th>狀態</th></tr></thead>
@@ -178,7 +179,7 @@
     <section id="memory" hidden>
       <div class="tb-page-head"><div><h2>操作記憶（Operational Memory）</h2><p class="tb-muted">AI 累積的操作經驗與任務進度快照，重啟 daemon 不遺失。記憶內容是<strong>不可信的歷史資料</strong>：重用 procedure 前請先核對目前裝置與畫面。</p></div></div>
       <p id="mem-status" class="tb-muted tb-small"></p>
-      <h3 class="tb-section-title">專案（記憶以專案／平台家族為單位，§12.10）</h3>
+      <h2 class="section-title">專案（記憶以專案／平台家族為單位，§12.10）</h2>
       <div class="tb-input-row">
         <label class="tb-field"><span class="tb-label">目前專案</span>
           <select id="mem-project" class="tb-select"></select></label>
@@ -190,9 +191,9 @@
         <input id="mem-import-file" type="file" accept=".zip,application/zip" class="tb-hidden">
       </div>
       <p id="mem-project-note" class="tb-muted tb-small"></p>
-      <h3 class="tb-section-title">進行中的任務 Checkpoint</h3>
+      <h2 class="section-title">進行中的任務 Checkpoint</h2>
       <div id="mem-sessions" class="tb-list"></div>
-      <h3 class="tb-section-title">記憶搜尋</h3>
+      <h2 class="section-title">記憶搜尋</h2>
       <form id="mem-search-form" class="tb-input-row">
         <input id="mem-query" class="tb-input tb-input--mono" placeholder="關鍵字，例如 0xC00D3704 或 Secure Boot" size="32">
         <label class="tb-check"><input id="mem-all" type="checkbox">含未驗證（candidate／observed）</label>

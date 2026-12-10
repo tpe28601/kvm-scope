@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### UI 風格對齊 Build-Runner（2026-12-10）
+
+以 Build-Runner 為標竿（兩工具 ui-kit／主題／圖示同源，差異全在自訂層）：
+
+- **頂欄**：`tb-topbar`→`tool-topbar tb-hide-embedded`（品牌＋「本機服務 port」小字＋狀態 badge＋主題鈕靠右，Build-Runner 同款）。port 號改從 `/api/health` 取：該端點回 flat body（無 `{ok,result}` 信封），走 `api()` 會拆 `result` 拿到 `undefined`，改直接 `fetch`。
+- **區塊標題**：`h3.tb-section-title`（accent 藍）→`h2.section-title`（中性色 700、`margin: 24px 0 10px`，共 7 處）；規則照 Build-Runner，`!important` 蓋 ui-kit `.tb-app h2{margin:0}`。
+- **使用中分頁**：原 toggle 的 `tb-tab--active` 在 ui-kit 無任何樣式（死代碼，等於沒有使用中提示）→ 改 Build-Runner 的 `aria-current="page"`＋`.nav a[aria-current]` 強調色；nav 補 `nav` class。
+- **內容區／tabs 列**：`main.tb-content` 改全寬內距 `clamp(20px,3vw,48px)`（窄屏 12px）＋section `padding-top:12px`；`tool-tabs` 原本只掛 class 無規則，補齊（padding-block 8px、下框線）；Hub 嵌入隱藏頂欄不受影響。
+- **log 檢視（UART Log／Console 共用）**：高度 `clamp(240px,48vh,650px)`＋可拉大（`resize: vertical`）＋`overscroll-behavior: contain`＋focus 外框；列改三欄網格（行號 7ch｜時間戳｜文字），**行號用持久計數器** `logView.lineNo`/`conView.lineNo`——用 `childElementCount+1` 在 trim 到 5000 後每筆新行都會卡在同一號（reviewer 抓出）；搜尋高亮 `.ba-match` 補 `color: var(--tb-text)`（原本只蓋背景，`<mark>` UA 黑字在暗色主題不可讀）。
+- 指標卡數字 28px（原 1.75rem≈23.6px，比標竿小一圈）。
+- 驗證：285 項全綠；瀏覽器實測暗／淺主題、嵌入隱藏、5010 行 trim 後列號 11..5010 連續無重複、port 標籤顯示。
+
 ### 根治 UVC commit 洩漏：單次 activate＋孤兒自釋＋斜率閘門（2026-12-09）
 
 承接上一節事件，依跨 AI 回評逐條對 code 驗證後落地低風險修正（不做 worker 子程序重構、不做錄影）：

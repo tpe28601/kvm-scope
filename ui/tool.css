@@ -1,25 +1,62 @@
-/* BIOS Automation 專屬樣式（ui-kit 之外僅 log 檢視與等級著色）。 */
+/* BIOS Automation 專屬樣式（ui-kit 之外僅版面骨架、log 檢視與等級著色）。
+   骨架類（tool-topbar／tool-tabs／section-title／content padding）對齊 Build-Runner 的 style.css。 */
 
+/* ---------- 版面骨架（對齊 Build-Runner） ---------- */
+.tool-topbar, .tool-tabs {
+  padding-inline: 18px;
+  background: var(--tb-surface);
+  border-bottom: 1px solid var(--tb-border);
+}
+.tool-topbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding-block: 10px; flex: none;
+}
+.tool-topbar__brand {
+  display: inline-flex; align-items: center; gap: 10px;
+  font-size: var(--tb-fs-lg); font-weight: 650;
+}
+.tool-topbar__controls { margin-inline-start: auto; }
+.tool-topbar__port { color: var(--tb-muted); font-size: var(--tb-fs-xs); white-space: nowrap; }
+.tool-tabs { gap: 6px; margin-bottom: 0; padding-block: 8px; }
+.nav a { text-decoration: none; }
+.nav a[aria-current] { background: var(--tb-accent-soft); color: var(--tb-accent); border-color: var(--tb-accent); }
+@media (max-width: 560px) {
+  .tool-topbar, .tool-tabs { padding-inline: 10px; }
+}
+/* 內容區：同 Build-Runner .shell 的全寬內距（骨架仍採 ui-kit 的 tb-content）。 */
+main.tb-content { padding: 0 clamp(20px, 3vw, 48px) 32px; }
+main > section { padding-top: 12px; }
+@media (max-width: 620px) {
+  main.tb-content { padding-inline: 12px; }
+}
+/* 區塊標題：中性色粗體＋大上距，取代 ui-kit 藍色 tb-section-title。
+   !important 同 Build-Runner：蓋掉 ui-kit `.tb-app h2 { margin: 0 }`（specificity 較高）。 */
+.section-title { margin: 24px 0 10px !important; font-size: var(--tb-fs-lg); }
+
+/* ---------- log 檢視 ---------- */
 .ba-log {
   margin: 0;
-  padding: 10px 12px;
-  height: 52vh;
+  padding: 8px 10px;
+  height: clamp(240px, 48vh, 650px);
+  min-height: 160px;
+  resize: vertical;
   overflow: auto;
+  overscroll-behavior: contain;
   background: var(--tb-surface-2);
   border: 1px solid var(--tb-border);
   border-radius: var(--tb-radius-lg);
-  font-family: var(--tb-mono);
-  font-size: 0.85rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  word-break: break-word;
+  font: var(--tb-fs-sm)/1.6 var(--tb-mono);
 }
-
-.ba-log__ts { color: var(--tb-muted); margin-right: 8px; user-select: none; }
+.ba-log:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 2px; }
+/* 列＝行號 | 時間戳 | 文字（同 Build-Runner .log-line，多一條時間戳欄）。 */
+.ba-log__row { display: grid; grid-template-columns: 7ch max-content minmax(0, 1fr); min-height: 1.6em; }
+.ba-log__n { text-align: right; padding-right: 10px; color: var(--tb-muted); user-select: none; }
+.ba-log__ts { color: var(--tb-muted); padding-right: 10px; user-select: none; }
+.ba-log__text { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
 .ba-lv-error .ba-log__text { color: var(--tb-danger); font-weight: 600; }
 .ba-lv-warn .ba-log__text { color: var(--tb-warn); }
 .ba-lv-info .ba-log__text { color: var(--tb-accent); }
-.ba-match { background: var(--tb-accent-ring); border-radius: 3px; }
+.ba-match { color: var(--tb-text); background: var(--tb-warn-soft); border-radius: 3px; }
 
 .ba-event { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px;
   border: 1px solid var(--tb-border); border-radius: var(--tb-radius);
@@ -41,7 +78,7 @@
 .ba-metrics { display: grid; gap: var(--tb-space-3);
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: var(--tb-space-4); }
 .ba-metric { display: grid; gap: 5px; align-content: start; }
-.ba-metric strong { font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.ba-metric strong { font-size: 28px; font-variant-numeric: tabular-nums; }
 .ba-metric .tb-card__label { display: flex; align-items: center; gap: 6px; }
 
 /* 空清單／空檢視的提示：內容由 JS 填入後 :empty 自動失效。 */
