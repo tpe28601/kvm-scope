@@ -54,7 +54,7 @@ ALERT_SLOPE_BPS = 40 * 1024 ** 2   # commit rising >= this over SLOPE_WINDOW -> 
 SLOPE_STALL_BPS = 5 * 1024 ** 2    # >= this -> "active" (still leaking), not stale
 WARN_OP_DELTA = 64 * 1024 ** 3 // 1024  # 64 MB in one op -> warn line
 RING_KEEP_FILES = 4
-RING_MAX_BYTES = 4 * 1024 ** 1024
+RING_MAX_BYTES = 4 * 1024 ** 2   # 4 MB per ring file
 ALERT_DUMP_KEEP = 20               # most recent alert-*.json kept; older pruned
 
 
@@ -437,10 +437,14 @@ class MemDiag:
             return None if self._alert is None else {k: v for k, v in self._alert.items()
                                                      if not k.startswith("_")}
 
-    def guard(self, action):
-        """Raise MEM_GUARD while an alert is active. Call only at task START
-        points; never around work that must run to completion (flash writes)."""
+    def guard(self, action, active_only=False):
+        """Raise MEM_GUARD while an alert is raised. Call only at task START
+        points; never around work that must run to completion (flash writes).
+        active_only=True: block only while commit is still climbing (a
+        high-but-flat retained commit never clears until restart)."""
         state = self.alert
+        if state and active_only and not state.get("active", True):
+            return
         if state:
             raise ToolError(
                 "MEM_GUARD",

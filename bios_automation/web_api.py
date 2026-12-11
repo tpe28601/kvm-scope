@@ -109,7 +109,7 @@ class Api:
         self.started = time.monotonic()
 
     # ------------------------------------------------------------------
-    MJPEG_MAX_SECONDS = 30 * 60
+    MJPEG_MAX_SECONDS = 8 * 3600  # one live view per working day; the UI reattaches after
 
     def serve_mjpeg(self, handler):
         """GET /api/video/stream (handled before routing): live view over the
@@ -256,7 +256,8 @@ class Api:
         if method == "GET" and path == "/api/video/devices":
             return ok(self.service.video_devices())
         if method == "GET" and path == "/api/video/formats":
-            return ok(self.service.video_formats(qs_int(query, "index", 0)))
+            return ok(self.service.video_formats(qs_int(query, "index", 0),
+                                                 refresh=qs_int(query, "refresh", 0) != 0))
         if method == "POST" and path == "/api/video/open":
             fourcc = (body_str(body, "fourcc", required=False, default="MJPG") or "MJPG").upper()
             if not re.fullmatch(r"[A-Z0-9]{4}", fourcc):

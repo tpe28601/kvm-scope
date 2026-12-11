@@ -224,8 +224,9 @@ class MemDiagAlertActionTests(ServiceCase):
         def status(self):
             return {"state": "running"}
 
-        def close(self):
+        def close(self, reason=None):
             self.closed += 1
+            self.reason = reason
             return {"state": "closed"}
 
     def _wait(self, pred, timeout=3.0):
@@ -248,6 +249,21 @@ class MemDiagAlertActionTests(ServiceCase):
         self.svc.video = rec
         self.svc._memdiag_alert_action({"reason": "commit grew", "active": True})
         self.assertTrue(self._wait(lambda: rec.closed == 1))
+        self.assertIn("commit grew", rec.reason)  # UI shows why it stopped
+
+    def test_uart_start_and_wait_not_blocked_by_memdiag_alert(self):
+        # 2026-12-12: leaked video commit never returns, so a guard on UART
+        # would lock the core feature until restart.
+        self.svc.memdiag._alert = {"reason": "commit grew", "active": False,
+                                   "since_ms": 0, "kind": "growth"}
+        try:
+            self.svc.start_capture("no-such-dut")
+        except ToolError as exc:
+            self.assertNotEqual(exc.code, "MEM_GUARD")
+        try:
+            self.svc.wait_for("no-such-session", "x", timeout_ms=100)
+        except ToolError as exc:
+            self.assertNotEqual(exc.code, "MEM_GUARD")
 
 
 if __name__ == "__main__":

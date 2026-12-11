@@ -268,5 +268,25 @@ class MemDiagTests(unittest.TestCase):
         self.assertFalse(diag.snapshot()["sampler_running"])
 
 
+
+class GuardActiveOnlyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ba-guard-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_active_only_skips_retained_alert(self):
+        diag = make_diag(self.tmp)
+        diag._alert = {"reason": "r", "active": False, "since_ms": 0, "kind": "growth"}
+        diag.guard("開啟視訊", active_only=True)  # retained: allowed
+        with self.assertRaises(ToolError):
+            diag.guard("開啟視訊")                # default still blocks
+        diag._alert["active"] = True
+        with self.assertRaises(ToolError):
+            diag.guard("開啟視訊", active_only=True)
+
+    def test_ring_file_limit_is_megabytes(self):
+        self.assertEqual(memdiag.RING_MAX_BYTES, 4 * 1024 ** 2)
+
+
 if __name__ == "__main__":
     unittest.main()

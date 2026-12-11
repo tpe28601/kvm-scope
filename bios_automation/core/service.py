@@ -155,7 +155,8 @@ class Service:
         def _stop():
             try:
                 if self.video.status()["state"] != "closed":
-                    self.video.close()
+                    self.video.close(reason="記憶體保護自動關閉："
+                                     + str(alert.get("reason", "")))
                     self._memdiag_event("memdiag.video_stopped",
                                         {"reason": str(alert.get("reason", ""))})
             except Exception:  # noqa: BLE001 - the sampler thread must stay alive
@@ -210,9 +211,10 @@ class Service:
 
     # ----- capture -----
     def start_capture(self, dut_id, kind="log", name="", options=None):
-        # Safe point: starting a new capture while commit is anomalous would
-        # deepen the problem; running captures are never touched by the guard.
-        self.memdiag.guard("啟動 UART 收集")
+        # Not memdiag-guarded (2026-12-12): UART is this tool's core job and its
+        # memory use is bounded; the known commit leak is the video pipeline,
+        # and leaked commit never comes back, so a guard here would block UART
+        # until a daemon restart.
         with self.memdiag.op("start_capture", kind=kind):
             if kind == "console":
                 factory, port_info = self.duts.open_console(dut_id)
@@ -239,11 +241,13 @@ class Service:
     def video_devices(self):
         return self.video.devices()
 
-    def video_formats(self, index):
-        return self.video.formats(index)
+    def video_formats(self, index, refresh=False):
+        return self.video.formats(index, refresh=refresh)
 
     def video_open(self, **kwargs):
-        self.memdiag.guard("開啟視訊")  # allocates frame buffers (GB/s if anomalous)
+        # Only while commit is still climbing: a high-but-flat (retained) commit
+        # never clears, and must not lock the operator out of video for good.
+        self.memdiag.guard("開啟視訊", active_only=True)
         with self.memdiag.op("video_open"):
             return self.video.open(**kwargs)
 
@@ -437,7 +441,7 @@ class Service:
     # ----- async wait tasks -----
     def wait_for(self, session_id, pattern, timeout_ms=30000, from_cursor=0,
                  ignore_case=True, poll_ms=250):
-        self.memdiag.guard("送出等待任務")
+        # Not guarded: a wait task only polls stored log (bounded memory).
         if timeout_ms is not None and not (100 <= int(timeout_ms) <= 600_000):
             raise ToolError("INVALID_REQUEST", "timeout_ms 必須落在 100..600000。")
 

@@ -122,3 +122,9 @@ main > section { padding-top: 12px; }
 .tb-vid-box:fullscreen { border-radius: 0; }
 .tb-vid-box:fullscreen .tb-vid-img { max-height: 100vh; }
 #vid-empty { position: absolute; inset: 8px; border: none; }
+/* 1:1：寬度由 app.js 依 naturalWidth ÷ devicePixelRatio 設定，
+   一個影像像素＝一個實體像素（不受 Windows 125%／150% 縮放影響）；
+   超出框時捲動而不是縮放。 */
+.tb-vid-box.is-1to1 { display: block; overflow: auto; max-height: 82vh; }
+.tb-vid-box.is-1to1 .tb-vid-img { max-width: none; max-height: none; height: auto; margin: 0 auto; }
+.tb-vid-box.is-1to1:fullscreen { max-height: 100vh; }

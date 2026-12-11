@@ -151,11 +151,14 @@
           <select id="vid-res" class="tb-select" title="解析度（依所選編碼）；自動＝1080p 以下最佳"></select></label>
         <label class="tb-field"><span class="tb-field__label">fps</span>
           <select id="vid-fps" class="tb-select" title="更新率（依所選編碼＋解析度）"></select></label>
-        <button id="vid-refresh" class="tb-btn" type="button"><i data-tb-icon="refresh-cw"></i>重新枚舉</button>
-        <button id="vid-open" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>開啟</button>
+        <button id="vid-refresh" class="tb-btn" type="button" title="重新列出擷取卡；裝置關閉時也會讀一次它的格式（會短暫開啟裝置）"><i data-tb-icon="refresh-cw"></i>重新讀取</button>
+        <button id="vid-open" class="tb-btn tb-btn--primary" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟</button>
+        <button id="vid-apply" class="tb-btn" type="button" disabled title="擷取中改了格式：按這裡才會套用（關閉後重新開啟一次）">套用格式</button>
         <button id="vid-close" class="tb-btn" type="button" disabled>關閉</button>
         <label class="tb-check"><input id="vid-live" type="checkbox" checked title="MJPEG 串流即時推送（預設）；取消改回每秒輪詢">即時串流</label>
-        <label class="tb-check"><input id="vid-auto" type="checkbox" checked title="進入頁面自動開啟裝置、中斷後自動重開（記憶此選擇）；取消後需手動按開啟">自動開啟</label>
+        <label class="tb-field"><span class="tb-field__label">顯示</span>
+          <select id="vid-view" class="tb-select" title="1:1＝一個影像像素對一個螢幕像素（已扣除 Windows 顯示縮放），最清楚；畫面比視窗大時可捲動">
+            <option value="fit">符合視窗</option><option value="1to1">1:1 原尺寸</option></select></label>
         <button id="vid-fs" class="tb-btn" type="button"><i data-tb-icon="maximize"></i>全螢幕</button>
         <button id="vid-save" class="tb-btn" type="button"><i data-tb-icon="download"></i>另存影格</button>
       </div>

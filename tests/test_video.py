@@ -381,6 +381,29 @@ class OpenCloseFrameTests(ManagerCase):
         self.assertTrue(any(r["chosen"] for r in rows))
         self.assertEqual(sum(1 for r in rows if r["chosen"]), 1)
 
+    def test_closed_formats_come_from_last_open_without_activation(self):
+        mgr = video.VideoManager()
+        self.assertEqual(mgr.formats(0), [])          # never opened: no activation
+        self.assertEqual(self.fake.format_calls, [])
+        mgr.open(index=0)
+        mgr.close()
+        calls = len(self.fake.format_calls)
+        rows = mgr.formats(0)
+        self.assertTrue(rows)
+        self.assertEqual(len(self.fake.format_calls), calls)  # cache, no driver access
+        self.assertFalse(any(r["chosen"] for r in rows))
+
+    def test_close_reason_reported_until_next_open(self):
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        mgr.close(reason="記憶體保護自動關閉：x")
+        self.assertEqual(mgr.status()["last_stop"]["reason"], "記憶體保護自動關閉：x")
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertNotIn("last_stop", mgr.status())
+        mgr.close()
+        self.assertNotIn("last_stop", mgr.status())  # the operator's own close
+
     def test_wait_frame_streams_then_times_out(self):
         # MJPEG 串流的底層等待：只回「比 after_seq 新」的影格，
         # 沒有新影格／裝置已關 → None（串流端決定續等或收工）。
@@ -516,8 +539,9 @@ class RouteCase(unittest.TestCase):
             return [{"index": 0, "name": "FakeCap", "link": "",
                      "is_open": self.state["state"] != "closed"}]
 
-        def formats(self, index):
+        def formats(self, index, refresh=False):
             self.format_calls.append(index)
+            self.refresh_args = getattr(self, "refresh_args", []) + [refresh]
             return [{"index": 0, "fourcc": "MJPG", "width": 1920, "height": 1080,
                      "fps": 60.0, "chosen": False}]
 
@@ -596,10 +620,15 @@ class RouteCase(unittest.TestCase):
         self.assertFalse(body["result"][0]["is_open"])
 
     def test_formats(self):
+        # Plain GET = cache read; refresh=1 = explicit enumeration (the manager
+        # decides whether the driver is touched; see ManagerCase tests).
         status, body = self.json_request("GET", "/api/video/formats?index=0")
         self.assertEqual(status, 200)
-        self.assertEqual(self.fake.format_calls, [0])
         self.assertEqual(body["result"][0]["fourcc"], "MJPG")
+        status, body = self.json_request("GET", "/api/video/formats?index=0&refresh=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.fake.format_calls, [0, 0])
+        self.assertEqual(self.fake.refresh_args, [False, True])
 
     def test_open_uppercases_fourcc(self):
         status, body = self.json_request("POST", "/api/video/open", {"index": 0, "fourcc": "mjpg"})

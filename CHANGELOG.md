@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### V1 影像手動開啟（2026-12-12）
+
+- 影像改成**手動開啟**：按「開啟」才開，開了就一直開著直到按「關閉」；頁面載入、輪詢、斷線（lost）、改格式下拉都不會自己開關裝置。移除「自動開啟」勾選。
+- 擷取中改格式改按「套用格式」才生效（關閉後重開一次，遵守 1.5 秒 grace）。
+- `/api/video/formats` 裝置關閉時只回快取（上次開啟記下的格式），不再 ActivateObject；`refresh=1`（「重新讀取」按鈕）才實際列舉，且同樣遵守 grace。
+- memdiag：警戒不再擋 UART 收集與等待任務（洩漏的 commit 不會歸還，原本會擋到 daemon 重啟）；開啟視訊只在 commit 仍在上升（active）時擋。修正 `RING_MAX_BYTES` 誤寫成 `4 * 1024 ** 1024`，log 才會輪替。
+- 記憶體保護自動關閉擷取時記錄原因，關閉狀態下顯示在 UI。
+- 顯示模式：「符合視窗」／「1:1 原尺寸」（依 devicePixelRatio 換算，扣除 Windows 顯示縮放）。
+- MJPEG 串流單次上限 30 分鐘 → 8 小時。
+
 ### 記憶搜尋加瀏覽模式（2026-12-10）
 
 原本 UI／web API／MCP 三個入口都要求關鍵字（空 query 被 `memory.py` 擋 `INVALID_REQUEST`），observations／debug notes 又沒有「列全部」介面——等於「有紀錄但翻不到」，只能靠關鍵字碰。

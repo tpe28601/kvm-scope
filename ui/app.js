@@ -58,8 +58,6 @@ window.addEventListener("hashchange", route);
 let vidTimer = null;
 let vidStreamAttached = false;  // <img> 目前是否掛在 /api/video/stream 上
 let vidOpenInFlight = false;    // 同時只讓一個 open/close 自動流程在跑
-let vidAutoOpenFailAt = 0;      // closed 自動開啟失敗的時間戳（5s 限縮重試）
-let vidLostRetryAt = 0;         // lost 自動重開的限縮時間戳
 let vidFmtRows = [];            // /api/video/formats 的原生格式列（三個下拉的資料源）
 
 /* ---------- theme ---------- */
@@ -552,10 +550,13 @@ function vidIndex() {
   return Number.isNaN(n) ? null : n;
 }
 
-function vidButtons(opened) {
-  $("vid-open").disabled = opened;
-  $("vid-close").disabled = !opened;
-  // 格式下拉不再鎖：串流中改選＝自動 close→open 套用（vidOnFormatPick）
+// 手動開啟模式（2026-12-12）：只有按「開啟」才開，開了就一直開著直到按
+// 「關閉」；頁面載入、輪詢、斷線、改下拉都不會自己開關裝置。
+function vidButtons(state) {
+  const live = state && state !== "closed" && state !== "lost";
+  $("vid-open").disabled = live;          // lost 時可按「開啟」重新開
+  $("vid-close").disabled = !state || state === "closed";
+  if (!live) $("vid-apply").disabled = true;
 }
 
 function vidShowStatus(st) {
@@ -579,7 +580,7 @@ async function vidLoadDevices() {
       const none = el("option", "", "（找不到 UVC 裝置）");
       none.value = "";  // option value would otherwise fall back to the label text
       sel.append(none);
-      vidButtons(false);
+      vidButtons("closed");
       $("vid-status").textContent = "找不到 UVC 擷取裝置（HDMI 擷取卡未插入？）";
       return;
     }
@@ -590,7 +591,7 @@ async function vidLoadDevices() {
     }
     const st = await get("/api/video/status");
     if (st.state !== "closed") sel.value = String(st.device_index);
-    vidButtons(st.state !== "closed");
+    vidButtons(st.state);
     vidShowStatus(st);
   } catch (err) {
     $("vid-status").textContent = err.message;
@@ -600,7 +601,9 @@ async function vidLoadDevices() {
 // fps 選項鍵：去尾零（59.94→"59.94"、60.0→"60"），下拉 value 與比對都用它
 function vidFpsKey(fps) { return String(Math.round(fps * 100) / 100); }
 
-async function vidLoadFormats() {
+// refresh=false：只讀 daemon 的快取（上次開啟時記下的格式），不碰裝置；
+// refresh=true 只在按「重新讀取」時用（裝置關閉時會短暫開啟一次）。
+async function vidLoadFormats(refresh) {
   const rows = $("vid-format-rows");
   rows.replaceChildren();
   // 重新載入後盡量保留使用者選的；使用中格式（chosen）優先對齊
@@ -610,7 +613,7 @@ async function vidLoadFormats() {
   const idx = vidIndex();
   vidFmtRows = [];
   if (idx != null) {
-    try { vidFmtRows = await get(`/api/video/formats?index=${idx}`); }
+    try { vidFmtRows = await get(`/api/video/formats?index=${idx}${refresh === true ? "&refresh=1" : ""}`); }
     catch (err) {
       const td = el("td", "tb-muted", err.message);
       td.colSpan = 5;
@@ -714,13 +717,14 @@ function vidFormatBody() {
   return body;
 }
 
-// 串流中／starting 中改選任一格式：立即套用（自動 close→open），
-// 不必手動關閉——源協商錯格式時（無影格）免盲試。
+// 擷取中改選格式：不立即重開（反覆開關正是 commit 暴增的成因），
+// 只亮起「套用格式」，由使用者按下才關閉再開啟一次。
 async function vidOnFormatPick() {
   let st;
   try { st = await get("/api/video/status"); } catch { return; }
-  if (st.state === "closed") return;  // 沒在擷取：只記住選擇
-  vidTryAutoOpen(true, "套用新格式…");
+  if (st.state === "closed" || st.state === "lost") return;  // 沒在擷取：下次開啟時套用
+  $("vid-apply").disabled = false;
+  $("vid-status").textContent = "已選擇新格式：按「套用格式」才會生效。";
 }
 
 $("vid-fourcc").addEventListener("change", () => { vidFillRes(); vidFillFps(); vidOnFormatPick(); });
@@ -733,7 +737,7 @@ async function vidTick() {
   try { st = await get("/api/video/status"); }
   catch (err) { $("vid-status").textContent = err.message; return; }
   vidShowStatus(st);
-  vidButtons(st.state !== "closed");
+  vidButtons(st.state);
   const img = $("vid-img");
   const empty = $("vid-empty");
   if (st.state !== "running") {
@@ -741,23 +745,13 @@ async function vidTick() {
     vidStreamAttached = false;
     img.style.display = "none";
     empty.style.display = "";
-    const now = Date.now();
-    const auto = $("vid-auto").checked;  // 自動開啟可關（localStorage 記憶）
     if (st.state === "closed") {
-      $("vid-empty-hint").textContent = auto
-        ? "開啟裝置後這裡會顯示最新影格（自動開啟中…）。"
-        : "開啟裝置後這裡會顯示最新影格（自動開啟已停用，請按「開啟」）。";
-      // 測試台預期「開頁面就看到畫面」：裝置關閉就自動開啟（含重插擷取卡後）
-      if (auto && !vidOpenInFlight && now - vidAutoOpenFailAt > 5000) vidTryAutoOpen(false);
+      $("vid-empty-hint").textContent = st.last_stop
+        ? `${st.last_stop.reason}。確認後按「開啟」重新開啟。`
+        : "按「開啟」開始擷取；開啟後會一直開著，直到按「關閉」。";
     } else if (st.state === "lost") {
-      $("vid-empty-hint").textContent = auto
-        ? `裝置中斷：${st.last_error || ""}（自動重開中…）`
-        : `裝置中斷：${st.last_error || ""}（自動開啟已停用；接回來源後手動按「開啟」）`;
-      // 源接回／裝置重新插上後免手動按：先 close 清掉 dead session 再開
-      if (auto && !vidOpenInFlight && now - vidLostRetryAt > 8000) {
-        vidLostRetryAt = now;
-        vidTryAutoOpen(true);
-      }
+      $("vid-empty-hint").textContent =
+        `裝置中斷：${st.last_error || ""}。接回訊號源或擷取卡後，按「開啟」重新開啟。`;
     } else if (st.state === "closing") {
       $("vid-empty-hint").textContent = "裝置關閉中…";
     } else {
@@ -778,6 +772,7 @@ async function vidTick() {
   }
   empty.style.display = "none";
   img.style.display = "";
+  vidApplyView();
   if ($("vid-live").checked) {
     // 即時串流：src 只掛一次，瀏覽器自行接 MJPEG part（每秒重設會閃）
     if (!vidStreamAttached) {
@@ -804,11 +799,11 @@ async function vidTryAutoOpen(retry, label) {
     }
     const st = await post("/api/video/open", body);
     vidShowStatus(st);
-    vidButtons(true);
-    vidLoadFormats();  // 同步「使用中」格式到選單（自動開機時才知道選了什麼）
+    vidButtons(st.state);
+    $("vid-apply").disabled = true;
+    vidLoadFormats();  // 同步「使用中」格式到選單（開啟時才知道實際選了什麼）
     vidTick();
   } catch (err) {
-    vidAutoOpenFailAt = Date.now();
     const head = label ? label.replace(/\u2026$/, "")
                        : (retry ? "自動重開失敗" : "自動開啟失敗");
     $("vid-status").textContent = `${head}：${err.message}`;
@@ -832,7 +827,8 @@ $("vid-img").addEventListener("error", () => {
 function videoEnter() {
   // formats 相依 devices 選單的值，必須等它載入完（平行會拿到空 idx，
   // 格式選單就永遠只剩「自動」一項）。
-  vidLoadDevices().then(vidLoadFormats);
+  // 只讀快取格式：進頁面不會開關裝置（2026-12-11 審查 #1）
+  vidLoadDevices().then(() => vidLoadFormats(false));
   vidTick();
   if (!vidTimer) vidTimer = setInterval(vidTick, 1000);
 }
@@ -844,9 +840,15 @@ function videoLeave() {
   vidStreamAttached = false;
 }
 
-$("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(vidLoadFormats); });
-$("vid-device").addEventListener("change", vidLoadFormats);
-$("vid-open").addEventListener("click", () => { vidTryAutoOpen(false, "開啟中…"); });
+$("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(() => vidLoadFormats(true)); });
+$("vid-device").addEventListener("change", () => vidLoadFormats(false));
+$("vid-open").addEventListener("click", async () => {
+  // lost 的舊 session 要先 close 才能再開
+  let st = null;
+  try { st = await get("/api/video/status"); } catch { /* 交給 open 回報 */ }
+  vidTryAutoOpen(!!st && st.state === "lost", "開啟中…");
+});
+$("vid-apply").addEventListener("click", () => { vidTryAutoOpen(true, "套用新格式…"); });
 $("vid-close").addEventListener("click", async () => {
   try {
     const r = await post("/api/video/close", {});
@@ -854,7 +856,7 @@ $("vid-close").addEventListener("click", async () => {
       $("vid-status").textContent = r.hint || "驅動卡死：已孤離擷取工作，接回訊號源或重插擷取卡後重試開啟。";
     }
     await vidLoadDevices();
-    await vidLoadFormats();
+    await vidLoadFormats(false);
   } catch (err) { $("vid-status").textContent = err.message; }
 });
 $("vid-save").addEventListener("click", () => {
@@ -876,14 +878,26 @@ $("vid-live").addEventListener("change", () => {
   vidStreamAttached = false;
   vidTick();
 });
-// 自動開啟為可選項（本工具第一個 localStorage 用法）：預設開；關掉後
-// closed/lost 不再自動開裝置，勾回立即嘗試開啟一次。
-$("vid-auto").checked = localStorage.getItem("ba.vidAutoOpen") !== "0";
-$("vid-auto").addEventListener("change", () => {
-  localStorage.setItem("ba.vidAutoOpen", $("vid-auto").checked ? "1" : "0");
-  if ($("vid-auto").checked) vidTick();
-  else $("vid-status").textContent = "已停用自動開啟：裝置關閉或中斷後需手動按「開啟」。";
+// 顯示模式（記住選擇）：fit＝縮小以符合視窗（不放大）；1to1＝一個影像
+// 像素對一個實體像素，扣掉 Windows 顯示縮放（devicePixelRatio），最清楚。
+$("vid-view").value = localStorage.getItem("ba.vidView") === "1to1" ? "1to1" : "fit";
+$("vid-view").addEventListener("change", () => {
+  localStorage.setItem("ba.vidView", $("vid-view").value);
+  vidApplyView();
 });
+window.addEventListener("resize", () => vidApplyView());
+function vidApplyView() {
+  const img = $("vid-img");
+  const box = $("vid-box");
+  const oneToOne = $("vid-view").value === "1to1";
+  box.classList.toggle("is-1to1", oneToOne);
+  if (oneToOne && img.naturalWidth) {
+    img.style.width = `${img.naturalWidth / (window.devicePixelRatio || 1)}px`;
+  } else {
+    img.style.width = "";
+  }
+}
+$("vid-img").addEventListener("load", () => vidApplyView());
 
 /* ---------- memory (plan §12: operational memory; data only) ---------- */
 async function memRefresh() {

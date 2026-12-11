@@ -118,6 +118,16 @@ class VideoManager:
         self._session = None
         self._abandoned = 0  # wedged sessions orphaned by close(); see close()
         self._last_close_mono = 0.0
+        # Native format lists by device symbolic link (index as fallback key),
+        # filled on every successful open. Listing formats while the device is
+        # closed would ActivateObject it -- a close->open on the driver right
+        # before the user's own open (2026-12-11 review #1) -- so the UI reads
+        # this cache and only an explicit refresh activates the device.
+        self._format_cache = {}
+        # Why the last session ended when it was not the user's close (e.g. the
+        # memdiag alert): shown while closed so the UI can explain it instead
+        # of silently re-opening (manual-open model, 2026-12-12).
+        self._last_stop = None
         self.ring_frames = max(1, int(ring_frames))
         self.ring_bytes = max(1024, int(ring_bytes))
 
@@ -127,6 +137,8 @@ class VideoManager:
             out = {"available": mf.available(),
                    "state": self._session["state"] if self._session else "closed",
                    "abandoned_sessions": self._abandoned}
+            if not self._session and self._last_stop:
+                out["last_stop"] = dict(self._last_stop)
             if self._session:
                 out.update(self._session_public())
             return out
@@ -144,18 +156,57 @@ class VideoManager:
             row["is_open"] = row["index"] == opened
         return rows
 
-    def formats(self, index):
+    def _cache_keys(self, index, link=""):
+        return [k for k in (("link", link) if link else None, ("index", index)) if k]
+
+    def formats(self, index, refresh=False):
+        """Native formats of one device.
+
+        Streaming device -> the list captured at open(). Closed device -> the
+        cached list from its last open (no driver access); [] when never opened.
+        Only refresh=True activates a closed device to enumerate (an explicit
+        operator action, never a page load or poll)."""
         with self._cond:
             if self._session and self._session["device_index"] == index:
                 # The device is streaming: return the list captured at open().
                 chosen = self._session["format"]["index"]
                 return [dict(t, chosen=t["index"] == chosen)
                         for t in self._session["device_formats"]]
+            if self._session and refresh:
+                # Another device is open; enumerating would still activate the
+                # requested one. Refuse rather than touch the driver mid-stream.
+                raise ToolError("VIDEO_BUSY", "擷取中無法重新讀取其他裝置的格式；請先關閉。", 409)
+        link = ""
+        if not refresh:
+            try:
+                link = next((r.get("link", "") for r in self.devices() if r["index"] == index), "")
+            except ToolError:
+                link = ""
+            with self._cond:
+                for key in self._cache_keys(index, link):
+                    if key in self._format_cache:
+                        return [dict(t, chosen=False) for t in self._format_cache[key]]
+            return []
+        grace = self.TEARDOWN_GRACE_SEC - (time.monotonic() - self._last_close_mono)
+        if 0 < grace:
+            time.sleep(grace)  # same driver quiet time as open()
         try:
-            return [dict(t, chosen=False) for t in mf.list_native_formats(index)]
+            native = mf.list_native_formats(index)
         except mf.MfError as exc:
             raise ToolError("VIDEO_FORMATS_FAILED",
                             f"讀取裝置 {index} 格式失敗（是否已被其他程式佔用？）：{exc}", 409) from exc
+        finally:
+            # The enumeration activated and released the device: later opens
+            # must give the driver the same teardown grace as after close().
+            self._last_close_mono = time.monotonic()
+        try:
+            link = next((r.get("link", "") for r in self.devices() if r["index"] == index), "")
+        except ToolError:
+            link = ""
+        with self._cond:
+            for key in self._cache_keys(index, link):
+                self._format_cache[key] = [dict(t) for t in native]
+        return [dict(t, chosen=False) for t in native]
 
     # ------------------------------------------------------------------
     def open(self, index=None, name=None, fourcc="MJPG", width=0, height=0, fps=0):
@@ -200,6 +251,10 @@ class VideoManager:
             stream.close()  # release the opened pipeline before failing (#2.1)
             raise ToolError("VIDEO_NO_FORMATS", f"{target['name']} 沒有回傳任何媒體格式。", 409)
         chosen = dict(stream.format)
+        with self._cond:
+            for key in self._cache_keys(target["index"], target.get("link", "")):
+                self._format_cache[key] = [dict(t) for t in formats]
+            self._last_stop = None
         session = {
             "stream": stream,
             "device_index": target["index"],
@@ -276,11 +331,15 @@ class VideoManager:
                             "、".join(f"{r['index']}={r['name']}" for r in rows), 409)
         return rows[0]
 
-    def close(self):
+    def close(self, reason=None):
+        """reason=None is the operator's own close; anything else (e.g. the
+        memdiag alert) is remembered and reported by status() while closed."""
         with self._cond:
             session = self._session
             if session is None:
                 return {"state": "closed"}
+            self._last_stop = ({"reason": str(reason), "utc_ms": now_ms()}
+                               if reason else None)
             session["stop"].set()
             self._last_close_mono = time.monotonic()
             # closing 讓 frame()/stream 在整個關閉期間快速失敗，不再供舊影格
