@@ -102,7 +102,7 @@ def call(this, index, argtypes=(), restype=c_long):
 
 def release(obj):
     if obj:
-        call(obj, 1, restype=c_long)(obj)  # AddRef/Release are vtable 1/2
+        call(obj, 2, restype=c_long)(obj)  # IUnknown: AddRef=1, Release=2
 
 
 def hresult_name(hr):

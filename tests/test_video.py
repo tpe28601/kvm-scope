@@ -778,6 +778,16 @@ class SourceShutdownTests(unittest.TestCase):
     Stop 11, Pause 12, Shutdown 13）；BeginSequence/EndSequence 14/15 是
     Win8 追加在尾部，不是比較新的繼承 → Shutdown 是槽 13。"""
 
+    def test_release_calls_iunknown_release_slot(self):
+        # Regression (2026-12-12 commit spike): _release must call vtable
+        # index 2 (Release), never 1 (AddRef).
+        seen = []
+        with mock.patch.object(mf, "_call",
+                               lambda obj, index, *a, **k: (lambda this: seen.append(index) or 0)):
+            mf._release(0x1234)
+            mf._release(None)  # NULL-safe, no call
+        self.assertEqual(seen, [2])
+
     def test_shutdown_calls_media_source_slot(self):
         calls = []
 

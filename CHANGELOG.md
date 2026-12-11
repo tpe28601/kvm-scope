@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### 修正 commit 暴增根因（2026-12-12）
+
+- `mf._release()` 呼叫的是 vtable index 1（AddRef），不是 2（Release）：每次「釋放」其實都多加一個參考，所有 COM 物件都沒被釋放。每張 MJPEG sample 的 buffer 依 dwMaxVideoFrameBufferSize 配置（1080p 約 4.15 MB），60 fps 下約 250 MB/s，關閉後也不歸還。實機量測（UGREEN 1080p60）：5 秒 300 張 → commit +1211 MB，正常關閉後仍保留。改為 index 2，並加回歸測試。`tools/video_probe.py` 同樣修正。
+
 ### V1 影像手動開啟（2026-12-12）
 
 - 影像改成**手動開啟**：按「開啟」才開，開了就一直開著直到按「關閉」；頁面載入、輪詢、斷線（lost）、改格式下拉都不會自己開關裝置。移除「自動開啟」勾選。

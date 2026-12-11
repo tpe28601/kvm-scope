@@ -120,9 +120,18 @@ def _call(this, index, argtypes=(), restype=c_long):
     return fn
 
 
+# IUnknown vtable: QueryInterface=0, AddRef=1, Release=2.
+_SLOT_RELEASE = 2
+
+
 def _release(obj):
+    # 2026-12-12 root cause of the commit spike: this used index 1 (= AddRef),
+    # so every "release" ADDED a reference. Each MJPEG sample (buffer sized to
+    # dwMaxVideoFrameBufferSize, ~4.15 MB at 1080p) then lived forever:
+    # ~250 MB/s at 60 fps, kept after close. Measured live on UGREEN 1080p60:
+    # 300 frames in 5 s -> +1211 MB commit, retained after a clean close.
     if obj:
-        _call(obj, 1, restype=c_long)(obj)  # Release is vtable slot 2 (index 1)
+        _call(obj, _SLOT_RELEASE, restype=c_long)(obj)
 
 
 def _check(hr, what):
