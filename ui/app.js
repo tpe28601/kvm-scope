@@ -886,10 +886,14 @@ $("vid-view").addEventListener("change", () => {
   vidApplyView();
 });
 window.addEventListener("resize", () => vidApplyView());
+// 全螢幕一律 1:1（V0 量測：符合視窗會縮到約 77%，是畫面糊的主因）；
+// 下拉選單與記住的選擇不變，離開全螢幕就回到原本的顯示模式。
+document.addEventListener("fullscreenchange", () => vidApplyView());
+function vidIsFullscreen() { return document.fullscreenElement === $("vid-box"); }
 function vidApplyView() {
   const img = $("vid-img");
   const box = $("vid-box");
-  const oneToOne = $("vid-view").value === "1to1";
+  const oneToOne = vidIsFullscreen() || $("vid-view").value === "1to1";
   box.classList.toggle("is-1to1", oneToOne);
   if (oneToOne && img.naturalWidth) {
     img.style.width = `${img.naturalWidth / (window.devicePixelRatio || 1)}px`;

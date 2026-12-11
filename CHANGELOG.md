@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 全螢幕自動 1:1（2026-12-12）
+
+- V0 量測：Windows 137.5% 縮放下，一般頁面的「符合視窗」會把 1920 寬畫面縮到約 77%，是畫面糊的主因；擷取卡 MJPEG 品質固定約 75，60／30 fps 畫質相同。
+- 影像區進全螢幕時一律以 1:1 原尺寸顯示並置中（畫面比螢幕大時可捲動），離開全螢幕回到原本的顯示模式，下拉選單的記憶不變。
+
 ### 修正 commit 暴增根因（2026-12-12）
 
 - `mf._release()` 呼叫的是 vtable index 1（AddRef），不是 2（Release）：每次「釋放」其實都多加一個參考，所有 COM 物件都沒被釋放。每張 MJPEG sample 的 buffer 依 dwMaxVideoFrameBufferSize 配置（1080p 約 4.15 MB），60 fps 下約 250 MB/s，關閉後也不歸還。實機量測（UGREEN 1080p60）：5 秒 300 張 → commit +1211 MB，正常關閉後仍保留。改為 index 2，並加回歸測試。`tools/video_probe.py` 同樣修正。

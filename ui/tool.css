@@ -127,4 +127,6 @@ main > section { padding-top: 12px; }
    超出框時捲動而不是縮放。 */
 .tb-vid-box.is-1to1 { display: block; overflow: auto; max-height: 82vh; }
 .tb-vid-box.is-1to1 .tb-vid-img { max-width: none; max-height: none; height: auto; margin: 0 auto; }
-.tb-vid-box.is-1to1:fullscreen { max-height: 100vh; }
+.tb-vid-box.is-1to1:fullscreen { max-height: 100vh; display: flex; }
+/* 全螢幕 1:1 置中；margin:auto 在畫面比螢幕大時不會把左上角裁掉（可捲動）。 */
+.tb-vid-box.is-1to1:fullscreen .tb-vid-img { margin: auto; flex: none; }
