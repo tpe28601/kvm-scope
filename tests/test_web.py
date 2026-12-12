@@ -249,6 +249,36 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/console/target?dut_id=dut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
+    def test_kvm_routes_end_to_end(self):
+        self.register_dut()
+        status, body = self.request("POST", "/api/kvm/start", {"dut_id": "dut-a"})
+        self.assertEqual(status, 403)  # readonly
+        self.request("POST", "/api/permission", {"dut_id": "dut-a", "level": "console_hid"})
+        status, body = self.request("POST", "/api/kvm/start", {"dut_id": "dut-a"})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["result"]["active"])
+        status, body = self.request("POST", "/api/kvm/input", {"events": [
+            {"t": "kd", "code": "KeyA"}, {"t": "ku", "code": "KeyA"},
+            {"t": "mm", "x": 2048, "y": 1024}, {"t": "sp", "name": "ctrl_alt_del"}]})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["result"]["applied"], 4)
+        status, body = self.request("GET", "/api/kvm/receipts?after=0", headers={})
+        kinds = [r["kind"] for r in body["result"]["receipts"]]
+        self.assertEqual(kinds.count("mouse"), 1)
+        self.assertEqual(body["result"]["receipts"][0]["frame"][:5], "57 ab")
+        status, body = self.request("POST", "/api/hid/key", {"dut_id": "dut-a", "keys": "F2", "repeat": 2})
+        self.assertEqual(status, 200, body)
+        status, body = self.request("POST", "/api/hid/mouse",
+                                    {"dut_id": "dut-a", "x": 10, "y": 20, "action": "move"})
+        self.assertEqual(body["result"]["x"], 10)
+        status, body = self.request("POST", "/api/kvm/stop", {})
+        self.assertFalse(body["result"]["active"])
+        types = [e["type"] for e in self.service.events("dut-a")["events"]]
+        for t in ("kvm.start", "kvm.special", "hid.key", "hid.mouse", "kvm.stop"):
+            self.assertIn(t, types)
+        status, body = self.request("POST", "/api/kvm/input", {"events": [{"t": "hb"}]})
+        self.assertEqual(body["error"]["code"], "KVM_NOT_ACTIVE")
+
     def test_tail_and_search_over_http(self):
         meta = self.service.storage.create_session("dut-a", "log", "t", {"device": "FAKE"})
         writer = _RawWriter(self.service.storage, meta["session_id"], 1 << 20)

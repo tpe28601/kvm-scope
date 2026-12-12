@@ -96,6 +96,7 @@ async function pollState() {
     fillSessionSelect();
     fillConsoleDutSelect(duts);
     fillActivityDutSelect(duts);
+    fillKvmDutSelect(duts);
   } catch (err) {
     $("svc-state").textContent = "無法連線";
     $("svc-state").className = "tb-badge tb-badge--danger";
@@ -825,6 +826,7 @@ $("vid-img").addEventListener("error", () => {
 });
 
 function videoEnter() {
+  kvmRefresh();
   // formats 相依 devices 選單的值，必須等它載入完（平行會拿到空 idx，
   // 格式選單就永遠只剩「自動」一項）。
   // 只讀快取格式：進頁面不會開關裝置（2026-12-11 審查 #1）
@@ -834,6 +836,7 @@ function videoEnter() {
 }
 
 function videoLeave() {
+  if (kvmActive) kvmStop("leave_page");
   if (vidTimer) { clearInterval(vidTimer); vidTimer = null; }
   // 卸下串流 src：不然離開分頁後 daemon 仍對隱形 <img> 推影格，白佔一條連線
   $("vid-img").removeAttribute("src");
@@ -1086,3 +1089,309 @@ $("mem-import-file").addEventListener("change", async () => {
     note.textContent = err.message;
   }
 });
+
+
+/* ---------- Web KVM（K1，plan §4）----------
+ * 開始操作後：畫面上的滑鼠（絕對座標 0..4095）與整頁鍵盤（KeyboardEvent.code）
+ * 送到 daemon，由 HID 介面（目前是模擬裝置 FakeHid）轉成 USB HID 報告。
+ * 送出採單一佇列、一次只有一個請求在路上，順序固定；滑鼠移動只保留最新一筆。
+ * 失焦／切分頁／離開頁面一律「全部放開」；按住任何鍵時每秒送心跳，
+ * daemon 超過 3 秒沒收到就自動放開（瀏覽器當掉也不會卡鍵）。
+ * 宣告用 var：route() 在檔案前段就會呼叫 videoLeave()，let 會落在 TDZ。 */
+var kvmActive = false;
+var kvmQueue = [];
+var kvmSending = false;
+var kvmHeld = new Set();
+var kvmButtons = 0;
+var kvmHbTimer = null;
+var kvmRcptTimer = null;
+var kvmRcptSeq = 0;
+var kvmRcptRows = [];
+var kvmLocked = false;
+var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
+
+function fillKvmDutSelect(duts) {
+  const sel = $("kvm-dut");
+  if (!sel) return;
+  const current = sel.value || localStorage.getItem("ba.kvmDut") || "";
+  const rows = duts || [];
+  sel.replaceChildren(...rows.map((d) => {
+    const o = el("option", "", d.dut_id);
+    o.value = d.dut_id;
+    o.dataset.perm = d.effective_permission || "readonly";
+    return o;
+  }));
+  if (current && rows.some((d) => d.dut_id === current)) sel.value = current;
+  kvmShowPerm();
+}
+
+function kvmShowPerm() {
+  const sel = $("kvm-dut");
+  const opt = sel.selectedOptions[0];
+  const perm = opt ? opt.dataset.perm : "";
+  const okPerm = perm === "console_hid" || perm === "power" || perm === "flash";
+  $("kvm-perm").textContent = opt ? "權限：" + perm : "沒有 DUT";
+  $("kvm-perm").className = "tb-badge" + (okPerm ? " tb-badge--ok" : "");
+  if (!kvmActive) $("kvm-toggle").disabled = !okPerm;
+  $("kvm-toggle").title = okPerm
+    ? "開始後，在畫面上的滑鼠與鍵盤會送到測試機；結束或切到別的視窗會自動放開所有按鍵"
+    : "需要 console_hid 權限：請到 DUT 頁授權";
+}
+$("kvm-dut").addEventListener("change", () => {
+  localStorage.setItem("ba.kvmDut", $("kvm-dut").value);
+  kvmShowPerm();
+});
+
+async function kvmRefresh() {
+  try {
+    const st = await get("/api/kvm/status");
+    $("kvm-backend").textContent = st.hid.backend === "fake" ? "模擬裝置" : st.hid.backend;
+    $("kvm-backend").className = "tb-badge" + (st.hid.backend === "fake" ? " tb-badge--warn" : " tb-badge--ok");
+    if (st.active && !kvmActive) {
+      // 另一個分頁（或上次沒結束）的操作：只顯示，不接手
+      $("kvm-state").textContent = `${st.dut_id} 操作中（其他分頁）`;
+    }
+  } catch (err) { $("kvm-state").textContent = err.message; }
+}
+
+function kvmSetUi(active) {
+  kvmActive = active;
+  $("vid-box").classList.toggle("is-kvm", active);
+  $("kvm-toggle").innerHTML = active
+    ? '<i data-tb-icon="square"></i>結束操作'
+    : '<i data-tb-icon="monitor"></i>開始操作';
+  if (window.TbIcons) TbIcons.render($("kvm-toggle"));
+  $("kvm-toggle").classList.toggle("tb-btn--danger", active);
+  $("kvm-toggle").classList.toggle("tb-btn--primary", !active);
+  $("kvm-dut").disabled = active;
+  $("kvm-release").disabled = !active;
+  document.querySelectorAll("#kvm-bar [data-sp]").forEach((b) => { b.disabled = !active; });
+  $("kvm-state").textContent = active
+    ? "操作中：滑鼠在畫面上、鍵盤整頁都會送到測試機"
+    : "";
+  if (!active) kvmShowPerm();
+}
+
+async function kvmStart() {
+  const dut = $("kvm-dut").value;
+  if (!dut) { $("kvm-state").textContent = "請先選 DUT"; return; }
+  try {
+    await post("/api/kvm/start", { dut_id: dut });
+  } catch (err) { $("kvm-state").textContent = err.message; return; }
+  kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
+  kvmSetUi(true);
+  kvmRcptPoll();
+  if (!kvmRcptTimer) kvmRcptTimer = setInterval(kvmRcptPoll, 500);
+  kvmLockKeyboard();
+}
+
+async function kvmStop(reason) {
+  if (!kvmActive) return;
+  kvmSetUi(false);
+  kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
+  kvmStopHb();
+  kvmUnlockKeyboard();
+  try { await post("/api/kvm/stop", { reason: reason || "operator" }); }
+  catch (err) { $("kvm-state").textContent = err.message; }
+  setTimeout(kvmRcptPoll, 200);
+  if (kvmRcptTimer) { clearInterval(kvmRcptTimer); kvmRcptTimer = null; }
+}
+
+$("kvm-toggle").addEventListener("click", () => { if (kvmActive) kvmStop("operator"); else kvmStart(); });
+$("kvm-release").addEventListener("click", () => kvmReleaseAll("button"));
+document.querySelectorAll("#kvm-bar [data-sp]").forEach((b) => {
+  b.addEventListener("click", () => kvmPush({ t: "sp", name: b.dataset.sp }));
+});
+
+function kvmPush(ev) {
+  if (!kvmActive) return;
+  if (ev.t === "mm" && kvmQueue.length && kvmQueue[kvmQueue.length - 1].t === "mm") {
+    kvmQueue[kvmQueue.length - 1] = ev;  // 只留最新的滑鼠位置
+  } else {
+    kvmQueue.push(ev);
+  }
+  kvmFlush();
+}
+
+async function kvmFlush() {
+  if (kvmSending || !kvmQueue.length || !kvmActive) return;
+  kvmSending = true;
+  const batch = kvmQueue.splice(0, 200);
+  try {
+    await post("/api/kvm/input", { events: batch });
+  } catch (err) {
+    // 權限被收回、daemon 重開等：結束操作並顯示原因
+    kvmSending = false;
+    const msg = err.message;
+    await kvmStop("error");
+    $("kvm-state").textContent = msg.startsWith("KVM_NOT_ACTIVE")
+      ? "操作已在服務端結束（權限被收回、服務重開或其他分頁結束了操作）"
+      : "操作已結束：" + msg;
+    return;
+  }
+  kvmSending = false;
+  if (kvmQueue.length) kvmFlush();
+}
+
+function kvmReleaseAll(reason) {
+  if (!kvmActive) return;
+  kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
+  kvmStopHb();
+  kvmPush({ t: "ra" });
+}
+
+function kvmStartHb() {
+  if (!kvmHbTimer) kvmHbTimer = setInterval(() => {
+    if (kvmHeld.size || kvmButtons) kvmPush({ t: "hb" }); else kvmStopHb();
+  }, 1000);
+}
+function kvmStopHb() { if (kvmHbTimer) { clearInterval(kvmHbTimer); kvmHbTimer = null; } }
+
+/* 鍵盤：操作中整頁攔截（操作中本來就不該打在頁面上）。
+ * e.code 是實體鍵位置（不受輸入法／大小寫影響）；少數虛擬鍵盤或遠端工具
+ * 不給 code，就從 e.key 推回來。修飾鍵若沒有自己的 keydown（同上），
+ * 依 ctrlKey/shiftKey/altKey/metaKey 補送，主鍵放開後一起放開。 */
+var KVM_NAMED = new Set(["Enter", "Escape", "Tab", "Backspace", "Delete", "Insert", "Home",
+  "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "CapsLock", "PrintScreen", "ScrollLock", "Pause", "ContextMenu", "NumLock"]);
+var KVM_MODS = [["ctrlKey", "ControlLeft", "ControlRight"], ["shiftKey", "ShiftLeft", "ShiftRight"],
+  ["altKey", "AltLeft", "AltRight"], ["metaKey", "MetaLeft", "MetaRight"]];
+var kvmSynthMods = new Set();
+function kvmCodeOf(e) {
+  if (e.code && !KVM_SKIP_CODES.has(e.code)) return e.code;
+  const k = e.key || "";
+  if (/^[a-z]$/i.test(k)) return "Key" + k.toUpperCase();
+  if (/^[0-9]$/.test(k)) return "Digit" + k;
+  if (k === " ") return "Space";
+  if (/^F([1-9]|1[0-2])$/.test(k) || KVM_NAMED.has(k)) return k;
+  return "";
+}
+function kvmIsMod(code) { return /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code); }
+document.addEventListener("keydown", (e) => {
+  if (!kvmActive) return;
+  const code = kvmCodeOf(e);
+  if (!code) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat && kvmHeld.has(code)) return;  // 自動重複由測試機自己處理
+  if (!kvmIsMod(code)) {
+    for (const [flag, left, right] of KVM_MODS) {
+      if (e[flag] && !kvmHeld.has(left) && !kvmHeld.has(right)) {
+        kvmHeld.add(left);
+        kvmSynthMods.add(left);
+        kvmPush({ t: "kd", code: left });
+      }
+    }
+  }
+  kvmHeld.add(code);
+  kvmPush({ t: "kd", code });
+  kvmStartHb();
+}, true);
+document.addEventListener("keyup", (e) => {
+  if (!kvmActive) return;
+  const code = kvmCodeOf(e);
+  if (!code) return;
+  e.preventDefault();
+  e.stopPropagation();
+  kvmHeld.delete(code);
+  kvmSynthMods.delete(code);
+  kvmPush({ t: "ku", code });
+  if (!kvmIsMod(code)) {
+    for (const m of kvmSynthMods) { kvmHeld.delete(m); kvmPush({ t: "ku", code: m }); }
+    kvmSynthMods.clear();
+  }
+}, true);
+
+/* 滑鼠：扣掉 object-fit 黑邊後換算 0..4095 */
+function kvmPos(e) {
+  const img = $("vid-img");
+  const r = img.getBoundingClientRect();
+  const nw = img.naturalWidth || r.width, nh = img.naturalHeight || r.height;
+  const scale = Math.min(r.width / nw, r.height / nh);
+  const w = nw * scale, h = nh * scale;
+  const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+  const fx = (e.clientX - left) / w, fy = (e.clientY - top) / h;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+  return { x: Math.round(fx * 4095), y: Math.round(fy * 4095) };
+}
+var kvmMoveRaf = 0;
+var kvmMoveLast = null;
+$("vid-img").addEventListener("mousemove", (e) => {
+  if (!kvmActive) return;
+  kvmMoveLast = kvmPos(e);
+  if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => {
+    kvmMoveRaf = 0;
+    if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y });
+  });
+});
+$("vid-img").addEventListener("mousedown", (e) => {
+  if (!kvmActive) return;
+  e.preventDefault();
+  const p = kvmPos(e);
+  if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
+  kvmButtons |= 1 << e.button;
+  kvmPush({ t: "mb", b: e.button, down: true });
+  kvmStartHb();
+});
+window.addEventListener("mouseup", (e) => {
+  if (!kvmActive || !(kvmButtons & (1 << e.button))) return;
+  kvmButtons &= ~(1 << e.button);
+  kvmPush({ t: "mb", b: e.button, down: false });
+});
+$("vid-img").addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
+$("vid-img").addEventListener("dragstart", (e) => { if (kvmActive) e.preventDefault(); });
+$("vid-img").addEventListener("wheel", (e) => {
+  if (!kvmActive) return;
+  e.preventDefault();
+  const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
+  kvmPush({ t: "wh", d: steps });
+}, { passive: false });
+
+/* 失焦／切分頁／離開：全部放開，避免卡鍵 */
+window.addEventListener("blur", () => kvmReleaseAll("blur"));
+document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll("hidden"); });
+window.addEventListener("pagehide", () => {
+  if (!kvmActive) return;
+  // 頁面關閉時 fetch 可能被取消：用 keepalive 送出結束
+  fetch("/api/kvm/stop", { method: "POST", keepalive: true,
+    headers: { "X-Toolbox-Request": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ reason: "page_closed" }) }).catch(() => {});
+});
+
+/* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到測試機（長按 Esc 離開） */
+function kvmLockKeyboard() {
+  if (!kvmActive || kvmLocked || !document.fullscreenElement) return;
+  if (navigator.keyboard && navigator.keyboard.lock) {
+    navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
+  }
+}
+function kvmUnlockKeyboard() {
+  if (kvmLocked && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+  kvmLocked = false;
+}
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) kvmLockKeyboard(); else kvmLocked = false;
+});
+
+/* 模擬裝置收到的報告 */
+async function kvmRcptPoll() {
+  try {
+    const r = await get(`/api/kvm/receipts?after=${kvmRcptSeq}&limit=60`);
+    if (r.last_seq < kvmRcptSeq) kvmRcptRows = [];  // daemon 重開
+    kvmRcptSeq = r.last_seq;
+    if (!r.receipts.length) return;
+    kvmRcptRows = kvmRcptRows.concat(r.receipts).slice(-30);
+    $("kvm-receipts").textContent = kvmRcptRows.map((x) => {
+      const t = fmtTime(x.t);
+      if (x.kind === "keyboard") {
+        const parts = [...x.mods, ...x.keys];
+        return `${t}  鍵盤  ${parts.length ? parts.join(" + ") : "（全部放開）"}    ${x.frame}`;
+      }
+      const btn = ["", "左", "右", "左+右", "中", "左+中", "右+中", "三鍵"][x.buttons & 7] || "";
+      const wh = x.wheel ? `  滾輪 ${x.wheel > 127 ? x.wheel - 256 : x.wheel}` : "";
+      return `${t}  滑鼠  (${x.x}, ${x.y})${btn ? "  按著" + btn + "鍵" : ""}${wh}    ${x.frame}`;
+    }).join("\n");
+    const box = $("kvm-receipts");
+    box.scrollTop = box.scrollHeight;
+  } catch { /* 下次再試 */ }
+}

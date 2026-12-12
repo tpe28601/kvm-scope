@@ -163,12 +163,34 @@
         <button id="vid-save" class="tb-btn" type="button"><i data-tb-icon="download"></i>另存影格</button>
       </div>
       <p id="vid-status" class="tb-muted tb-small"></p>
+      <div class="tb-toolbar ba-kvm" id="kvm-bar">
+        <label class="tb-field"><span class="tb-field__label">操作 DUT</span>
+          <select id="kvm-dut" class="tb-select" title="鍵盤滑鼠要送到哪台 DUT；需要 console_hid 權限（在 DUT 頁授權）"></select></label>
+        <span id="kvm-perm" class="tb-badge">—</span>
+        <span id="kvm-backend" class="tb-badge" title="fake＝模擬裝置：只記錄，不會真的送到測試機（CH9329 到貨後接上）">—</span>
+        <button id="kvm-toggle" class="tb-btn tb-btn--primary" type="button" title="開始後，在畫面上的滑鼠與鍵盤會送到測試機；結束或切到別的視窗會自動放開所有按鍵"><i data-tb-icon="monitor"></i>開始操作</button>
+        <span class="ba-kvm-keys" role="group" aria-label="瀏覽器攔截的按鍵">
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="ctrl_alt_del" disabled>Ctrl+Alt+Del</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="win" disabled>Win</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="alt_tab" disabled>Alt+Tab</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="alt_f4" disabled>Alt+F4</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="f11" disabled>F11</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="esc" disabled title="全螢幕時 Esc 會被瀏覽器拿去離開全螢幕（Chrome 可用鍵盤鎖定，長按 Esc 才離開）">Esc</button>
+          <button class="tb-btn tb-btn--sm" type="button" data-sp="prtsc" disabled>PrtSc</button>
+        </span>
+        <button id="kvm-release" class="tb-btn tb-btn--sm" type="button" disabled title="立刻放開所有按鍵與滑鼠鍵">全部放開</button>
+        <span id="kvm-state" class="tb-muted tb-small"></span>
+      </div>
       <div class="tb-card tb-vid-card">
         <div class="tb-vid-box" id="vid-box">
           <img id="vid-img" class="tb-vid-img" alt="擷取畫面">
           <div id="vid-empty" class="tb-empty"><strong>尚未擷取</strong><span id="vid-empty-hint" class="tb-muted">開啟裝置後這裡會顯示最新影格。</span></div>
         </div>
       </div>
+      <details class="tb-card tb-vid-details" id="kvm-receipts-box">
+        <summary class="tb-muted tb-small">模擬裝置收到的內容（最近 30 筆；含 CH9329 封包）</summary>
+        <pre id="kvm-receipts" class="ba-log ba-kvm-log" data-empty="開始操作後，送到模擬裝置的鍵盤／滑鼠報告會顯示在這裡。"></pre>
+      </details>
       <details class="tb-card tb-vid-details">
         <summary class="tb-muted tb-small">裝置原生格式</summary>
         <div class="tb-table-wrap"><table class="tb-table">

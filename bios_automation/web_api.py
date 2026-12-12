@@ -250,6 +250,39 @@ class Api:
                 body_str(body, "dut_id"), text=body_opt_str(body, "text"),
                 data=body_opt_str(body, "data"), newline=body_bool(body, "newline")))
 
+        # ----- Web KVM / HID (K1; console_hid permission enforced in KvmManager) -----
+        if method == "GET" and path == "/api/kvm/status":
+            return ok(self.service.kvm.status())
+        if method == "POST" and path == "/api/kvm/start":
+            return ok(self.service.kvm.start(body_str(body, "dut_id")))
+        if method == "POST" and path == "/api/kvm/stop":
+            return ok(self.service.kvm.stop(body_str(body, "reason", required=False,
+                                                      default="operator") or "operator"))
+        if method == "POST" and path == "/api/kvm/input":
+            return ok(self.service.kvm.input(body.get("events")))
+        if method == "POST" and path == "/api/kvm/release":
+            return ok(self.service.kvm.release_all(body_str(body, "reason", required=False,
+                                                            default="page") or "page"))
+        if method == "GET" and path == "/api/kvm/receipts":
+            return ok(self.service.kvm.receipts(qs_int(query, "after", 0), qs_int(query, "limit", 200)))
+        if method == "POST" and path == "/api/hid/key":
+            return ok(self.service.kvm.key(body_str(body, "dut_id"), body_str(body, "keys"),
+                                           repeat=body_int(body, "repeat", 1, 1, 50),
+                                           interval_ms=body_int(body, "interval_ms", 100, 0, 5000)))
+        if method == "POST" and path == "/api/hid/type":
+            return ok(self.service.kvm.type_text(body_str(body, "dut_id"), body_str(body, "text"),
+                                                 interval_ms=body_int(body, "interval_ms", 20, 0, 1000)))
+        if method == "POST" and path == "/api/hid/mouse":
+            x = body.get("x")
+            y = body.get("y")
+            return ok(self.service.kvm.mouse(
+                body_str(body, "dut_id"),
+                x=body_int(body, "x", 0, 0, 4095) if x is not None else None,
+                y=body_int(body, "y", 0, 0, 4095) if y is not None else None,
+                button=body_opt_str(body, "button"),
+                action=body_str(body, "action", required=False, default="click") or "click",
+                wheel=body_int(body, "wheel", 0, -127, 127)))
+
         # ----- video (UVC capture; observation only, like log capture) -----
         if method == "GET" and path == "/api/video/status":
             return ok(self.service.video_status())

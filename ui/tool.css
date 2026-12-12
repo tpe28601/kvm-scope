@@ -130,3 +130,11 @@ main > section { padding-top: 12px; }
 .tb-vid-box.is-1to1:fullscreen { max-height: 100vh; display: flex; }
 /* 全螢幕 1:1 置中；margin:auto 在畫面比螢幕大時不會把左上角裁掉（可捲動）。 */
 .tb-vid-box.is-1to1:fullscreen .tb-vid-img { margin: auto; flex: none; }
+
+/* ---- Web KVM（K1）---- */
+.ba-kvm { margin-top: 4px; }
+.ba-kvm-keys { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.ba-kvm-log { max-height: 240px; min-height: 60px; }
+/* 操作中：畫面加外框、游標換成十字，提醒鍵盤正在送到測試機 */
+.tb-vid-box.is-kvm { outline: 3px solid var(--tb-accent); outline-offset: -3px; }
+.tb-vid-box.is-kvm .tb-vid-img { cursor: crosshair; }

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### K1 Web KVM（模擬裝置，2026-12-12）
+
+- 新增 `core/hid.py`：KeyboardEvent.code → USB HID usage、8-byte 鍵盤報告、絕對座標滑鼠（0..4095）、CH9329 封包編碼（57 AB … checksum）；`FakeHid` 記錄每筆報告與將送出的 CH9329 封包（K2 接上實體 CH9329）。
+- 新增 `core/kvm.py`：開始／結束操作、輸入批次（kd/ku/mm/mb/wh/ra/sp/hb）、6 鍵同按、瀏覽器攔截鍵（Ctrl+Alt+Del、Win、Alt+Tab、Alt+F4、F11、Esc、PrtSc）；全部需要 DUT 的 `console_hid` 權限，每批重新檢查，權限被收回就自動結束並放開。
+- 卡鍵保護：按住任何鍵時頁面每秒送心跳，daemon 3 秒沒收到就自動全部放開；頁面失焦、切分頁、離開、關閉都會放開／結束；daemon 結束前也會放開。
+- 時間線：`kvm.start`／`kvm.stop`（只記按鍵數量）、`kvm.special`、`kvm.auto_release`、`hid.key`、`hid.type`（只記字數）、`hid.mouse`；一般打字內容不記錄。
+- API：`/api/kvm/status|start|stop|input|release|receipts`、`/api/hid/key|type|mouse`。MCP 新增 `hid_key`、`hid_type`、`hid_mouse`、`hid_status`。
+- 影像頁加操作列：選 DUT、權限與後端標示、開始／結束操作、特殊鍵按鈕、全部放開、「模擬裝置收到的內容」面板；操作中畫面加外框、滑鼠扣掉黑邊換算絕對座標；全螢幕時用 Chrome 鍵盤鎖定讓 Esc／Win 也能送出。
+- 計畫書寫 WebSocket；實作改用單一佇列的 HTTP 批次（本機延遲約毫秒級、順序固定、標準函式庫就能做、經 Hub 也不受影響）。
+
 ### V2 影像子程序（2026-12-12）
 
 - 新增 `core/video_worker.py`：Media Foundation 擷取與格式讀取改在子程序執行，影格經 stdout 管線（1 byte 類型＋4 byte 長度＋內容）送回 daemon；stdin 當生命線，daemon 關閉或結束時子程序立即退出。

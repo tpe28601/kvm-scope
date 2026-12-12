@@ -148,6 +148,31 @@ TOOLS = {
         "code; VIDEO_CLOSING means a previous close has not finished - retry close "
         "(a wedged driver ends as state=abandoned, then reopen after fixing the source).",
         {"wait_ms": integer(0, 15000)}),
+    # ----- HID injection (K1 Web KVM; same console_hid gate as console_send) --
+    "hid_key": tool(
+        "Press a key or key combo on the DUT through the HID injector, e.g. 'F2', 'Enter', "
+        "'Down', 'Ctrl+Alt+Delete'. repeat presses it N times (interval_ms apart). Pair with "
+        "capture_frame to see the result. Requires the console_hid permission granted by a "
+        "local operator; PERMISSION_DENIED otherwise. Backend 'fake' (no hardware yet) only "
+        "records the reports - check hid_status.",
+        {"dut_id": ID, "keys": {"type": "string", "minLength": 1, "maxLength": 64},
+         "repeat": integer(1, 50), "interval_ms": integer(0, 5000)}, ["dut_id", "keys"]),
+    "hid_type": tool(
+        "Type ASCII text on the DUT with a US keyboard layout (letters, digits, punctuation, "
+        "\\n = Enter, \\t = Tab; max 1024 chars). Only the length is written to the timeline. "
+        "Requires console_hid.",
+        {"dut_id": ID, "text": {"type": "string", "minLength": 1, "maxLength": 1024},
+         "interval_ms": integer(0, 1000)}, ["dut_id", "text"]),
+    "hid_mouse": tool(
+        "Move / click the DUT mouse with absolute coordinates 0..4095 on both axes (0,0 = top "
+        "left of the DUT screen; map from a capture_frame pixel as x*4095/width). action: "
+        "move, click, double, down, up, wheel (wheel: +up / -down steps). Requires console_hid.",
+        {"dut_id": ID, "x": integer(0, 4095), "y": integer(0, 4095),
+         "button": {"type": "string", "enum": ["left", "middle", "right"]},
+         "action": {"type": "string", "enum": ["move", "click", "double", "down", "up", "wheel"]},
+         "wheel": integer(-127, 127)}, ["dut_id"]),
+    "hid_status": tool("HID injector state: backend (fake until CH9329 hardware is connected), "
+                       "whether a person is operating the Web KVM, and held keys."),
     # ----- daemon self-diagnostics (incident 2026-12: unbounded commit growth) --
     "diag_memory": tool(
         "Daemon memory diagnostics: current commit/working set, system commit usage, "
@@ -735,6 +760,32 @@ class Server:
 
     def tool_diag_memory(self):
         return self._get("/api/diag/memory")
+
+    # ----- HID (K1) -----
+    def tool_hid_key(self, dut_id, keys, repeat=None, interval_ms=None):
+        body = {"dut_id": dut_id, "keys": keys}
+        if repeat is not None:
+            body["repeat"] = repeat
+        if interval_ms is not None:
+            body["interval_ms"] = interval_ms
+        return self._post("/api/hid/key", body)
+
+    def tool_hid_type(self, dut_id, text, interval_ms=None):
+        body = {"dut_id": dut_id, "text": text}
+        if interval_ms is not None:
+            body["interval_ms"] = interval_ms
+        return self._post("/api/hid/type", body)
+
+    def tool_hid_mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=None):
+        body = {"dut_id": dut_id}
+        for key, value in (("x", x), ("y", y), ("button", button), ("action", action),
+                           ("wheel", wheel)):
+            if value is not None:
+                body[key] = value
+        return self._post("/api/hid/mouse", body)
+
+    def tool_hid_status(self):
+        return self._get("/api/kvm/status")
 
     # ----- Operational Memory (thin forwarders; daemon owns all logic) -----
     def tool_get_current_project(self):

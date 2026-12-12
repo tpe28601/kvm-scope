@@ -20,6 +20,7 @@ from .capture import CaptureManager
 from .dut import DutManager
 from .memdiag import MemDiag
 from .memory import MemoryManager
+from .kvm import KvmManager
 from .video import VideoManager
 from .errors import ToolError
 from .permissions import PermissionStore
@@ -108,6 +109,8 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
+        # Web KVM (K1): FakeHid until the CH9329 backend lands (K2).
+        self.kvm = KvmManager(self.permissions, self.storage.append_event)
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit

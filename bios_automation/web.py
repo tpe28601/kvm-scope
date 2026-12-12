@@ -408,6 +408,10 @@ def main(argv=None):
     except Exception:
         pass
     try:
+        service.kvm.close()  # release every held key before exit
+    except Exception:
+        pass
+    try:
         service.memory.close()
     except Exception:
         pass

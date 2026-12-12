@@ -1,0 +1,194 @@
+"""K1 Web KVM：HID 報告、CH9329 封包、權限、時間線、卡鍵保護（FakeHid，不需硬體）。"""
+
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from bios_automation.core import hid, kvm  # noqa: E402
+from bios_automation.core.errors import ToolError  # noqa: E402
+
+
+class FakePerms:
+    def __init__(self, level="console_hid"):
+        self.level = level
+
+    def require(self, dut_id, required):
+        if self.level != "console_hid":
+            raise ToolError("PERMISSION_DENIED", "denied", 403)
+        return self.level
+
+
+class HidEncodingTests(unittest.TestCase):
+    def test_ch9329_keyboard_frame_checksum(self):
+        # 'a' 按下：57 AB 00 02 08 00 00 04 00 00 00 00 00 + checksum
+        frame = hid.ch9329_frame(0x02, hid.keyboard_report(0, [0x04]))
+        self.assertEqual(frame[:5], bytes([0x57, 0xAB, 0x00, 0x02, 0x08]))
+        self.assertEqual(frame[-1], sum(frame[:-1]) & 0xFF)
+        self.assertEqual(len(frame), 14)
+
+    def test_mouse_abs_report_clamps_and_little_endian(self):
+        rep = hid.mouse_abs_report(1, 5000, 0x123)
+        self.assertEqual(rep, bytes([0x02, 0x01, 0xFF, 0x0F, 0x23, 0x01, 0x00]))
+
+    def test_parse_combo_aliases(self):
+        self.assertEqual(hid.parse_combo("Ctrl+Alt+Del"), ["ControlLeft", "AltLeft", "Delete"])
+        self.assertEqual(hid.parse_combo("f2"), ["F2"])
+        self.assertEqual(hid.parse_combo("Win+R"), ["MetaLeft", "KeyR"])
+        with self.assertRaises(ToolError):
+            hid.parse_combo("Ctrl+Nope")
+
+    def test_char_to_code_us_layout(self):
+        self.assertEqual(hid.char_to_code("A"), ("KeyA", True))
+        self.assertEqual(hid.char_to_code("!"), ("Digit1", True))
+        self.assertEqual(hid.char_to_code("/"), ("Slash", False))
+        with self.assertRaises(ToolError):
+            hid.char_to_code("中")
+
+
+class HidStateTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = hid.FakeHid()
+        self.st = hid.HidState(self.fake)
+
+    def rows(self):
+        return self.fake.receipts()["receipts"]
+
+    def test_combo_reports_and_autorepeat_ignored(self):
+        self.st.key_down("ControlLeft")
+        self.st.key_down("KeyC")
+        self.st.key_down("KeyC")  # browser auto-repeat: no extra report
+        self.st.key_up("KeyC")
+        self.st.key_up("ControlLeft")
+        r = self.rows()
+        self.assertEqual(len(r), 4)
+        self.assertEqual(r[1]["mods"], ["ControlLeft"])
+        self.assertEqual(r[1]["keys"], ["KeyC"])
+        self.assertEqual(r[-1]["keys"], [])
+        self.assertFalse(self.st.held())
+
+    def test_six_key_rollover(self):
+        for c in "ABCDEFG":
+            self.st.key_down("Key" + c)
+        self.assertEqual(len(self.st.keys), 6)
+        self.assertEqual(self.rows()[-1]["keys"][0], "KeyB")
+
+    def test_release_all_clears_keys_and_buttons(self):
+        self.st.key_down("ShiftLeft")
+        self.st.mouse_button(0, True)
+        self.assertTrue(self.st.release_all())
+        self.assertFalse(self.st.held())
+        self.assertFalse(self.st.release_all())  # nothing held -> no report
+
+    def test_unknown_code_rejected(self):
+        with self.assertRaises(ToolError):
+            self.st.key_down("NotAKey")
+
+
+class KvmManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.perms = FakePerms()
+        self.mgr = kvm.KvmManager(self.perms, lambda d, t, data: self.events.append((d, t, data)))
+        self.addCleanup(self.mgr.close)
+
+    def types(self):
+        return [t for _, t, _ in self.events]
+
+    def test_start_requires_permission(self):
+        self.perms.level = "readonly"
+        with self.assertRaises(ToolError) as ctx:
+            self.mgr.start("dut1")
+        self.assertEqual(ctx.exception.code, "PERMISSION_DENIED")
+
+    def test_input_requires_session(self):
+        with self.assertRaises(ToolError) as ctx:
+            self.mgr.input([{"t": "kd", "code": "KeyA"}])
+        self.assertEqual(ctx.exception.code, "KVM_NOT_ACTIVE")
+
+    def test_typing_logged_as_counts_only(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "kd", "code": "KeyP"}, {"t": "ku", "code": "KeyP"},
+                        {"t": "kd", "code": "KeyW"}, {"t": "ku", "code": "KeyW"},
+                        {"t": "mm", "x": 100, "y": 200}])
+        out = self.mgr.stop()
+        self.assertFalse(out["active"])
+        self.assertEqual(self.types(), ["kvm.start", "kvm.stop"])
+        stop = self.events[-1][2]
+        self.assertEqual((stop["keys"], stop["mouse"]), (2, 1))
+        self.assertNotIn("KeyP", str(self.events))
+
+    def test_special_key_logged_by_name(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "sp", "name": "ctrl_alt_del"}])
+        self.assertIn(("dut1", "kvm.special", {"name": "ctrl_alt_del",
+                                               "keys": "ControlLeft+AltLeft+Delete"}), self.events)
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual(r[2]["mods"], ["ControlLeft", "AltLeft"])
+        self.assertEqual(r[2]["keys"], ["Delete"])
+        self.assertFalse(self.mgr.state.held())
+
+    def test_permission_revoked_mid_session_stops(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])
+        self.perms.level = "readonly"
+        with self.assertRaises(ToolError):
+            self.mgr.input([{"t": "kd", "code": "KeyA"}])
+        self.assertFalse(self.mgr.status()["active"])
+        self.assertFalse(self.mgr.state.held())
+        self.assertEqual(self.events[-1][2]["reason"], "permission_revoked")
+
+    def test_other_dut_busy(self):
+        self.mgr.start("dut1")
+        with self.assertRaises(ToolError) as ctx:
+            self.mgr.start("dut2")
+        self.assertEqual(ctx.exception.code, "KVM_BUSY")
+
+    def test_watchdog_releases_stale_keys(self):
+        with mock.patch.object(kvm, "STALE_RELEASE_SEC", 0.3):
+            self.mgr.start("dut1")
+            self.mgr.input([{"t": "kd", "code": "F2"}])
+            deadline = time.monotonic() + 3
+            while self.mgr.state.held() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.assertFalse(self.mgr.state.held())
+        self.assertIn("kvm.auto_release", self.types())
+
+    def test_heartbeat_keeps_key_held(self):
+        with mock.patch.object(kvm, "STALE_RELEASE_SEC", 0.6):
+            self.mgr.start("dut1")
+            self.mgr.input([{"t": "kd", "code": "F2"}])
+            for _ in range(6):
+                time.sleep(0.2)
+                self.mgr.input([{"t": "hb"}])
+            self.assertTrue(self.mgr.state.held())
+
+    def test_bad_batches_rejected(self):
+        self.mgr.start("dut1")
+        for bad in ([{"t": "zz"}], [{"t": "mm", "x": "1", "y": 2}], "x",
+                    [{"t": "hb"}] * (kvm.MAX_BATCH + 1)):
+            with self.assertRaises(ToolError):
+                self.mgr.input(bad)
+
+    def test_ai_key_type_mouse(self):
+        self.mgr.key("dut1", "F2", repeat=3, interval_ms=0)
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual([x["keys"] for x in r], [["F2"], []] * 3)
+        self.mgr.type_text("dut1", "Ab!", interval_ms=0)
+        self.assertEqual(self.events[-1], ("dut1", "hid.type", {"chars": 3}))
+        pos = self.mgr.mouse("dut1", x=4095, y=0, button="right", action="click")
+        self.assertEqual((pos["x"], pos["y"], pos["buttons"]), (4095, 0, 0))
+        with self.assertRaises(ToolError):
+            self.mgr.type_text("dut1", "密碼")
+        self.perms.level = "readonly"
+        with self.assertRaises(ToolError):
+            self.mgr.key("dut1", "Enter")
+
+
+if __name__ == "__main__":
+    unittest.main()
