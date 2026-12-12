@@ -523,6 +523,63 @@ class OpenCloseFrameTests(ManagerCase):
         self.assertEqual(stream.shutdown_calls, 1)
 
 
+class WorkerModeTests(ManagerCase):
+    """V2：串流走子程序時，VideoManager 用 video_worker 開、關時先結束子程序。"""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(video, "use_worker", lambda: True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.worker_calls = []
+
+        def fake_worker_open(index, fourcc="MJPG", width=0, height=0, fps=0):
+            self.worker_calls.append((index, fourcc, width, height, fps))
+            stream = self.fake.open_capture(index, picker=lambda native: video.pick_format(
+                native, fourcc=fourcc, width=width, height=height, fps=fps))
+            stream.pid = 4242
+            return stream
+        p2 = mock.patch.object(video.video_worker, "open_capture", fake_worker_open)
+        p2.start()
+        self.addCleanup(p2.stop)
+        p3 = mock.patch.object(video.video_worker, "list_native_formats",
+                               lambda index: self.fake.list_native_formats(index))
+        p3.start()
+        self.addCleanup(p3.stop)
+
+    def test_open_uses_worker_and_reports_pid(self):
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(6))
+        mgr = video.VideoManager()
+        out = mgr.open(index=0)
+        self.assertEqual(len(self.worker_calls), 1)
+        self.assertEqual(out["worker_pid"], 4242)
+        self.assertTrue(self.wait_for(lambda: mgr.status()["frames"] >= 1))
+        self.assertEqual(mgr.close(), {"state": "closed"})
+
+    def test_close_ends_worker_first_even_when_read_blocks(self):
+        # 子程序沒有影格（HDMI 無訊號）：讀取卡在 pipe 上；關閉要先結束子程序
+        # 讓讀取立刻返回，不需要 Shutdown helper，也不會變成 abandoned/lost。
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, hang_after=0)
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        stream = self.fake.streams[-1]
+        self.assertTrue(stream.hanging.wait(2.0))
+        t0 = time.monotonic()
+        out = mgr.close()
+        self.assertEqual(out, {"state": "closed"})
+        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertTrue(stream.closed)
+        self.assertEqual(stream.shutdown_calls, 0)
+        self.assertEqual(mgr.status()["abandoned_sessions"], 0)
+        self.assertEqual(mgr.status()["state"], "closed")
+
+    def test_formats_refresh_goes_through_worker(self):
+        mgr = video.VideoManager()
+        rows = mgr.formats(1, refresh=True)
+        self.assertTrue(rows)
+        self.assertEqual(self.fake.format_calls, [1])
+
+
 class RouteCase(unittest.TestCase):
     """HTTP 契約測試：以 FakeVideo 注入 Service，不觸碰真實 mf。"""
 

@@ -267,6 +267,12 @@ class MemDiag:
                  "phys_avail": phys_avail, "phys_total": phys_total}
         if private or ws:
             entry["children"] = child_processes(self._win)
+            kids = sum(c.get("commit", 0) for c in entry["children"])
+            if kids:
+                # V2: video capture runs in a child process; the alert rules
+                # judge daemon + children so a leak there is still caught.
+                entry["commit_self"] = private
+                entry["commit"] = private + kids
         with self._lock:
             self._samples.append(entry)
             just_raised = self._eval_alert(entry)

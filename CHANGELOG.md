@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### V2 影像子程序（2026-12-12）
+
+- 新增 `core/video_worker.py`：Media Foundation 擷取與格式讀取改在子程序執行，影格經 stdout 管線（1 byte 類型＋4 byte 長度＋內容）送回 daemon；stdin 當生命線，daemon 關閉或結束時子程序立即退出。
+- 關閉／換格式／記憶體保護：直接結束子程序，系統收回全部記憶體，daemon 與 UART 不受影響；子程序自行結束時顯示中斷原因（含 exit code 與 stderr 末幾行），不自動重開。開啟 15 秒沒回應會結束子程序並回報。
+- `video/status` 加 `worker_pid`；memdiag 的 `commit` 改為 daemon＋子程序合計（`commit_self` 為 daemon 本身），子程序漏記憶體也會觸發警報。
+- 測試沿用假 mf 走同一程序；新增 `tests/test_video_worker.py`（管線協定）與 WorkerModeTests。
+- 實機（UGREEN 1080p60）：開啟約 0.24 秒、關閉約 12 ms；連續擷取 daemon 約 40 MB＋子程序約 13 MB 持平；換格式 4 次、開關 6 次後關閉，回到 22 MB、無殘留子程序。
+
 ### 全螢幕自動 1:1（2026-12-12）
 
 - V0 量測：Windows 137.5% 縮放下，一般頁面的「符合視窗」會把 1920 寬畫面縮到約 77%，是畫面糊的主因；擷取卡 MJPEG 品質固定約 75，60／30 fps 畫質相同。

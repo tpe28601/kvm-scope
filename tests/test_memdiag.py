@@ -124,6 +124,18 @@ class MemDiagTests(unittest.TestCase):
         self.assertIsNotNone(snap["alert"])
         self.assertIsNotNone(e2)
 
+    def test_child_commit_counts_toward_alert(self):
+        # V2：影像在子程序裡跑，子程序的 commit 也要算進警報判斷
+        diag = make_diag(self.tmp)
+        with FakeWin():
+            memdiag.proc_counters = lambda win: (30, 5)
+            memdiag.child_processes = lambda win: [
+                {"pid": 9, "name": "python.exe", "commit": 400, "ws": 1}]
+            e = diag.sample()
+        self.assertEqual(e["commit_self"], 30)
+        self.assertEqual(e["commit"], 430)
+        self.assertIsNotNone(diag.snapshot()["alert"])
+
     def test_alert_sink_fires_once_with_reason(self):
         seen = []
         diag = make_diag(self.tmp, alert_sink=seen.append)

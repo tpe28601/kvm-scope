@@ -12,11 +12,12 @@ with a fake, so every state machine path here is testable without hardware.
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections import deque
 
-from . import mf
+from . import mf, video_worker
 from .errors import ToolError
 from .storage import now_ms
 
@@ -25,6 +26,14 @@ STARTUP_SKIP_FRAMES = 3
 # ReadSample is blocking; after stop is set the grab thread gets this long to
 # return before close() gives up (a hung driver would otherwise wedge shutdown).
 JOIN_TIMEOUT_SEC = 3.0
+_REAL_MF = mf
+
+
+def use_worker():
+    """V2: stream through a child process (video_worker) on Windows with the
+    real Media Foundation module. Tests swap `mf` for a fake and stay
+    in-process, on any OS."""
+    return sys.platform == "win32" and mf is _REAL_MF
 
 
 def pick_format(formats, fourcc="MJPG", width=0, height=0, fps=0):
@@ -191,7 +200,10 @@ class VideoManager:
         if 0 < grace:
             time.sleep(grace)  # same driver quiet time as open()
         try:
-            native = mf.list_native_formats(index)
+            if use_worker():
+                native = video_worker.list_native_formats(index)
+            else:
+                native = mf.list_native_formats(index)
         except mf.MfError as exc:
             raise ToolError("VIDEO_FORMATS_FAILED",
                             f"讀取裝置 {index} 格式失敗（是否已被其他程式佔用？）：{exc}", 409) from exc
@@ -236,8 +248,15 @@ class VideoManager:
         # unchanged; open_capture releases the COM refs before re-raising.
         def _picker(native):
             return pick_format(native, fourcc=fourcc, width=width, height=height, fps=fps)
+        worker = use_worker()
         try:
-            stream = mf.open_capture(target["index"], picker=_picker)
+            if worker:
+                # V2: the child activates the device and streams; closing it
+                # gives every byte back to the OS (plan section 2.2).
+                stream = video_worker.open_capture(target["index"], fourcc=fourcc,
+                                                   width=width, height=height, fps=fps)
+            else:
+                stream = mf.open_capture(target["index"], picker=_picker)
         except mf.MfError as exc:
             raise ToolError("VIDEO_OPEN_FAILED",
                             f"開啟 {target['name']} 失敗：{exc}", 500) from exc
@@ -257,6 +276,8 @@ class VideoManager:
             self._last_stop = None
         session = {
             "stream": stream,
+            "worker": worker,
+            "worker_pid": getattr(stream, "pid", None) if worker else None,
             "device_index": target["index"],
             "device_name": target["name"],
             "device_link": target.get("link", ""),
@@ -348,6 +369,10 @@ class VideoManager:
         stream = session["stream"]
         note = []
         killer = None
+        if session.get("worker") and stream is not None:
+            # Child process: end it first. The grab thread is blocked on the
+            # pipe and gets EOF at once; no COM call can be in flight here.
+            stream.close()
         if thread and thread.is_alive():
             thread.join(JOIN_TIMEOUT_SEC)
             if thread.is_alive() and stream is not None:
@@ -465,7 +490,8 @@ class VideoManager:
     def _grab_loop(self, session):
         try:
             try:
-                mf.ensure_thread_com()
+                if not session.get("worker"):
+                    mf.ensure_thread_com()
             except mf.MfError as exc:
                 self._mark_lost(session, f"執行緒 COM 初始化失敗：{exc}")
                 return
@@ -511,11 +537,12 @@ class VideoManager:
             # the other is still using (2026-12 review). The janitor joins this
             # thread before it releases, so the pipeline is torn down once, and
             # only after no thread can touch it.
-            mf.uninit_thread_com()
+            if not session.get("worker"):
+                mf.uninit_thread_com()
 
     def _mark_lost(self, session, message):
         with self._cond:
-            if session is self._session:
+            if session is self._session and not session["stop"].is_set():
                 session["state"] = "lost"
                 session["last_error"] = message
                 self._cond.notify_all()
@@ -545,4 +572,5 @@ class VideoManager:
             "first_frame_utc_ms": session["first_frame_utc_ms"],
             "last_frame_utc_ms": session["last_frame_utc_ms"],
             "last_error": session["last_error"],
+            "worker_pid": session.get("worker_pid"),
         }
