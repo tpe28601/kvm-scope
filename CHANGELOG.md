@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 記憶優化：連線摘要、checkpoint 新鮮度、多關鍵字搜尋（2026-12-12）
+
+- AI 連上 MCP 時，`initialize` 回傳的 `instructions` 就是記憶摘要：目前專案、最新 5 個進行中的 checkpoint（目標＋前 3 個下一步）、最新 10 個已驗證 procedure 名稱，並提醒「動手前先查記憶」。只問已經在跑的服務，不會為了握手去啟動服務；任何失敗都改用固定的提示文字。
+- 新增 `GET /api/memory/brief` 與 MCP 工具 `memory_brief`（共 49 個），回傳同樣的摘要（含 `text`）。
+- `get_session_state` 帶 `dut_id` 或 `task_id` 時多回 `recent_events`（該 DUT 最新 10 筆事件，略過 MCP 呼叫紀錄，每筆內容最多 200 字）；若事件比 checkpoint 新超過 10 分鐘，回 `stale: true` 與提示。只讀，不會自動改寫 checkpoint。
+- `search_memory` 的關鍵字以空白分開、全部都要符合（不限順序，最多 8 個），例如「SATA 偵測」可找到兩個詞都有的記錄；結果多回 `terms`。
+- `get_session_state`／`search_memory` 的說明改成「開始任務前先呼叫」。
+
 ### V3 高畫質模式（NV12 → 本機 JPEG，2026-12-12）
 
 - 新增 `core/wic.py`：以 ctypes 呼叫 Windows Imaging Component 的 JPEG 編碼器，NV12 的 Y 平面與 CbCr 平面直接交給 `IWICPlanarBitmapFrameEncode`（4:2:0），不做色彩轉換、沒有逐像素 Python 運算；品質預設 92（擷取卡自己的 MJPG 約 75）。

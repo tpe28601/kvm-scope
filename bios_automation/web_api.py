@@ -324,6 +324,9 @@ class Api:
         # ----- operational memory (plan §12: data only, no permission surface) -----
         if method == "GET" and path == "/api/memory/status":
             return ok(self.service.memory_status())
+        if method == "GET" and path == "/api/memory/brief":
+            return ok(self.service.memory_brief(
+                project_id=query.get("project_id", [None])[0] or None))
         if method == "GET" and path == "/api/memory/projects/current":
             return ok(self.service.project_current())
         if method == "GET" and path == "/api/memory/projects":

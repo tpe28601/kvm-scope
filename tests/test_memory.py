@@ -574,6 +574,16 @@ class MemoryApiTests(unittest.TestCase):
         self.assertTrue(body["result"]["browse"])
         self.assertGreaterEqual(body["result"]["count"], 1)
 
+    def test_brief_route_and_session_recent_events(self):
+        self.request("POST", "/api/memory/session", {"dut_id": "dut-b", "goal": "brief route"})
+        status, body = self.request("GET", "/api/memory/brief")
+        self.assertEqual(status, 200)
+        self.assertIn("brief route", body["result"]["text"])
+        status, body = self.request("GET", "/api/memory/session?dut_id=dut-b")
+        self.assertEqual(status, 200)
+        self.assertIn("recent_events", body["result"])
+        self.assertFalse(body["result"]["stale"])
+
     def test_search_route_rejects_overlong_query(self):
         # HTTP 端比照 MCP schema 的 200 字元上限（三入口行為一致）
         status, body = self.request("GET", "/api/memory/search?query=" + "x" * 201)

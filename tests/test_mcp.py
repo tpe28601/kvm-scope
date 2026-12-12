@@ -137,6 +137,7 @@ class McpProtocolTests(unittest.TestCase):
                                            "clientInfo": {"name": "test", "version": "0"}})
         self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
         self.assertEqual(resp["result"]["serverInfo"]["name"], "bios-automation")
+        self.assertIn("search_memory", resp["result"]["instructions"])
         self.mcp.notify("notifications/initialized")
         self.assertEqual(self.mcp.rpc("ping")["result"], {})
 
@@ -147,7 +148,7 @@ class McpProtocolTests(unittest.TestCase):
                          "wait_for_log", "get_task", "cancel_task", "console_send", "get_events",
                          "list_video_devices", "open_video_device", "close_video_device",
                          "video_status", "capture_frame",
-                         "get_session_state", "update_session_state", "search_memory",
+                         "get_session_state", "update_session_state", "search_memory", "memory_brief",
                          "get_device_profile", "get_ui_map", "save_observation",
                          "save_verified_procedure", "list_procedures", "invalidate_memory",
                           "get_current_project", "list_projects"):

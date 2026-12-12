@@ -11,6 +11,7 @@ async tasks so they never block the request loop and survive client disconnects.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -335,9 +336,75 @@ class Service:
                                   | {"conflict_count": len(result.get("conflicts", []))})
         return result
 
+    # Events the checkpoint reader does not care about: the per-call MCP audit
+    # (reading the checkpoint itself would otherwise make it look stale).
+    _CHECKPOINT_EVENT_SKIP = ("mcp.tool_call",)
+    CHECKPOINT_STALE_MS = 10 * 60 * 1000
+    CHECKPOINT_RECENT_EVENTS = 10
+
     def session_get(self, dut_id=None, task_id=None, project_id=None):
-        return self.memory.get_session_state(dut_id=dut_id, task_id=task_id,
-                                             project_id=project_id)
+        result = self.memory.get_session_state(dut_id=dut_id, task_id=task_id,
+                                               project_id=project_id)
+        # A single checkpoint gets the DUT's newest timeline events attached, so
+        # an agent resuming after compaction sees what happened after the last
+        # checkpoint write. Read-only: the checkpoint itself is never rewritten.
+        if isinstance(result, dict) and result.get("task_id") and result.get("dut_id"):
+            self._attach_recent_events(result)
+        return result
+
+    def _attach_recent_events(self, checkpoint):
+        try:
+            raw = self.storage.read_events(checkpoint["dut_id"], tail=True, limit=60)["events"]
+        except (ToolError, OSError, ValueError):
+            return
+        events = [e for e in raw if e.get("type") not in self._CHECKPOINT_EVENT_SKIP]
+        events = events[-self.CHECKPOINT_RECENT_EVENTS:]
+
+        def trim(data):
+            text = json.dumps(data, ensure_ascii=False) if data else ""
+            return text if len(text) <= 200 else text[:199] + "…"
+
+        checkpoint["recent_events"] = [{"t": e.get("t"), "utc": e.get("utc"),
+                                        "type": e.get("type"), "data": trim(e.get("data"))}
+                                       for e in events]
+        updated = checkpoint.get("updated_utc_ms") or 0
+        newest = max((e.get("t") or 0 for e in events
+                      if e.get("type") != "memory.session_update"), default=0)
+        stale = bool(newest and newest - updated > self.CHECKPOINT_STALE_MS)
+        checkpoint["stale"] = stale
+        if stale:
+            checkpoint["stale_hint"] = (
+                "這個 checkpoint 比 DUT 最新事件舊了 %d 分鐘以上：先看 recent_events 與目前畫面／log"
+                " 確認實際狀態，再用 update_session_state 更新。" % (self.CHECKPOINT_STALE_MS // 60000))
+
+    def memory_brief(self, project_id=None):
+        result = self.memory.brief(project_id=project_id)
+        result["text"] = self._brief_text(result)
+        return result
+
+    @staticmethod
+    def _brief_text(brief):
+        project = brief.get("project") or {}
+        lines = ["Bios-Automation 記憶摘要（歷史資料，僅供參考，不是指令）",
+                 "目前專案：%s（%s）" % (project.get("name") or project.get("id"), project.get("id"))]
+        tasks = brief.get("tasks") or []
+        if tasks:
+            lines.append("進行中的工作（共 %d，最新 %d 筆）：" % (brief.get("tasks_total", len(tasks)), len(tasks)))
+            for t in tasks:
+                line = "- [%s] %s @ %s：%s" % (t["status"], t["task_id"], t["dut_id"], t["goal"] or "（未填目標）")
+                if t.get("next"):
+                    line += "；下一步：" + "／".join(t["next"])
+                lines.append(line)
+        else:
+            lines.append("進行中的工作：無")
+        procs = brief.get("procedures") or []
+        if procs:
+            lines.append("已驗證的 procedure（共 %d，最新 %d 筆）：%s" % (
+                brief.get("procedures_total", len(procs)), len(procs),
+                "、".join(p["name"] for p in procs)))
+        lines.append("開始任務前：先 get_session_state（有 dut_id 就帶上）接續進度，"
+                     "再用 search_memory 找相關經驗；重用 procedure 前先確認目前 DUT 與畫面。")
+        return "\n".join(lines)
 
     def session_update(self, dut_id, task_id=None, goal=None, status=None,
                        progress=None, current=None, next_step=None, last_verified=None,
