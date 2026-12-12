@@ -151,6 +151,9 @@
           <select id="vid-res" class="tb-select" title="解析度（依所選編碼）；自動＝1080p 以下最佳"></select></label>
         <label class="tb-field"><span class="tb-field__label">fps</span>
           <select id="vid-fps" class="tb-select" title="更新率（依所選編碼＋解析度）"></select></label>
+        <label class="tb-field" id="vid-quality-field" hidden><span class="tb-field__label">畫質</span>
+          <select id="vid-quality" class="tb-select" title="NV12 高畫質模式：擷取卡送未壓縮畫面，由這台電腦壓成 JPEG。數字越高越清楚，但 CPU 用量和串流大小也越大（擷取卡自己的 MJPG 約 75）">
+            <option value="85">85</option><option value="90">90</option><option value="92">92（預設）</option><option value="95">95</option><option value="98">98</option></select></label>
         <button id="vid-refresh" class="tb-btn" type="button" title="重新列出擷取卡；裝置關閉時也會讀一次它的格式（會短暫開啟裝置）"><i data-tb-icon="refresh-cw"></i>重新讀取</button>
         <button id="vid-open" class="tb-btn tb-btn--primary" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟</button>
         <button id="vid-apply" class="tb-btn" type="button" disabled title="擷取中改了格式：按這裡才會套用（關閉後重新開啟一次）">套用格式</button>

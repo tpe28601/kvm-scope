@@ -566,7 +566,9 @@ function vidShowStatus(st) {
   if (st.state !== "closed") {
     const f = st.format || {};
     bits.push(`${st.device_name} · ${f.fourcc} ${f.width}x${f.height}@${Math.round((f.fps || 0) * 100) / 100}`);
+    if (f.jpeg) bits.push(`高畫質 JPEG 品質 ${f.quality}`);
     bits.push(`影格 ${st.frames} · 量測 ${st.measured_fps} fps`);
+    if (st.encoder && st.encoder.encode_ms) bits.push(`壓縮每張 ${st.encoder.encode_ms} ms`);
     if (st.last_error) bits.push(`⚠ ${st.last_error}`);
   } else if (st.available) bits.push("裝置關閉");
   $("vid-status").textContent = bits.join(" · ");
@@ -643,7 +645,10 @@ function vidFillFourccs(keep) {
   const ccs = [...new Set(vidFmtRows.map(t => t.fourcc))].sort((a, b) =>
     (a === "MJPG" ? -1 : 0) - (b === "MJPG" ? -1 : 0) || a.localeCompare(b));
   for (const cc of ccs) {
-    const opt = el("option", "", cc === "MJPG" ? "MJPG（建議）" : cc);
+    const label = cc === "MJPG" ? "MJPG（建議）"
+      : cc === "NV12" ? "NV12（高畫質：本機壓 JPEG）"
+      : cc + "（無法預覽）";
+    const opt = el("option", "", label);
     opt.value = cc;
     sel.append(opt);
   }
@@ -653,7 +658,18 @@ function vidFillFourccs(keep) {
     sel.append(opt);
   }
   if (ccs.includes(keep)) sel.value = keep;
+  vidShowQuality();
 }
+
+// V3：只有 NV12 高畫質模式才有「畫質」選項（記住上次的選擇）
+$("vid-quality").value = localStorage.getItem("ba.vidQuality") || "92";
+function vidShowQuality() {
+  $("vid-quality-field").hidden = $("vid-fourcc").value !== "NV12";
+}
+$("vid-quality").addEventListener("change", () => {
+  localStorage.setItem("ba.vidQuality", $("vid-quality").value);
+  vidOnFormatPick();
+});
 
 function vidFillRes(keep) {
   const sel = $("vid-res");
@@ -709,6 +725,7 @@ function vidFormatBody() {
   const res = $("vid-res").value;
   const fps = $("vid-fps").value;
   if (cc) body.fourcc = cc;
+  if (cc === "NV12") body.quality = parseInt($("vid-quality").value, 10) || 92;
   if (res) {
     const [w, h] = res.split("x").map(Number);
     body.width = w;
@@ -728,7 +745,7 @@ async function vidOnFormatPick() {
   $("vid-status").textContent = "已選擇新格式：按「套用格式」才會生效。";
 }
 
-$("vid-fourcc").addEventListener("change", () => { vidFillRes(); vidFillFps(); vidOnFormatPick(); });
+$("vid-fourcc").addEventListener("change", () => { vidShowQuality(); vidFillRes(); vidFillFps(); vidOnFormatPick(); });
 $("vid-res").addEventListener("change", () => { vidFillFps(); vidOnFormatPick(); });
 $("vid-fps").addEventListener("change", () => { vidOnFormatPick(); });
 
@@ -760,7 +777,7 @@ async function vidTick() {
     }
     return;
   }
-  if (st.format && st.format.fourcc && st.format.fourcc !== "MJPG") {
+  if (st.format && st.format.fourcc && st.format.fourcc !== "MJPG" && !st.format.jpeg) {
     // YUY2/NV12 等原始影格不是 JPEG：本工具零轉碼設計，瀏覽器無法顯示。
     // 不掛 <img>（挂了必破圖），直接給提示；影格計數仍照常更新。
     img.removeAttribute("src");
@@ -768,7 +785,7 @@ async function vidTick() {
     img.style.display = "none";
     empty.style.display = "";
     $("vid-empty-hint").textContent =
-      `${st.format.fourcc} 為原始格式（未經轉碼），瀏覽器無法直接預覽影格；影格計數仍正常。改選 MJPG 即可看畫面。`;
+      `${st.format.fourcc} 為原始格式（未經轉碼），瀏覽器無法直接預覽影格；影格計數仍正常。改選 MJPG 或 NV12（高畫質）即可看畫面。`;
     return;
   }
   empty.style.display = "none";

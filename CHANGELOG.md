@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### V3 高畫質模式（NV12 → 本機 JPEG，2026-12-12）
+
+- 新增 `core/wic.py`：以 ctypes 呼叫 Windows Imaging Component 的 JPEG 編碼器，NV12 的 Y 平面與 CbCr 平面直接交給 `IWICPlanarBitmapFrameEncode`（4:2:0），不做色彩轉換、沒有逐像素 Python 運算；品質預設 92（擷取卡自己的 MJPG 約 75）。
+- 影像子程序：`fourcc=NV12` 時收未壓縮影格、逐張編碼後照樣送 JPEG 給服務，網頁與 MCP 都不用改看法；每秒回報編碼時間（`video/status` 的 `encoder`）。
+- 新增 `GET /api/diag/video_encoder`：在一次性的子程序裡用測試圖編碼 20 張，回報是否可用與每張耗時（不需要擷取卡）。
+- 開啟影像加 `quality`（50..100）；影像頁的編碼選單標示「NV12（高畫質）」並多一個畫質選項；MCP `open_video_device` 加 `quality`。
+- `/api/video/stream` 放行 NV12 編碼後的 JPEG（原本只接受 MJPG）。
+- 實機（UGREEN，NV12 1080p60，品質 92）：編碼自我檢查每張約 5.6 ms；擷取時每張中位數 4～11 ms，大多 55～60 fps，電腦忙時偶有 60 ms 尖峰、掉到約 43 fps；每張 JPEG 約 200～470 KB（MJPG 約 130～200 KB）；daemon 約 50 MB＋子程序約 17 MB 持平，關閉回到 23 MB。
+
 ### K1 Web KVM（模擬裝置，2026-12-12）
 
 - 新增 `core/hid.py`：KeyboardEvent.code → USB HID usage、8-byte 鍵盤報告、絕對座標滑鼠（0..4095）、CH9329 封包編碼（57 AB … checksum）；`FakeHid` 記錄每筆報告與將送出的 CH9329 封包（K2 接上實體 CH9329）。

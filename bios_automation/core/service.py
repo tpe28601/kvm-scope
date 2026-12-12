@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 
-from . import analysis, uart
+from . import analysis, mf, uart
 from .capture import CaptureManager
 from .dut import DutManager
 from .memdiag import MemDiag
@@ -243,6 +243,17 @@ class Service:
 
     def video_devices(self):
         return self.video.devices()
+
+    def video_encoder_test(self, width=1920, height=1080, quality=0):
+        """V3 self-check: WIC planar JPEG in a throw-away worker (no device)."""
+        from .video import use_worker
+        from . import video_worker
+        if not use_worker():
+            raise ToolError("VIDEO_ENCODE_UNAVAILABLE", "高畫質模式只在 Windows 上提供。", 409)
+        try:
+            return video_worker.encode_test(width, height, quality)
+        except mf.MfError as exc:
+            raise ToolError("VIDEO_ENCODE_FAILED", f"WIC JPEG 編碼器自我檢查失敗：{exc}", 500) from exc
 
     def video_formats(self, index, refresh=False):
         return self.video.formats(index, refresh=refresh)

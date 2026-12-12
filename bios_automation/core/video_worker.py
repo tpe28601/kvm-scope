@@ -13,11 +13,17 @@ payload.
   F  JPEG (or raw) frame bytes                  one sample
   L  JSON [formats...]                          answer of the "formats" mode
   E  JSON {"code", "message", "http"}           fatal error, child exits
+  S  JSON {"encode_ms", "encoded", ...}         about once a second (V3 encoding)
 Parent -> child: stdin is only a lifeline. EOF (the daemon closed it, or the
 daemon died) makes the child exit at once with os._exit.
 
 Run as:  python -m bios_automation.core.video_worker capture '<json spec>'
          python -m bios_automation.core.video_worker formats '<json spec>'
+         python -m bios_automation.core.video_worker encode_test '<json spec>'
+
+V3 high-quality mode: spec fourcc "NV12" -> the card sends uncompressed
+frames and core.wic encodes each one to JPEG (default quality 92) here, so
+the daemon and the browser still only ever see JPEG.
 """
 
 from __future__ import annotations
@@ -84,6 +90,14 @@ def worker_main(argv=None):
         if mode == "formats":
             _send_json(out, b"L", mf.list_native_formats(int(spec["index"])))
             return 0
+        if mode == "encode_test":
+            from . import wic
+            mf.ensure_thread_com()  # WIC is COM; capture mode gets this from open_capture
+            _send_json(out, b"L", wic.encode_test(int(spec.get("width", 1920)),
+                                                  int(spec.get("height", 1080)),
+                                                  int(spec.get("quality") or wic.DEFAULT_QUALITY),
+                                                  int(spec.get("frames", 20))))
+            return 0
         if mode != "capture":
             raise ToolError("VIDEO_WORKER_ERROR", f"未知的模式：{mode!r}", 500)
         from .video import pick_format  # local: video imports this module
@@ -93,11 +107,20 @@ def worker_main(argv=None):
                                width=spec.get("width", 0), height=spec.get("height", 0),
                                fps=spec.get("fps", 0))
         stream = mf.open_capture(int(spec["index"]), picker=_picker)
-        _send_json(out, b"H", {"format": stream.format, "formats": stream.formats})
-        while True:
-            data = stream.read()
-            if data:
-                _send(out, b"F", data)
+        fmt = dict(stream.format)
+        encoder = None
+        if fmt["fourcc"] in ENCODE_FOURCCS:
+            from . import wic
+            encoder = wic.JpegEncoder(fmt["width"], fmt["height"],
+                                      spec.get("quality") or wic.DEFAULT_QUALITY)
+            fmt.update({"jpeg": True, "quality": encoder.quality, "encoder": "wic"})
+        _send_json(out, b"H", {"format": fmt, "formats": stream.formats})
+        if encoder is None:
+            while True:
+                data = stream.read()
+                if data:
+                    _send(out, b"F", data)
+        _encode_loop(out, stream, encoder)
     except (BrokenPipeError, OSError) as exc:
         if isinstance(exc, BrokenPipeError):
             return 0  # parent went away
@@ -106,6 +129,32 @@ def worker_main(argv=None):
     except Exception as exc:  # noqa: BLE001 - every failure goes back as E
         _report(out, exc)
         return 1
+
+
+ENCODE_FOURCCS = ("NV12",)
+
+
+def _encode_loop(out, stream, encoder):
+    """NV12 -> JPEG per frame; a stats message about once a second."""
+    window = []
+    last = time.monotonic()
+    while True:
+        data = stream.read()
+        if not data:
+            continue
+        jpeg = encoder.encode_nv12(data)
+        _send(out, b"F", jpeg)
+        window.append(encoder.last_ms)
+        now = time.monotonic()
+        if now - last >= 1.0:
+            window.sort()
+            _send_json(out, b"S", {"encoder": "wic", "quality": encoder.quality,
+                                   "encoded": encoder.frames,
+                                   "encode_ms": round(window[len(window) // 2], 2),
+                                   "encode_ms_max": round(window[-1], 2),
+                                   "jpeg_bytes": len(jpeg)})
+            window = []
+            last = now
 
 
 def _report(out, exc):
@@ -194,6 +243,7 @@ class WorkerStream:
         self.format = dict(fmt)
         self.formats = list(formats)
         self.pid = proc.pid
+        self.stats = None  # latest S message (V3 encoder timing)
 
     def read(self) -> bytes:
         try:
@@ -204,6 +254,12 @@ class WorkerStream:
             return body
         if kind == b"E":
             _raise_error(body)
+        if kind == b"S":
+            try:
+                self.stats = json.loads(body.decode("utf-8"))
+            except ValueError:
+                pass
+            return b""
         if kind is None:
             raise mf.MfError(self._exit_text())
         return b""  # unknown message type: skip
@@ -291,10 +347,10 @@ def _fail_cleanup(proc):
             pass
 
 
-def open_capture(index, fourcc="MJPG", width=0, height=0, fps=0,
+def open_capture(index, fourcc="MJPG", width=0, height=0, fps=0, quality=0,
                  command=None, timeout=OPEN_TIMEOUT_SEC):
     spec = {"index": int(index), "fourcc": fourcc, "width": int(width or 0),
-            "height": int(height or 0), "fps": float(fps or 0)}
+            "height": int(height or 0), "fps": float(fps or 0), "quality": int(quality or 0)}
     proc = _spawn("capture", spec, command)
     stderr = _StderrTail(proc.stderr)
     try:
@@ -313,7 +369,19 @@ def open_capture(index, fourcc="MJPG", width=0, height=0, fps=0,
 
 
 def list_native_formats(index, command=None, timeout=OPEN_TIMEOUT_SEC):
-    proc = _spawn("formats", {"index": int(index)}, command)
+    return run_once("formats", {"index": int(index)}, command, timeout)
+
+
+def encode_test(width=1920, height=1080, quality=0, frames=20, command=None, timeout=60):
+    """V3 self-check in a throw-away child: does WIC planar JPEG work on this
+    PC and how many ms does one frame take."""
+    return run_once("encode_test", {"width": int(width), "height": int(height),
+                                    "quality": int(quality or 0), "frames": int(frames)},
+                    command, timeout)
+
+
+def run_once(mode, spec, command=None, timeout=OPEN_TIMEOUT_SEC):
+    proc = _spawn(mode, spec, command)
     stderr = _StderrTail(proc.stderr)
     try:
         kind, body = _first_message(proc, stderr, timeout)
@@ -321,7 +389,7 @@ def list_native_formats(index, command=None, timeout=OPEN_TIMEOUT_SEC):
             return json.loads(body.decode("utf-8"))
         if kind == b"E":
             _raise_error(body)
-        raise mf.MfError(f"影像子程序讀取格式失敗（exit {proc.poll()}）：{stderr.text()[-300:]}")
+        raise mf.MfError(f"影像子程序 {mode} 失敗（exit {proc.poll()}）：{stderr.text()[-300:]}")
     finally:
         if proc.poll() is None:
             try:

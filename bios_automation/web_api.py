@@ -125,8 +125,9 @@ class Api:
         if st["state"] not in ("running", "starting"):
             raise HttpError(409, "VIDEO_NOT_RUNNING",
                             f"裝置目前沒有在擷取（{st['state']}），請先以 MJPG 格式開啟裝置。")
-        fourcc = (st.get("format") or {}).get("fourcc")
-        if fourcc and fourcc != "MJPG":
+        fmt = st.get("format") or {}
+        fourcc = fmt.get("fourcc")
+        if fourcc and fourcc != "MJPG" and not fmt.get("jpeg"):  # V3 NV12 is encoded to JPEG
             # wait_frame serves nothing for raw formats and would spin the
             # loop until the max duration: reject at the door instead.
             raise HttpError(409, "FRAME_NOT_JPEG",
@@ -301,7 +302,12 @@ class Api:
                 fourcc=fourcc,
                 width=body_int(body, "width", 0, 0, 4096),
                 height=body_int(body, "height", 0, 0, 2304),
-                fps=body_num(body, "fps", 0, 0, 240)), 201)
+                fps=body_num(body, "fps", 0, 0, 240),
+                quality=body_int(body, "quality", 0, 0, 100)), 201)
+        if method == "GET" and path == "/api/diag/video_encoder":
+            return ok(self.service.video_encoder_test(qs_int(query, "width", 1920),
+                                                      qs_int(query, "height", 1080),
+                                                      qs_int(query, "quality", 0)))
         if method == "POST" and path == "/api/video/close":
             return ok(self.service.video_close())
         if method == "GET" and path == "/api/video/frame":

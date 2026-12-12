@@ -533,11 +533,14 @@ class WorkerModeTests(ManagerCase):
         self.addCleanup(p.stop)
         self.worker_calls = []
 
-        def fake_worker_open(index, fourcc="MJPG", width=0, height=0, fps=0):
-            self.worker_calls.append((index, fourcc, width, height, fps))
+        def fake_worker_open(index, fourcc="MJPG", width=0, height=0, fps=0, quality=0):
+            self.worker_calls.append((index, fourcc, width, height, fps, quality))
             stream = self.fake.open_capture(index, picker=lambda native: video.pick_format(
                 native, fourcc=fourcc, width=width, height=height, fps=fps))
+            if fourcc in video.video_worker.ENCODE_FOURCCS:  # V3: worker encodes to JPEG
+                stream.format = dict(stream.format, jpeg=True, quality=quality or 92)
             stream.pid = 4242
+            stream.stats = {"encode_ms": 12.5}
             return stream
         p2 = mock.patch.object(video.video_worker, "open_capture", fake_worker_open)
         p2.start()
@@ -572,6 +575,28 @@ class WorkerModeTests(ManagerCase):
         self.assertEqual(stream.shutdown_calls, 0)
         self.assertEqual(mgr.status()["abandoned_sessions"], 0)
         self.assertEqual(mgr.status()["state"], "closed")
+
+    def test_nv12_high_quality_mode_serves_jpeg(self):
+        nv12 = {"index": 9, "fourcc": "NV12", "width": 1920, "height": 1080, "fps": 60.0}
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(6))
+        orig = self.fake.list_native_formats
+        self.fake.list_native_formats = lambda index: orig(index) + [dict(nv12)]
+        mgr = video.VideoManager()
+        out = mgr.open(index=0, fourcc="NV12", quality=95)
+        self.assertEqual(self.worker_calls[-1][1], "NV12")
+        self.assertEqual(self.worker_calls[-1][5], 95)
+        self.assertTrue(out["format"]["jpeg"])
+        self.assertEqual(out["encoder"], {"encode_ms": 12.5})
+        meta, data = mgr.frame(wait_ms=2000)  # NV12 session still serves JPEG frames
+        self.assertTrue(data)
+        mgr.close()
+
+    def test_nv12_refused_without_worker(self):
+        with mock.patch.object(video, "use_worker", lambda: False):
+            mgr = video.VideoManager()
+            with self.assertRaises(ToolError) as ctx:
+                mgr.open(index=0, fourcc="NV12")
+        self.assertEqual(ctx.exception.code, "VIDEO_ENCODE_UNAVAILABLE")
 
     def test_formats_refresh_goes_through_worker(self):
         mgr = video.VideoManager()
@@ -715,6 +740,22 @@ class RouteCase(unittest.TestCase):
         status, body = self.json_request("GET", "/api/video/stream")
         self.assertEqual(status, 409)
         self.assertEqual(body["error"]["code"], "FRAME_NOT_JPEG")
+
+    def test_stream_accepts_nv12_encoded_to_jpeg(self):
+        # V3：NV12 由子程序壓成 JPEG（format.jpeg=True）→ 串流要放行
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        self.fake.state["format"] = {"fourcc": "NV12", "width": 1920, "height": 1080,
+                                     "fps": 60.0, "jpeg": True, "quality": 92}
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(f"GET /api/video/stream HTTP/1.1\r\nHost: 127.0.0.1:{self.port}"
+                      f"\r\nConnection: close\r\n\r\n".encode())
+            head = b""
+            while b"\r\n\r\n" not in head:
+                block = s.recv(512)
+                if not block:
+                    break
+                head += block
+            self.assertIn(b" 200 ", head.split(b"\r\n\r\n", 1)[0])
 
     def test_stream_serves_mjpeg_parts(self):
         self.json_request("POST", "/api/video/open", {"index": 0})

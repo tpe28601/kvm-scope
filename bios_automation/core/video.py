@@ -115,6 +115,12 @@ def _reap_video_pipeline(thread, killer, stream):
             pass
 
 
+def _serves_jpeg(session):
+    """MJPG passthrough, or a V3 worker that encodes NV12 to JPEG itself."""
+    fmt = session["format"]
+    return fmt["fourcc"] == "MJPG" or bool(fmt.get("jpeg"))
+
+
 class VideoManager:
     # UVC drivers keep tearing the pipeline down after close(); a re-open that
     # races that teardown (2026-12: UI auto-open vs. manual re-apply at
@@ -221,7 +227,7 @@ class VideoManager:
         return [dict(t, chosen=False) for t in native]
 
     # ------------------------------------------------------------------
-    def open(self, index=None, name=None, fourcc="MJPG", width=0, height=0, fps=0):
+    def open(self, index=None, name=None, fourcc="MJPG", width=0, height=0, fps=0, quality=0):
         if not mf.available():
             raise ToolError("VIDEO_UNSUPPORTED",
                             f"此電腦無法使用 Media Foundation：{mf.unavailable_reason()}", 503)
@@ -231,7 +237,8 @@ class VideoManager:
             # Idempotent re-open (e.g. the UI's auto-open ticking while the
             # device is already streaming with the settings it would pick):
             # same effective format -> no-op, never touch the driver.
-            if self._noop_reopen(session, index, name, fourcc, width, height, fps):
+            if (self._noop_reopen(session, index, name, fourcc, width, height, fps)
+                    and (not quality or quality == session["format"].get("quality", quality))):
                 return self.status()
             raise ToolError("VIDEO_BUSY",
                             f"{session['device_name']} 已在擷取中；請先 close。", 409)
@@ -249,12 +256,16 @@ class VideoManager:
         def _picker(native):
             return pick_format(native, fourcc=fourcc, width=width, height=height, fps=fps)
         worker = use_worker()
+        if fourcc in video_worker.ENCODE_FOURCCS and not worker:
+            raise ToolError("VIDEO_ENCODE_UNAVAILABLE",
+                            f"{fourcc} 高畫質模式需要影像子程序（Windows）；請改用 MJPG。", 409)
         try:
             if worker:
                 # V2: the child activates the device and streams; closing it
                 # gives every byte back to the OS (plan section 2.2).
                 stream = video_worker.open_capture(target["index"], fourcc=fourcc,
-                                                   width=width, height=height, fps=fps)
+                                                   width=width, height=height, fps=fps,
+                                                   quality=quality)
             else:
                 stream = mf.open_capture(target["index"], picker=_picker)
         except mf.MfError as exc:
@@ -444,7 +455,7 @@ class VideoManager:
                 if session["state"] == "lost":
                     raise ToolError("VIDEO_DEVICE_LOST",
                                     f"擷取裝置已中斷：{session['last_error']}", 409)
-                if session["format"]["fourcc"] != "MJPG":
+                if not _serves_jpeg(session):
                     raise ToolError("FRAME_NOT_JPEG",
                                     f"目前格式是 {session['format']['fourcc']}，無法直接輸出 JPEG；"
                                     "請以 fourcc=\"MJPG\" 重新開啟。", 409)
@@ -469,7 +480,7 @@ class VideoManager:
                 session = self._session
                 if session is None or session["state"] in ("lost", "closing"):
                     return None
-                if session["format"]["fourcc"] != "MJPG":
+                if not _serves_jpeg(session):
                     return None
                 latest = session["latest"]
                 if latest is not None and latest["seq"] > after_seq:
@@ -573,4 +584,5 @@ class VideoManager:
             "last_frame_utc_ms": session["last_frame_utc_ms"],
             "last_error": session["last_error"],
             "worker_pid": session.get("worker_pid"),
+            "encoder": getattr(session["stream"], "stats", None) if session.get("worker") else None,
         }

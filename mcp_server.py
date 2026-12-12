@@ -130,10 +130,13 @@ TOOLS = {
     "open_video_device": tool(
         "Open one UVC capture device for frame grabbing (only one device at a time). Prefers MJPG "
         "passthrough so every frame is a whole JPEG. Pick by index, or name substring; width/height/"
-        "fps steer the format choice (defaults to the best type at or below 1920x1080).",
+        "fps steer the format choice (defaults to the best type at or below 1920x1080). "
+        "fourcc=NV12 is the high-quality mode: uncompressed frames encoded to JPEG on this PC "
+        "(quality, default 92) - sharper text than the card's own MJPG, more CPU.",
         {"index": integer(0, 15), "name": TEXT,
          "fourcc": {"type": "string", "pattern": "[A-Za-z0-9]{4}"},
-         "width": integer(160, 4096), "height": integer(120, 2304), "fps": integer(1, 240)}),
+         "width": integer(160, 4096), "height": integer(120, 2304), "fps": integer(1, 240),
+         "quality": integer(50, 100)}),
     "close_video_device": tool("Close the open UVC capture device and stop frame grabbing. "
                                "state=abandoned means the UVC driver was wedged (ReadSample "
                                "never returned even after Shutdown): the session was orphaned "
@@ -734,10 +737,11 @@ class Server:
         return devices
 
     def tool_open_video_device(self, index=None, name=None, fourcc=None,
-                               width=None, height=None, fps=None):
+                               width=None, height=None, fps=None, quality=None):
         body = {}
         for key, value in (("index", index), ("name", name), ("fourcc", fourcc),
-                           ("width", width), ("height", height), ("fps", fps)):
+                           ("width", width), ("height", height), ("fps", fps),
+                           ("quality", quality)):
             if value is not None:
                 body[key] = value
         return self._post("/api/video/open", body)
