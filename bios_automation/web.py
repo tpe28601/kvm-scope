@@ -48,7 +48,20 @@ STATIC_FILES = {
     "/tb-theme.js": ("tb-theme.js", "text/javascript"),
     "/tb-icons.js": ("tb-icons.js", "text/javascript"),
     "/tb-kit.js": ("tb-kit.js", "text/javascript"),
+    "/tb-standalone-update.js": ("tb-standalone-update.js", "text/javascript"),
 }
+
+
+def standalone_update(server, body):
+    """Standalone-update button (ui-kit). Started by the Hub (--parent-pid): the Hub owns updates."""
+    if getattr(server, "managed", False):
+        if isinstance(body, dict) and body.get("action") == "check":
+            return {"ok": True, "update": None, "managed": True}
+        raise HttpError(403, "MANAGED_BY_HUB", "請從 Hub 更新工具。")
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from standalone_update import handle_update
+    return handle_update(ROOT, body)
 
 
 def loopback_origins(port):
@@ -241,6 +254,9 @@ class Handler(BaseHTTPRequestHandler):
                 # cannot follow the (status, json) route protocol.
                 self.server.api.serve_mjpeg(self)
                 return
+            if method == "POST" and path == "/api/standalone-update":
+                self.send_json(200, standalone_update(self.server, body))
+                return
             query = parse_qs(raw_query, keep_blank_values=True)
             status, result = self.server.api.route(method, path, query, body)
             if isinstance(result, Download):
@@ -388,6 +404,7 @@ def main(argv=None):
         return getattr(exc, "exit_code", 1)
     with server:
         server.hub_origins = loopback_origins(hub_port)
+        server.managed = bool(args.parent_pid)
         server.api = Api(service, manifest, server)
         url = f"http://127.0.0.1:{server.server_port}"
         publish_listener(service.storage.root, manifest, url, server.server_port)

@@ -2,7 +2,7 @@
 
 `mcp_server.py` 是 stdio JSON-RPC 2.0 server；Core Service daemon 未运行时会自动以 headless 方式拉起（daemon 独立存活，收集不受 MCP client 断线影响）。
 
-Python 解释器需求：3.10+（本專案以 3.12 与 3.14 双版本验证）。以下範例用 `C:\Python314\python.exe`，換機器時改路徑即可；用 `Run-MCP.bat` 則依 `DEVTOOLBOX_PYTHON` → `.venv` → `py -3` 順序自動找。
+Python 解释器需求：3.11+（本專案以 3.12 与 3.14 双版本验证）。以下範例用 `C:\Python314\python.exe`，換機器時改路徑即可；用 `Run-MCP.bat` 則依內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python` 順序自動找。
 
 ## OpenCode（含以 Strata 模型驅動的 OpenCode）
 

@@ -10,6 +10,7 @@
   <script defer src="/tb-icons.js"></script>
   <script defer src="/tb-kit.js"></script>
   <script defer src="/app.js"></script>
+  <script defer src="/tb-standalone-update.js"></script>
 </head>
 <body class="tb-app">
 <div class="ba-shell">
@@ -28,6 +29,7 @@
         <select id="ctx" aria-label="目前 SUT"></select>
       </label>
       <span class="tb-svc" id="svc" role="status"><span class="tb-dot" id="svc-dot"></span><span id="svc-text">連線中…</span></span>
+      <button id="standalone-update" class="tb-btn tb-btn--ghost tb-btn--icon tb-hidden tb-hide-embedded" type="button" aria-label="下載更新" title="下載更新" hidden></button>
       <button class="tb-btn tb-btn--ghost tb-btn--icon" id="theme-toggle" type="button" data-tb-theme-control title="切換深淺色" aria-label="切換深淺色"><i data-tb-icon="moon"></i></button>
     </div>
   </header>

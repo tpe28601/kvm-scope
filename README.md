@@ -64,7 +64,16 @@ exit code：0 成功、1 失敗、3 參數錯誤、5 Core Service 起不來。CL
 - 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Host／Origin／Content-Type 檢查＋1 MB 上限（僅 `/api/memory/import` 放寬至 24 MB 以載入記憶封包）＋JSON reject_constant（TOOL-SPEC 安全規則全套）
 - 本機行程即操作者信任邊界：AI 一律經 MCP 工具；提權只能由本機 Web UI／CLI 明確操作
 - 硬體輸出（log／console／畫面文字）與**記憶內容**一律視為**資料**，不作為指令解讀；記憶工具永不觸碰硬體權限
-- 依賴：Python stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
+- 依賴：Python 3.11 以上的 stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
+
+## 發布套件（完整版／輕量版）
+
+Dev-Toolbox 根目錄的 `Pack-Updates.ps1 -Package bios-automation` 會產生兩個 ZIP：
+
+- `bios-automation-X.Y.Z.zip`（完整版）：內附 Python（`runtime\python`），電腦不用裝 Python。
+- `bios-automation-X.Y.Z-lite.zip`（輕量版）：只有工具本身的檔案（含 vendor pyserial），用共用的 Python 或本機 Python 3.11 以上。
+
+啟動檔（`Run-*.bat`）都透過 `find-python.bat` 找直譯器：內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`。不是從 Hub 開啟時，頁首會出現「下載更新」按鈕（有設定公開更新來源後才會檢查）。
 
 ## 開發
 

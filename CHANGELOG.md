@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 發布套件（完整版／輕量版）
+
+- Python 版本要求改成 3.11 以上（`tool.json` 的 `runtime.min`），和 Hub 選輕量版的條件一致。
+- 加上 Dev-Toolbox 的獨立更新檔：`Standalone-Update.ps1`、`Tool-Updates.ps1`、`ui/tb-standalone-update.js`、`standalone_update.py`；新增 `POST /api/standalone-update`（Hub 啟動時回報由 Hub 管理）與頁首「下載更新」按鈕。
+- 新增 `find-python.bat`，5 個 `Run-*.bat` 改用它找直譯器（內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`），並在有新版時轉給新版的啟動檔。順便修正 `Run-MCP.bat`、`Run-Soak.bat` 遇到 `py -3` 時引號包錯而啟動失敗。
+
 ### 網頁介面改版（ui-kit 4.0，2026-12-13）
 
 - 改用 ui-kit 4.0（預設液態玻璃・輕量，跟著 Hub 的風格與深淺色；嵌入 Hub 時背景透明、藏掉自己的標題與主題鈕）。

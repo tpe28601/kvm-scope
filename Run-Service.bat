@@ -1,12 +1,15 @@
 @echo off
 setlocal
 rem Headless Core Service daemon (no browser). Same interpreter search as Run-Web.bat.
-set "TOOL=%~dp0"
-set "PY="
-if defined DEVTOOLBOX_PYTHON set "PY=%DEVTOOLBOX_PYTHON%"
-if not defined PY if exist "%TOOL%.venv\Scripts\python.exe" set "PY=%TOOL%.venv\Scripts\python.exe"
-if not defined PY (where py >nul 2>nul && set "PY=py -3")
-if not defined PY (where python >nul 2>nul && set "PY=python")
-if not defined PY (echo Python 3.10+ not found. Install Python or set DEVTOOLBOX_PYTHON. & pause & exit /b 5)
-%PY% "%TOOL%bios_automation\web.py" %*
+call "%~dp0find-python.bat"
+if defined TB_ACTIVE_TOOL (
+  call "%TB_ACTIVE_TOOL%\Run-Service.bat" %*
+  exit /b
+)
+if not defined TB_PYTHON (
+  echo Compatible Python 3.11+ was not found. Download the package with Python included or install Python 3.11+.
+  pause
+  exit /b 5
+)
+"%TB_PYTHON%" "%~dp0bios_automation\web.py" %*
 exit /b %ERRORLEVEL%
