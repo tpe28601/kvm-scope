@@ -1,140 +1,94 @@
-/* BIOS Automation 專屬樣式（ui-kit 之外僅版面骨架、log 檢視與等級著色）。
-   骨架類（tool-topbar／tool-tabs／section-title／content padding）對齊 Build-Runner 的 style.css。 */
+/* BIOS Automation 專屬版面（ui-kit 4.0）。元件一律用 ui-kit，這裡只放工具自己的骨架、影像框與 log 區。
+ * 自家 CSP 是 style-src 'self'：HTML 不能寫 style 屬性，要動態尺寸一律由 app.js 用 element.style 設定。 */
+html, body { height: 100%; }
+body.tb-app { margin: 0; overflow: hidden; }
+.ba-shell { display: flex; flex-direction: column; gap: var(--tb-space-3); height: 100vh; padding: var(--tb-space-3); box-sizing: border-box; min-width: 0; }
+.ba-appbar { flex: none; }
+.ba-appbar .tb-tab { text-decoration: none; }
+.ba-logo { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--tb-accent); color: var(--tb-accent-fg); align-self: center; }
+.ba-main { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; }
+.ba-main::-webkit-scrollbar { display: none; }
+.ba-page { display: flex; flex-direction: column; gap: var(--tb-space-4); max-width: 1280px; margin: 0 auto; padding: var(--tb-space-2) var(--tb-space-1) var(--tb-space-6); box-sizing: border-box; }
+.ba-page[hidden] { display: none !important; }
+.ba-page--bench, .ba-page--fill { height: 100%; max-width: none; padding-bottom: 0; gap: var(--tb-space-3); }
+.ba-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--tb-space-3); }
+.ba-fill[hidden] { display: none !important; }
+.ba-page--fill .tb-page-head { align-items: end; }
+.ba-page .tb-card__title { display: flex; align-items: center; gap: 6px; }
+.ba-head-actions { margin-left: auto; }
+.ba-proj { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 12px 16px; }
+.ba-proj__note { font-weight: 600; }
+.ba-proj__note:empty, .ba-proj__note:empty + div:empty { display: none; }
+#memory .tb-section-title { margin: 0; }
+.ba-mt { margin-top: var(--tb-space-4); }
+.ba-mt-s { margin-top: var(--tb-space-2); }
+.ba-w-auto { width: auto; max-width: 100%; }
+.ba-steps { margin-top: var(--tb-space-3); }
+.ba-metric-sm { font-size: var(--tb-fs-lg); font-family: var(--tb-mono); }
+.ba-scroll { flex: 1; min-height: 0; overflow: auto; }
+.ba-empty { color: var(--tb-muted); font-size: var(--tb-fs-sm); padding: 10px 4px; }
 
-/* ---------- 版面骨架（對齊 Build-Runner） ---------- */
-.tool-topbar, .tool-tabs {
-  padding-inline: 18px;
-  background: var(--tb-surface);
-  border-bottom: 1px solid var(--tb-border);
+/* ---- 工作台 ---- */
+.ba-bench-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--tb-space-2); padding: 8px 10px; }
+.ba-sep { width: 1px; height: 22px; background: var(--tb-border); margin: 0 2px; }
+.ba-vstat { font-family: var(--tb-mono); font-size: var(--tb-fs-xs); }
+.ba-kvmbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--tb-space-2); padding: 6px 10px; border-radius: var(--tb-radius-lg);
+  border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent); background: var(--tb-accent-soft); }
+.ba-kvmbar.tb-hidden, .ba-kvm-note.tb-hidden { display: none; }
+.ba-kvm-note { margin: 0; }
+.ba-split { flex: 1; min-height: 0; --tb-split-w: 460px; }
+
+/* 影像框：黑底不隨主題。符合視窗＝縮小放進框內但不放大（放大會糊）；1:1＝寬度由 app.js 依 naturalWidth÷devicePixelRatio 設定，超出就捲動 */
+.ba-video-wrap { position: relative; display: flex; border-radius: var(--tb-radius-lg); background: #05070b; border: var(--tb-border-w) solid var(--tb-border); overflow: hidden; color: #c9ccd3; }
+.ba-video { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.ba-video__img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.ba-video.is-1to1 { display: block; overflow: auto; scrollbar-width: thin; }
+.ba-video.is-1to1 .ba-video__img { max-width: none; max-height: none; height: auto; margin: auto; }
+.ba-video.is-kvm { outline: 2px solid var(--tb-accent); outline-offset: -2px; }
+.ba-video.is-kvm .ba-video__img { cursor: crosshair; }
+.ba-video:fullscreen { background: #000; display: flex; overflow: auto; }
+.ba-video:fullscreen .ba-video__img { margin: auto; flex: none; max-width: none; max-height: none; }
+.ba-video__empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; padding: 16px; text-align: center; color: #a9adb7; font-size: var(--tb-fs-sm); }
+.ba-video__empty strong { color: #e6e8ed; font-size: var(--tb-fs-lg); }
+
+.ba-aside { gap: var(--tb-space-2); }
+.ba-aside__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 0 4px; min-height: 30px; }
+.ba-log { flex: 1; min-height: 0; }
+.ba-log--big { min-height: 260px; }
+.ba-console { display: flex; align-items: center; gap: 6px; flex: none; }
+.ba-console__prompt { color: var(--tb-accent); font-weight: 700; padding-left: 4px; }
+.ba-console .tb-input { flex: 1; min-width: 0; }
+
+/* ---- 紀錄 ---- */
+.ba-srv-search { min-width: 220px; flex: 0 1 320px; }
+.ba-results { flex: none; max-height: 30vh; overflow: auto; padding: 8px 12px; }
+.ba-results summary { cursor: pointer; color: var(--tb-muted); font-size: var(--tb-fs-sm); }
+.ba-results .tb-list { margin-top: 8px; }
+.ba-results code { font-family: var(--tb-mono); font-size: var(--tb-fs-sm); overflow-wrap: anywhere; }
+.ba-callout-actions { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+
+/* ---- 時間線細節 ---- */
+.ba-tl-raw { margin: 4px 0 0; font: var(--tb-fs-xs)/1.5 var(--tb-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tb-muted); }
+
+/* ---- 設定 ---- */
+.ba-pre { margin: var(--tb-space-2) 0 0; padding: 10px 12px; border-radius: var(--tb-radius); background: var(--tb-surface-2); font: var(--tb-fs-sm)/1.6 var(--tb-mono); white-space: pre; overflow: auto; max-height: 320px; }
+.ba-port { font-family: var(--tb-mono); }
+.ba-sut-name small { display: block; color: var(--tb-muted); font-weight: 400; }
+.ba-row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
+
+/* 窄視窗（例如 Hub 視窗縮小）：log 移到畫面下方但仍在同一屏，Console 一直看得到 */
+@media (max-width: 900px) {
+  .ba-shell { padding: var(--tb-space-2); gap: var(--tb-space-2); }
+  .ba-split .tb-split__main { flex: 1 1 0; min-height: 140px; }
+  .ba-split .tb-split__aside { flex: none; height: 44%; min-height: 220px; }
+  .ba-sep { display: none; }
+  .ba-bench-bar .ba-lbl, .ba-vmore { display: none; }
+  .ba-bench-bar { gap: 6px; padding: 6px 8px; }
 }
-.tool-topbar {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding-block: 10px; flex: none;
+@media (max-width: 760px) {
+  .ba-appbar .tb-context__label, .ba-appbar .tb-svc { display: none; }
 }
-.tool-topbar__brand {
-  display: inline-flex; align-items: center; gap: 10px;
-  font-size: var(--tb-fs-lg); font-weight: 650;
+@media (max-width: 600px) {
+  .tb-appbar.ba-appbar { flex-wrap: wrap; }
+  .ba-appbar .tb-appbar__tabs { order: 3; width: 100%; }
 }
-.tool-topbar__controls { margin-inline-start: auto; }
-.tool-topbar__port { color: var(--tb-muted); font-size: var(--tb-fs-xs); white-space: nowrap; }
-.tool-tabs { gap: 6px; margin-bottom: 0; padding-block: 8px; }
-.nav a { text-decoration: none; }
-.nav a[aria-current] { background: var(--tb-accent-soft); color: var(--tb-accent); border-color: var(--tb-accent); }
-@media (max-width: 560px) {
-  .tool-topbar, .tool-tabs { padding-inline: 10px; }
-}
-/* 內容區：同 Build-Runner .shell 的全寬內距（骨架仍採 ui-kit 的 tb-content）。 */
-main.tb-content { padding: 0 clamp(20px, 3vw, 48px) 32px; }
-main > section { padding-top: 12px; }
-@media (max-width: 620px) {
-  main.tb-content { padding-inline: 12px; }
-}
-/* 區塊標題：中性色粗體＋大上距，取代 ui-kit 藍色 tb-section-title。
-   !important 同 Build-Runner：蓋掉 ui-kit `.tb-app h2 { margin: 0 }`（specificity 較高）。 */
-.section-title { margin: 24px 0 10px !important; font-size: var(--tb-fs-lg); }
-
-/* ---------- log 檢視 ---------- */
-.ba-log {
-  margin: 0;
-  padding: 8px 10px;
-  height: clamp(240px, 48vh, 650px);
-  min-height: 160px;
-  resize: vertical;
-  overflow: auto;
-  overscroll-behavior: contain;
-  background: var(--tb-surface-2);
-  border: 1px solid var(--tb-border);
-  border-radius: var(--tb-radius-lg);
-  font: var(--tb-fs-sm)/1.6 var(--tb-mono);
-}
-.ba-log:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 2px; }
-/* 列＝行號 | 時間戳 | 文字（同 Build-Runner .log-line，多一條時間戳欄）。 */
-.ba-log__row { display: grid; grid-template-columns: 7ch max-content minmax(0, 1fr); min-height: 1.6em; }
-.ba-log__n { text-align: right; padding-right: 10px; color: var(--tb-muted); user-select: none; }
-.ba-log__ts { color: var(--tb-muted); padding-right: 10px; user-select: none; }
-.ba-log__text { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
-.ba-lv-error .ba-log__text { color: var(--tb-danger); font-weight: 600; }
-.ba-lv-warn .ba-log__text { color: var(--tb-warn); }
-.ba-lv-info .ba-log__text { color: var(--tb-accent); }
-.ba-match { color: var(--tb-text); background: var(--tb-warn-soft); border-radius: 3px; }
-
-.ba-event { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px;
-  border: 1px solid var(--tb-border); border-radius: var(--tb-radius);
-  background: var(--tb-surface); font-size: 0.85rem; }
-.ba-event__t { color: var(--tb-muted); font-family: var(--tb-mono); font-size: 0.78rem; flex: none; }
-.ba-event__d { color: var(--tb-muted); overflow-wrap: anywhere; }
-
-/* 工具列含帶 label 的欄位時底邊對齊（同 Build-Runner .log-job-controls）：
-   ui-kit 預設 center 會讓 34px 按鈕浮在 select 上方 13px。
-   橫向內距刻意歸 0、交給 main.tb-content（含窄屏 media 規則），故這裡也無視
-   ui-kit 窄屏給 tb-toolbar 的 8px。 */
-.tb-toolbar { align-items: flex-end; padding-left: 0; padding-right: 0; }
-/* Console 工具列的權限 badge 與通道文字：貼底後同抬 6px，兩者保持同線。 */
-.tb-toolbar #con-perm, .tb-toolbar #con-wire { margin-bottom: 6px; }
-/* 含欄位的 tb-input-row（記憶頁專案列）：預設 stretch 會把按鈕拉高成欄位全高。 */
-.tb-input-row:has(.tb-field) { align-items: flex-end; }
-#log-banner { margin-bottom: 8px; }
-
-/* 空選單不再塌成一個小方塊（如 log 尚無 session 時的 Session 下拉）。 */
-.tb-select { min-width: 150px; }
-
-/* 取代 inline style 屬性（自家 CSP style-src 'self' 會擋 inline style）。 */
-.ba-mt-8 { margin-top: 8px; }
-
-/* 總覽狀態卡：label 與數字上下堆疊（同 Build-Runner 的 .metric），
-   4 張在 Hub 嵌入寬度下維持單列。 */
-.ba-metrics { display: grid; gap: var(--tb-space-3);
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: var(--tb-space-4); }
-.ba-metric { display: grid; gap: 5px; align-content: start; }
-.ba-metric strong { font-size: 28px; font-variant-numeric: tabular-nums; }
-.ba-metric .tb-card__label { display: flex; align-items: center; gap: 6px; }
-
-/* 空清單／空檢視的提示：內容由 JS 填入後 :empty 自動失效。 */
-[data-empty]:empty::after {
-  content: attr(data-empty);
-  display: block;
-  color: var(--tb-muted);
-  font-size: 0.85rem;
-  padding: 10px 4px;
-}
-
-/* Console 頁：檢視高度收進視口，送出欄不再被推到必須捲動才看得到。 */
-#con-view { height: clamp(220px, calc(100vh - 330px), 52vh); }
-
-/* 預留模組：資訊卡（左對齊），非「空狀態」元件。 */
-.ba-reserved-card { display: grid; gap: 6px; justify-items: start; }
-
-/* Video live view: the picture scales with the window (inline style attrs
-   are blocked by our CSP), letterboxed on black, fullscreen-capable. */
-.tb-vid-card { padding: 8px; }
-.tb-vid-details { padding: 8px; margin-top: 12px; }
-.tb-vid-box { position: relative; background: #000; overflow: hidden;
-  border-radius: var(--tb-radius-lg); min-height: 180px;
-  display: flex; align-items: center; justify-content: center; }
-/* 黑底擷取框不隨主題：框內文字固定淺色系（主題 muted 在淺色下是深灰，
-   黑底上讀不到）。 */
-.tb-vid-box { color: #c9ccd3; }
-#vid-empty strong { color: #e6e8ed; }
-#vid-empty-hint { color: #a9adb7; }
-/* 畫面不超過原生解析度：超寬視窗下 1:1 顯示、兩側留黑邊，
-   不用放大填滿（放大是畫面發糊的主因）；視窗較小時才縮小適應。 */
-.tb-vid-img { display: block; max-width: 100%; height: auto; max-height: 78vh; object-fit: contain; }
-.tb-vid-box:fullscreen { border-radius: 0; }
-.tb-vid-box:fullscreen .tb-vid-img { max-height: 100vh; }
-#vid-empty { position: absolute; inset: 8px; border: none; }
-/* 1:1：寬度由 app.js 依 naturalWidth ÷ devicePixelRatio 設定，
-   一個影像像素＝一個實體像素（不受 Windows 125%／150% 縮放影響）；
-   超出框時捲動而不是縮放。 */
-.tb-vid-box.is-1to1 { display: block; overflow: auto; max-height: 82vh; }
-.tb-vid-box.is-1to1 .tb-vid-img { max-width: none; max-height: none; height: auto; margin: 0 auto; }
-.tb-vid-box.is-1to1:fullscreen { max-height: 100vh; display: flex; }
-/* 全螢幕 1:1 置中；margin:auto 在畫面比螢幕大時不會把左上角裁掉（可捲動）。 */
-.tb-vid-box.is-1to1:fullscreen .tb-vid-img { margin: auto; flex: none; }
-
-/* ---- Web KVM（K1）---- */
-.ba-kvm { margin-top: 4px; }
-.ba-kvm-keys { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.ba-kvm-log { max-height: 240px; min-height: 60px; }
-/* 操作中：畫面加外框、游標換成十字，提醒鍵盤正在送到測試機 */
-.tb-vid-box.is-kvm { outline: 3px solid var(--tb-accent); outline-offset: -3px; }
-.tb-vid-box.is-kvm .tb-vid-img { cursor: crosshair; }

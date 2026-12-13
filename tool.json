@@ -19,6 +19,6 @@
     "menu": false,
     "json": true
   },
-  "uiKit": "3.4.0",
+  "uiKit": "4.0.0",
   "dataDir": "%LOCALAPPDATA%/DevToolbox/bios-automation"
 }

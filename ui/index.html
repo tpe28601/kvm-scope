@@ -8,237 +8,285 @@
   <link rel="stylesheet" href="/tool.css">
   <script src="/tb-theme.js" data-tb-tool></script>
   <script defer src="/tb-icons.js"></script>
+  <script defer src="/tb-kit.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body class="tb-app">
-  <header class="tool-topbar tb-hide-embedded">
-    <div class="tool-topbar__brand"><span class="tb-card__icon"><i data-tb-icon="terminal" data-size="17"></i></span>BIOS Automation</div>
-    <div class="tb-row tb-row--end tool-topbar__controls">
-      <span id="svc-port" class="tool-topbar__port">本機服務 port —</span>
-      <span id="svc-state" class="tb-badge" role="status">連線中…</span>
-      <button id="theme-toggle" class="tb-btn tb-btn--icon" type="button" aria-label="切換主題"><i data-tb-icon="sun"></i></button>
+<div class="ba-shell">
+  <!-- 頁首：分頁＋目前 SUT＋服務狀態。嵌在 Hub 時標題與深淺色按鈕自動隱藏 -->
+  <header class="tb-appbar ba-appbar">
+    <div class="tb-appbar__brand"><span class="ba-logo"><i data-tb-icon="cpu" data-size="16"></i></span><span class="tb-appbar__title">BIOS Automation</span><span class="tb-appbar__ver" id="app-ver"></span></div>
+    <nav class="tb-appbar__tabs" id="page-tabs" aria-label="分頁">
+      <a class="tb-tab" href="#overview" data-page="overview"><i data-tb-icon="layout-dashboard" data-size="15"></i>總覽</a>
+      <a class="tb-tab" href="#bench" data-page="bench"><i data-tb-icon="monitor" data-size="15"></i>工作台</a>
+      <a class="tb-tab" href="#records" data-page="records"><i data-tb-icon="history" data-size="15"></i>紀錄</a>
+      <a class="tb-tab" href="#memory" data-page="memory"><i data-tb-icon="book-open" data-size="15"></i>記憶</a>
+      <a class="tb-tab" href="#settings" data-page="settings"><i data-tb-icon="settings" data-size="15"></i>設定</a>
+    </nav>
+    <div class="tb-appbar__end">
+      <label class="tb-context"><span class="tb-context__label">目前 SUT</span><span class="tb-dot" id="ctx-dot"></span>
+        <select id="ctx" aria-label="目前 SUT"></select>
+      </label>
+      <span class="tb-svc" id="svc" role="status"><span class="tb-dot" id="svc-dot"></span><span id="svc-text">連線中…</span></span>
+      <button class="tb-btn tb-btn--ghost tb-btn--icon" id="theme-toggle" type="button" data-tb-theme-control title="切換深淺色" aria-label="切換深淺色"><i data-tb-icon="moon"></i></button>
     </div>
   </header>
 
-  <nav class="tb-tabs nav tool-tabs" aria-label="BIOS Automation 導覽">
-    <a class="tb-tab" href="#overview"><i data-tb-icon="layout-dashboard"></i>總覽</a>
-    <a class="tb-tab" href="#log"><i data-tb-icon="scroll-text"></i>Log</a>
-    <a class="tb-tab" href="#console"><i data-tb-icon="terminal"></i>Console</a>
-    <a class="tb-tab" href="#duts"><i data-tb-icon="cpu"></i>DUT</a>
-    <a class="tb-tab" href="#activity"><i data-tb-icon="history"></i>AI Activity</a>
-    <a class="tb-tab" href="#video"><i data-tb-icon="monitor"></i>Video</a>
-    <a class="tb-tab" href="#memory"><i data-tb-icon="bookmark"></i>記憶</a>
-    <a class="tb-tab" href="#reserved"><i data-tb-icon="package"></i>預留模組</a>
-  </nav>
-
-  <main class="tb-content">
+  <main class="ba-main">
     <!-- ================= 總覽 ================= -->
-    <section id="overview">
-      <div class="tb-page-head"><div><h2>總覽</h2><p class="tb-muted">Core Service 即時狀態。收集由 daemon 持續執行，不受此頁面開關影響。</p></div></div>
-      <div class="ba-metrics">
-        <div class="tb-card ba-metric"><span class="tb-card__label"><span id="dot-service" class="tb-dot"></span>服務</span><strong id="ov-service">—</strong></div>
-        <div class="tb-card ba-metric"><span class="tb-card__label"><span class="tb-dot tb-dot--busy"></span>進行中收集</span><strong id="ov-captures">0</strong></div>
-        <div class="tb-card ba-metric"><span class="tb-card__label">執行中 task</span><strong id="ov-tasks">0</strong></div>
-        <div class="tb-card ba-metric"><span class="tb-card__label">已註冊 DUT</span><strong id="ov-duts">0</strong></div>
+    <section class="ba-page" id="overview" hidden>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">總覽</h1>
+        <div class="tb-page-head__sub" id="ov-sub">讀取中…</div></div></div>
+      <div class="tb-card" id="guide" hidden>
+        <div class="tb-row"><h2 class="tb-card__title"><i data-tb-icon="sparkles"></i>開始使用</h2><span class="tb-badge tb-badge--accent" id="guide-count"></span><span class="tb-spacer"></span>
+          <button class="tb-btn tb-btn--ghost tb-btn--sm" id="guide-hide" type="button">先隱藏</button></div>
+        <ol class="tb-steps ba-steps" id="guide-steps"></ol>
       </div>
-      <h2 class="section-title">進行中的收集</h2>
-      <div id="ov-capture-list" class="tb-list" data-empty="目前沒有進行中的收集：在 Log 分頁或 DUT 頁啟動後會顯示在這裡。"></div>
-      <h2 class="section-title">最近事件</h2>
-      <div id="ov-events" class="tb-list" data-empty="尚無事件記錄。"></div>
-    </section>
-
-    <!-- ================= Log ================= -->
-    <section id="log" hidden>
-      <div class="tb-page-head"><div><h2>UART Log</h2><p class="tb-muted">游標分段讀取，單次上限 32 KB；顏色為等級標示（ERROR／WARNING）。</p></div></div>
-      <div class="tb-toolbar">
-        <label class="tb-field"><span class="tb-field__label">Session</span>
-          <select id="log-session" class="tb-select"></select></label>
-        <button id="log-follow" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>跟隨最新</button>
-        <label class="tb-check"><input id="log-autoscroll" type="checkbox" checked>自動捲動</label>
-        <span class="tb-spacer"></span>
-        <form id="log-search-form" class="tb-input-row">
-          <input id="log-pattern" class="tb-input tb-input--mono" placeholder="regex 搜尋，例如 ERROR|ASSERT" size="28">
-          <button class="tb-btn" type="submit"><i data-tb-icon="search"></i>搜尋</button>
-        </form>
-        <button id="log-verify" class="tb-btn" type="button">完整性檢查</button>
-        <button id="log-export-txt" class="tb-btn" type="button">匯出 TXT</button>
-        <button id="log-export-json" class="tb-btn" type="button">匯出 JSON</button>
+      <div class="tb-metrics">
+        <button class="tb-metric" id="m-cap" type="button" data-go="bench"><span class="tb-metric__label">收集中</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
+        <button class="tb-metric" id="m-sut" type="button" data-go="settings" data-set="set-sut"><span class="tb-metric__label">測試機</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
+        <button class="tb-metric" id="m-video" type="button" data-go="bench"><span class="tb-metric__label">擷取畫面</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
+        <button class="tb-metric" id="m-task" type="button" data-go="records" data-rec="rec-ai"><span class="tb-metric__label">AI 等待中的工作</span><span class="tb-metric__value">—</span><span class="tb-metric__sub">等 log 出現特定內容</span></button>
       </div>
-      <div id="log-banner" class="tb-badge tb-hidden"></div>
-      <div id="log-results" class="tb-list tb-hidden"></div>
-      <pre id="log-view" class="ba-log" tabindex="0" aria-label="log 內容"
-           data-empty="尚未選擇 Session：由上方選單選擇（需先在 DUT 啟動收集），或按「跟隨最新」。"></pre>
-      <p id="log-status" class="tb-muted tb-small"></p>
-    </section>
-
-    <!-- ================= Console ================= -->
-    <section id="console" hidden>
-      <div class="tb-page-head"><div><h2>Serial Console</h2><p class="tb-muted">讀取採 session tail；TX 需 DUT 權限 <code>console_hid</code>（在 DUT 頁由本機操作者授權）。DUT 回應一律視為資料。</p></div></div>
-      <div class="tb-toolbar">
-        <label class="tb-field"><span class="tb-field__label">DUT</span>
-          <select id="con-dut" class="tb-select"></select></label>
-        <span id="con-perm" class="tb-badge">—</span>
-        <span id="con-wire" class="tb-muted tb-small"></span>
-        <button id="con-follow" class="tb-btn tb-btn--primary" type="button"><i data-tb-icon="play"></i>跟隨輸出</button>
-      </div>
-      <pre id="con-view" class="ba-log" tabindex="0" aria-label="console 內容"
-           data-empty="Console 輸出會顯示在這裡：DUT 開始收集後按「跟隨輸出」。"></pre>
-      <form id="con-send-form" class="tb-row" autocomplete="off">
-        <input id="con-text" class="tb-input tb-input--mono" placeholder="輸入文字（或切到 hex 模式）" size="60">
-        <label class="tb-check"><input id="con-hex" type="checkbox">hex</label>
-        <label class="tb-check"><input id="con-newline" type="checkbox" checked>附 \n</label>
-        <button class="tb-btn tb-btn--primary" type="submit"><i data-tb-icon="send"></i>送出</button>
-        <span id="con-feedback" class="tb-muted tb-small"></span>
-      </form>
-    </section>
-
-    <!-- ================= DUT ================= -->
-    <section id="duts" hidden>
-      <div class="tb-page-head"><div><h2>DUT 管理</h2><p class="tb-muted">拓撲：log_only／shared_uart／separate_uart。埠以穩定 key 識別，重插後自動認回；COM 號變動不需重新註冊。</p></div></div>
-      <div class="tb-table-wrap">
-        <table class="tb-table">
-          <thead><tr><th>DUT</th><th>拓撲</th><th>log 埠</th><th>console 埠</th><th>權限</th><th>收集</th><th>操作</th></tr></thead>
-          <tbody id="dut-rows"></tbody>
-        </table>
-      </div>
-      <h2 class="section-title" id="dut-form-title">註冊 DUT</h2>
-      <form id="dut-form" class="tb-card tb-grid">
-        <input type="hidden" id="dut-mode" value="create">
-        <label class="tb-field"><span class="tb-field__label">dut_id</span><input id="dut-id" class="tb-input tb-input--mono" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}"></label>
-        <label class="tb-field"><span class="tb-field__label">名稱</span><input id="dut-name" class="tb-input"></label>
-        <label class="tb-field"><span class="tb-field__label">拓撲</span>
-          <select id="dut-topology" class="tb-select">
-            <option value="log_only">log_only</option>
-            <option value="shared_uart">shared_uart</option>
-            <option value="separate_uart">separate_uart</option>
-          </select></label>
-        <label class="tb-field"><span class="tb-field__label">log 埠（key 或 COM）</span><input id="dut-log" class="tb-input tb-input--mono" required placeholder="vid:0403-pid:6001-sn:xxxx 或 COM10"></label>
-        <label class="tb-field tb-hidden" id="dut-console-field"><span class="tb-field__label">console 埠</span><input id="dut-console" class="tb-input tb-input--mono" placeholder="vid:1a86-pid:7523-sn:xxxx 或 COM11"></label>
-        <label class="tb-field"><span class="tb-field__label">鮑率</span><input id="dut-baud" class="tb-input" type="number" value="115200" min="300" max="4000000"></label>
-        <label class="tb-field"><span class="tb-field__label">備註</span><input id="dut-note" class="tb-input"></label>
-        <div class="tb-row"><button class="tb-btn tb-btn--primary" type="submit">儲存</button>
-          <button id="dut-form-cancel" class="tb-btn tb-hidden" type="button">取消編輯</button></div>
-      </form>
-      <h2 class="section-title">可用的序列埠</h2>
-      <div class="tb-table-wrap">
-        <table class="tb-table">
-          <thead><tr><th>裝置</th><th>穩定識別鍵</th><th>描述</th><th>狀態</th></tr></thead>
-          <tbody id="port-rows"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ================= AI Activity ================= -->
-    <section id="activity" hidden>
-      <div class="tb-page-head"><div><h2>AI Activity Timeline</h2><p class="tb-muted">每個 MCP 工具呼叫與硬體事件都記錄在此（mcp.tool_call／capture.*／console.tx／permission.changed）。</p></div></div>
-      <div class="tb-toolbar">
-        <label class="tb-field"><span class="tb-field__label">DUT</span>
-          <select id="act-dut" class="tb-select"></select></label>
-        <label class="tb-check"><input id="act-auto" type="checkbox" checked>自動更新</label>
-      </div>
-      <div id="act-list" class="tb-list" data-empty="尚無時間線事件：換選 DUT，或讓 agent 執行幾個工具呼叫。"></div>
-    </section>
-
-    <!-- ================= Video ================= -->
-    <section id="video" hidden>
-      <div class="tb-page-head"><div><h2>Video（UVC 擷取）</h2><p class="tb-muted">Media Foundation MJPG 直通：影格即完整 JPEG，零 CPU 解碼。同時僅能開啟一個裝置；畫面請與 UART log 對照判讀。</p></div></div>
-      <div class="tb-toolbar">
-        <label class="tb-field"><span class="tb-field__label">裝置</span>
-          <select id="vid-device" class="tb-select"></select></label>
-        <label class="tb-field"><span class="tb-field__label">編碼</span>
-          <select id="vid-fourcc" class="tb-select" title="擷取編碼；MJPG 直通零解碼（建議）。串流中可直接換，自動重開套用"></select></label>
-        <label class="tb-field"><span class="tb-field__label">解析度</span>
-          <select id="vid-res" class="tb-select" title="解析度（依所選編碼）；自動＝1080p 以下最佳"></select></label>
-        <label class="tb-field"><span class="tb-field__label">fps</span>
-          <select id="vid-fps" class="tb-select" title="更新率（依所選編碼＋解析度）"></select></label>
-        <label class="tb-field" id="vid-quality-field" hidden><span class="tb-field__label">畫質</span>
-          <select id="vid-quality" class="tb-select" title="NV12 高畫質模式：擷取卡送未壓縮畫面，由這台電腦壓成 JPEG。數字越高越清楚，但 CPU 用量和串流大小也越大（擷取卡自己的 MJPG 約 75）">
-            <option value="85">85</option><option value="90">90</option><option value="92">92（預設）</option><option value="95">95</option><option value="98">98</option></select></label>
-        <button id="vid-refresh" class="tb-btn" type="button" title="重新列出擷取卡；裝置關閉時也會讀一次它的格式（會短暫開啟裝置）"><i data-tb-icon="refresh-cw"></i>重新讀取</button>
-        <button id="vid-open" class="tb-btn tb-btn--primary" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟</button>
-        <button id="vid-apply" class="tb-btn" type="button" disabled title="擷取中改了格式：按這裡才會套用（關閉後重新開啟一次）">套用格式</button>
-        <button id="vid-close" class="tb-btn" type="button" disabled>關閉</button>
-        <label class="tb-check"><input id="vid-live" type="checkbox" checked title="MJPEG 串流即時推送（預設）；取消改回每秒輪詢">即時串流</label>
-        <label class="tb-field"><span class="tb-field__label">顯示</span>
-          <select id="vid-view" class="tb-select" title="1:1＝一個影像像素對一個螢幕像素（已扣除 Windows 顯示縮放），最清楚；畫面比視窗大時可捲動">
-            <option value="fit">符合視窗</option><option value="1to1">1:1 原尺寸</option></select></label>
-        <button id="vid-fs" class="tb-btn" type="button" title="全螢幕時一律以 1:1 原尺寸顯示（最清楚）；離開後回到原本的顯示模式"><i data-tb-icon="maximize"></i>全螢幕</button>
-        <button id="vid-save" class="tb-btn" type="button"><i data-tb-icon="download"></i>另存影格</button>
-      </div>
-      <p id="vid-status" class="tb-muted tb-small"></p>
-      <div class="tb-toolbar ba-kvm" id="kvm-bar">
-        <label class="tb-field"><span class="tb-field__label">操作 DUT</span>
-          <select id="kvm-dut" class="tb-select" title="鍵盤滑鼠要送到哪台 DUT；需要 console_hid 權限（在 DUT 頁授權）"></select></label>
-        <span id="kvm-perm" class="tb-badge">—</span>
-        <span id="kvm-backend" class="tb-badge" title="fake＝模擬裝置：只記錄，不會真的送到測試機（CH9329 到貨後接上）">—</span>
-        <button id="kvm-toggle" class="tb-btn tb-btn--primary" type="button" title="開始後，在畫面上的滑鼠與鍵盤會送到測試機；結束或切到別的視窗會自動放開所有按鍵"><i data-tb-icon="monitor"></i>開始操作</button>
-        <span class="ba-kvm-keys" role="group" aria-label="瀏覽器攔截的按鍵">
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="ctrl_alt_del" disabled>Ctrl+Alt+Del</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="win" disabled>Win</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="alt_tab" disabled>Alt+Tab</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="alt_f4" disabled>Alt+F4</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="f11" disabled>F11</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="esc" disabled title="全螢幕時 Esc 會被瀏覽器拿去離開全螢幕（Chrome 可用鍵盤鎖定，長按 Esc 才離開）">Esc</button>
-          <button class="tb-btn tb-btn--sm" type="button" data-sp="prtsc" disabled>PrtSc</button>
-        </span>
-        <button id="kvm-release" class="tb-btn tb-btn--sm" type="button" disabled title="立刻放開所有按鍵與滑鼠鍵">全部放開</button>
-        <span id="kvm-state" class="tb-muted tb-small"></span>
-      </div>
-      <div class="tb-card tb-vid-card">
-        <div class="tb-vid-box" id="vid-box">
-          <img id="vid-img" class="tb-vid-img" alt="擷取畫面">
-          <div id="vid-empty" class="tb-empty"><strong>尚未擷取</strong><span id="vid-empty-hint" class="tb-muted">開啟裝置後這裡會顯示最新影格。</span></div>
+      <div class="tb-grid tb-grid--2 ba-mt">
+        <div class="tb-card">
+          <h2 class="tb-section-title"><i data-tb-icon="activity"></i>進行中的收集</h2>
+          <div class="tb-list" id="ov-captures"></div>
+        </div>
+        <div class="tb-card">
+          <h2 class="tb-section-title"><i data-tb-icon="history"></i>最近事件</h2>
+          <ol class="tb-timeline" id="ov-events"></ol>
         </div>
       </div>
-      <details class="tb-card tb-vid-details" id="kvm-receipts-box">
-        <summary class="tb-muted tb-small">模擬裝置收到的內容（最近 30 筆；含 CH9329 封包）</summary>
-        <pre id="kvm-receipts" class="ba-log ba-kvm-log" data-empty="開始操作後，送到模擬裝置的鍵盤／滑鼠報告會顯示在這裡。"></pre>
-      </details>
-      <details class="tb-card tb-vid-details">
-        <summary class="tb-muted tb-small">裝置原生格式</summary>
-        <div class="tb-table-wrap"><table class="tb-table">
-          <thead><tr><th>#</th><th>fourcc</th><th>解析度</th><th>fps</th><th></th></tr></thead>
-          <tbody id="vid-format-rows"></tbody>
-        </table></div>
-      </details>
     </section>
 
-    <!-- ================= 記憶（Operational Memory） ================= -->
-    <section id="memory" hidden>
-      <div class="tb-page-head"><div><h2>操作記憶（Operational Memory）</h2><p class="tb-muted">AI 累積的操作經驗與任務進度快照，重啟 daemon 不遺失。記憶內容是<strong>不可信的歷史資料</strong>：重用 procedure 前請先核對目前裝置與畫面。</p></div></div>
-      <p id="mem-status" class="tb-muted tb-small"></p>
-      <h2 class="section-title">專案（記憶以專案／平台家族為單位，§12.10）</h2>
-      <div class="tb-input-row">
-        <label class="tb-field"><span class="tb-field__label">目前專案</span>
-          <select id="mem-project" class="tb-select"></select></label>
-        <button id="mem-use" class="tb-btn" type="button"><i data-tb-icon="check"></i>切換</button>
-        <button id="mem-new" class="tb-btn" type="button"><i data-tb-icon="plus"></i>新專案</button>
-        <button id="mem-rename" class="tb-btn" type="button">改名／備註</button>
-        <button id="mem-export" class="tb-btn" type="button"><i data-tb-icon="download"></i>匯出封包</button>
-        <button id="mem-import" class="tb-btn" type="button"><i data-tb-icon="upload"></i>匯入封包…</button>
-        <input id="mem-import-file" type="file" accept=".zip,application/zip" class="tb-hidden">
+    <!-- ================= 工作台：畫面＋log＋Console ================= -->
+    <section class="ba-page ba-page--bench" id="bench" hidden>
+      <div class="ba-bench-bar tb-card">
+        <button class="tb-btn tb-btn--primary" id="vid-open" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟畫面</button>
+        <button class="tb-btn tb-btn--danger tb-hidden" id="vid-close" type="button"><i data-tb-icon="square"></i>關閉</button>
+        <span class="tb-chip ba-vstat" id="vid-chip"><span class="tb-dot" id="vid-chip-dot"></span><span id="vid-chip-text">未開啟</span></span>
+        <button class="tb-btn tb-btn--ghost" id="vid-settings" type="button" title="影像設定"><i data-tb-icon="sliders-horizontal"></i><span class="ba-lbl">影像設定</span></button>
+        <span class="ba-sep"></span>
+        <div class="tb-seg" role="group" aria-label="顯示大小">
+          <button class="tb-seg__btn" type="button" aria-pressed="true" data-view="fit" title="縮小到放得進視窗">符合視窗</button>
+          <button class="tb-seg__btn" type="button" aria-pressed="false" data-view="1to1" title="一個影像像素對一個螢幕像素（已扣掉 Windows 縮放），最清楚">1:1</button>
+        </div>
+        <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕（一律 1:1）" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
+        <button class="tb-btn tb-btn--icon" id="vid-save" type="button" title="另存目前的畫面" aria-label="另存畫面"><i data-tb-icon="camera"></i></button>
+        <span class="tb-spacer"></span>
+        <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
+        <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
       </div>
-      <p id="mem-project-note" class="tb-muted tb-small"></p>
-      <h2 class="section-title">進行中的任務 Checkpoint</h2>
-      <div id="mem-sessions" class="tb-list"></div>
-      <h2 class="section-title">記憶搜尋</h2>
-      <form id="mem-search-form" class="tb-input-row">
-        <input id="mem-query" class="tb-input tb-input--mono" placeholder="關鍵字（留空＝瀏覽最近紀錄），例如 0xC00D3704" size="32">
-        <label class="tb-check"><input id="mem-all" type="checkbox">含未驗證（candidate／observed）</label>
-        <button class="tb-btn" type="submit"><i data-tb-icon="search"></i>搜尋</button>
-      </form>
-      <div id="mem-results" class="tb-list tb-hidden ba-mt-8"></div>
+      <div class="ba-kvmbar tb-hidden" id="kvm-bar">
+        <span class="tb-dot tb-dot--busy"></span><strong>操作中</strong><span class="tb-muted tb-small" id="kvm-state"></span>
+        <span class="tb-badge tb-badge--warn tb-hidden" id="kvm-backend" title="模擬裝置只記錄，不會真的送到測試機（CH9329 接上後才會）">模擬裝置</span>
+        <span class="tb-spacer"></span>
+        <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button"><i data-tb-icon="keyboard"></i>特殊鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
+        <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵">全部放開</button>
+        <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
+      </div>
+      <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>
+      <div class="tb-split ba-split" id="bench-split">
+        <div class="tb-split__main ba-video-wrap">
+          <div class="ba-video" id="vid-box">
+            <img id="vid-img" class="ba-video__img tb-hidden" alt="擷取畫面">
+            <div class="ba-video__empty" id="vid-empty"><strong id="vid-empty-title">畫面未開啟</strong><span id="vid-empty-hint">按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。</span></div>
+          </div>
+        </div>
+        <div class="tb-resizer" aria-label="拖拉調整 log 面板寬度"></div>
+        <div class="tb-split__aside ba-aside" id="bench-aside">
+          <div class="ba-aside__head">
+            <div class="tb-seg tb-hidden" id="bench-src" role="group" aria-label="顯示哪條線">
+              <button class="tb-seg__btn" type="button" aria-pressed="true" data-src="log">UART log</button>
+              <button class="tb-seg__btn" type="button" aria-pressed="false" data-src="console">Console</button>
+            </div>
+            <strong id="bench-title">UART log</strong><span class="tb-muted tb-small tb-mono" id="bench-sub"></span>
+          </div>
+          <div id="bench-log" class="ba-log"></div>
+          <form class="ba-console" id="con-form" autocomplete="off">
+            <span class="ba-console__prompt tb-mono">&gt;</span>
+            <input class="tb-input tb-input--mono" id="con-text" placeholder="Console 輸入，Enter 送出">
+            <button class="tb-btn tb-btn--icon" id="con-opts" type="button" title="送出選項" aria-label="送出選項"><i data-tb-icon="ellipsis"></i></button>
+            <button class="tb-btn tb-btn--primary" id="con-send" type="submit"><i data-tb-icon="send"></i>送出</button>
+          </form>
+        </div>
+      </div>
     </section>
 
-    <!-- ================= 預留模組 ================= -->
-    <section id="reserved" hidden>
-      <div class="tb-page-head"><div><h2>預留模組</h2><p class="tb-muted">同一 MCP Server 的未來模組；未安裝時回報明確不可用狀態，不影響 UART／Video 功能。</p></div></div>
-      <div class="tb-grid">
-        <div class="tb-card ba-reserved-card"><strong>HID（CH9329／CH9329F）</strong><span class="tb-muted tb-small">M2b：鍵盤滑鼠注入。與 Console TX 共用授權層級。</span><span class="tb-badge">未安裝</span></div>
-        <div class="tb-card ba-reserved-card"><strong>OCR</strong><span class="tb-muted tb-small">M3：RapidOCR（本地 wheels，模型內嵌）。</span><span class="tb-badge">未安裝</span></div>
-        <div class="tb-card ba-reserved-card"><strong>Power／Flash</strong><span class="tb-muted tb-small">介面預留（power／flash 權限層級已就緒）。</span><span class="tb-badge">未安裝</span></div>
+    <!-- ================= 紀錄：UART log＋AI 活動 ================= -->
+    <section class="ba-page ba-page--fill" id="records" hidden>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">紀錄</h1><div class="tb-page-head__sub">收集過的 UART log 和 AI 做過的事。</div></div>
+        <div class="tb-tabs tb-tabs--line" id="rec-tabs"><button class="tb-tab" type="button" data-tab="rec-log">UART log</button><button class="tb-tab" type="button" data-tab="rec-ai">AI 活動</button></div></div>
+      <div id="rec-log" class="ba-fill">
+        <div class="tb-filterbar">
+          <select class="tb-select ba-w-auto" id="log-session" aria-label="收集紀錄"></select>
+          <span class="tb-filterbar__count" id="log-count"></span>
+          <form class="tb-filterbar__search ba-srv-search" id="log-search-form" title="在整份紀錄裡搜尋（不只畫面上這段）">
+            <i data-tb-icon="search"></i><input class="tb-input tb-input--mono" id="log-pattern" placeholder="整份搜尋，例如 ERROR|ASSERT" aria-label="在整份紀錄搜尋">
+          </form>
+          <span class="tb-spacer"></span>
+          <button class="tb-btn tb-hidden" id="log-live" type="button"><i data-tb-icon="arrow-down"></i>回到最新</button>
+          <button class="tb-btn" id="log-export" type="button"><i data-tb-icon="download"></i>匯出<i data-tb-icon="chevron-down" data-size="14"></i></button>
+          <button class="tb-btn tb-btn--icon" id="log-more" type="button" title="更多" aria-label="更多"><i data-tb-icon="ellipsis"></i></button>
+        </div>
+        <div class="tb-callout tb-hidden" id="log-banner"><i data-tb-icon="info"></i><div id="log-banner-text"></div></div>
+        <details class="tb-card ba-results tb-hidden" id="log-results" open><summary id="log-results-sum"></summary><div class="tb-list" id="log-results-list"></div></details>
+        <div id="hist-log" class="ba-log ba-log--big"></div>
+      </div>
+      <div id="rec-ai" class="ba-fill" hidden>
+        <div class="tb-filterbar">
+          <select class="tb-select ba-w-auto" id="act-dut" aria-label="看哪台的活動"></select>
+          <div class="tb-chips" id="act-chips">
+            <button class="tb-chip" type="button" data-value="tool">AI 工具呼叫</button>
+            <button class="tb-chip" type="button" data-value="capture">收集</button>
+            <button class="tb-chip" type="button" data-value="console">Console／鍵鼠</button>
+            <button class="tb-chip" type="button" data-value="perm">權限</button>
+          </div>
+          <span class="tb-spacer"></span>
+          <label class="tb-switch"><input type="checkbox" id="act-auto" checked>自動更新</label>
+        </div>
+        <div class="tb-card ba-scroll"><ol class="tb-timeline" id="act-list"></ol></div>
+      </div>
+    </section>
+
+    <!-- ================= 記憶 ================= -->
+    <section class="ba-page" id="memory" hidden>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">記憶</h1><div class="tb-page-head__sub">AI 在這個專案學到的事和進行中的任務。記憶是歷史資料，重用前要先核對目前的裝置與畫面。</div></div>
+        <div class="tb-row ba-head-actions"><select class="tb-select ba-w-auto" id="mem-project" aria-label="目前專案"></select>
+          <button class="tb-btn" id="mem-more" type="button"><i data-tb-icon="ellipsis"></i>管理</button></div></div>
+      <div class="tb-card ba-proj"><div class="ba-proj__note" id="mem-project-note"></div><div class="tb-muted tb-small" id="mem-status"></div></div>
+      <h2 class="tb-section-title"><i data-tb-icon="list-checks"></i>進行中的任務</h2>
+      <div class="tb-grid tb-grid--2" id="mem-sessions"></div>
+      <h2 class="tb-section-title"><i data-tb-icon="search"></i>搜尋記憶</h2>
+      <div class="tb-card tb-stack">
+        <form class="tb-filterbar" id="mem-search-form">
+          <div class="tb-filterbar__search"><i data-tb-icon="search"></i><input class="tb-input" id="mem-query" placeholder="關鍵字，留空＝看最近的" aria-label="搜尋記憶"></div>
+          <label class="tb-switch"><input type="checkbox" id="mem-all">含未驗證</label>
+          <button class="tb-btn" type="submit">搜尋</button>
+          <span class="tb-filterbar__count" id="mem-count"></span>
+        </form>
+        <span class="tb-field__hint">多個關鍵字用空白分開，全部都要符合。</span>
+        <div class="tb-list" id="mem-results"></div>
+      </div>
+      <input id="mem-import-file" type="file" accept=".zip,application/zip" class="tb-hidden">
+    </section>
+
+    <!-- ================= 設定 ================= -->
+    <section class="ba-page" id="settings" hidden>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">設定</h1><div class="tb-page-head__sub">測試機、序列埠、擷取卡與模組。</div></div></div>
+      <div class="tb-settings" id="settings-nav">
+        <nav class="tb-settings__nav">
+          <a class="tb-subnav__item" href="#set-sut"><i data-tb-icon="server"></i>測試機</a>
+          <a class="tb-subnav__item" href="#set-serial"><i data-tb-icon="cable"></i>序列埠</a>
+          <a class="tb-subnav__item" href="#set-video"><i data-tb-icon="monitor"></i>擷取卡</a>
+          <a class="tb-subnav__item" href="#set-modules"><i data-tb-icon="package"></i>模組狀態</a>
+          <a class="tb-subnav__item" href="#set-diag"><i data-tb-icon="gauge"></i>診斷</a>
+        </nav>
+        <div>
+          <section class="tb-settings__panel" id="set-sut">
+            <div class="tb-card tb-stack">
+              <div class="tb-row"><h2 class="tb-card__title">測試機</h2><span class="tb-spacer"></span><button class="tb-btn tb-btn--primary" id="sut-add" type="button"><i data-tb-icon="plus"></i>新增測試機</button></div>
+              <div class="tb-table-wrap"><table class="tb-table">
+                <thead><tr><th>名稱</th><th>接法</th><th>序列埠</th><th>狀態</th><th>AI 權限</th><th></th></tr></thead>
+                <tbody id="sut-rows"></tbody></table></div>
+              <div class="tb-callout"><i data-tb-icon="info"></i><div><b>只讀</b>：AI 只能看 log 和畫面。<b>可操作</b>：AI 也可以送 Console 指令和鍵盤滑鼠。權限只能在這台電腦上改。</div></div>
+            </div>
+          </section>
+          <section class="tb-settings__panel" id="set-serial" hidden>
+            <div class="tb-card tb-stack">
+              <div class="tb-row"><h2 class="tb-card__title">可用的序列埠</h2><span class="tb-spacer"></span><button class="tb-btn" id="port-refresh" type="button"><i data-tb-icon="refresh-cw"></i>重新整理</button></div>
+              <div class="tb-list" id="port-list"></div>
+              <span class="tb-field__hint">序列埠用穩定識別碼記住，重插後 COM 號變了也會自動認回，不用重新註冊。</span>
+            </div>
+          </section>
+          <section class="tb-settings__panel" id="set-video" hidden>
+            <div class="tb-card tb-stack">
+              <div class="tb-row"><h2 class="tb-card__title">擷取卡</h2><span class="tb-spacer"></span><button class="tb-btn" id="vid-settings-2" type="button"><i data-tb-icon="sliders-horizontal"></i>影像設定</button></div>
+              <dl class="tb-kv" id="vid-kv"></dl>
+              <label class="tb-switch"><input type="checkbox" id="vid-live" checked>即時串流（關掉改成每秒抓一張）</label>
+              <details><summary>擷取卡支援的格式</summary><div class="tb-table-wrap ba-mt-s"><table class="tb-table"><thead><tr><th>#</th><th>格式</th><th>解析度</th><th>fps</th><th></th></tr></thead><tbody id="vid-format-rows"></tbody></table></div></details>
+            </div>
+          </section>
+          <section class="tb-settings__panel" id="set-modules" hidden>
+            <div class="tb-card tb-stack"><h2 class="tb-card__title">模組狀態</h2>
+              <div class="tb-list">
+                <div class="tb-list__item"><i data-tb-icon="keyboard"></i><div class="tb-list__main"><div class="tb-list__title">鍵盤滑鼠（HID）</div><div class="tb-list__sub" id="mod-hid-sub">讀取中…</div></div><span class="tb-badge" id="mod-hid">—</span></div>
+                <div class="tb-list__item"><i data-tb-icon="scan-text"></i><div class="tb-list__main"><div class="tb-list__title">畫面文字辨識（OCR）</div><div class="tb-list__sub">還沒做</div></div><span class="tb-badge">未安裝</span></div>
+                <div class="tb-list__item"><i data-tb-icon="power"></i><div class="tb-list__main"><div class="tb-list__title">電源與燒錄</div><div class="tb-list__sub">需要額外硬體；權限層級已預留</div></div><span class="tb-badge">未安裝</span></div>
+              </div></div>
+          </section>
+          <section class="tb-settings__panel" id="set-diag" hidden>
+            <div class="tb-metrics">
+              <div class="tb-metric" id="d-mem"><span class="tb-metric__label">服務記憶體</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></div>
+              <div class="tb-metric" id="d-up"><span class="tb-metric__label">已執行</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></div>
+              <div class="tb-metric" id="d-port"><span class="tb-metric__label">服務位址</span><span class="tb-metric__value ba-metric-sm">—</span><span class="tb-metric__sub">只綁本機</span></div>
+            </div>
+            <div class="tb-card ba-mt"><h2 class="tb-card__title">模擬裝置收到的內容（最近 30 筆）</h2>
+              <pre class="ba-pre" id="kvm-receipts">開始操作後，送到模擬裝置的鍵盤／滑鼠報告會顯示在這裡。</pre></div>
+          </section>
+        </div>
       </div>
     </section>
   </main>
+</div>
+
+<!-- 影像設定 -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-video">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">影像設定</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="vid-device">擷取卡</label>
+      <div class="tb-input-row"><select class="tb-select" id="vid-device"></select>
+        <button class="tb-btn tb-btn--icon" id="vid-refresh" type="button" title="重新列出擷取卡；畫面關著時也會讀一次支援的格式（會短暫開啟裝置）" aria-label="重新讀取"><i data-tb-icon="refresh-cw"></i></button></div></div>
+    <div class="tb-grid tb-grid--2">
+      <div class="tb-field"><label class="tb-field__label" for="vid-fourcc">影像格式</label><select class="tb-select" id="vid-fourcc"></select></div>
+      <div class="tb-field"><label class="tb-field__label" for="vid-res">解析度</label><select class="tb-select" id="vid-res"></select></div>
+      <div class="tb-field"><label class="tb-field__label" for="vid-fps">fps</label><select class="tb-select" id="vid-fps"></select></div>
+      <div class="tb-field" id="vid-quality-field" hidden><label class="tb-field__label" for="vid-quality">畫質</label>
+        <select class="tb-select" id="vid-quality" title="這台電腦自己壓 JPEG：數字越高越清楚，CPU 和串流也越大（擷取卡自己的 MJPG 約 75）">
+          <option value="85">85</option><option value="90">90</option><option value="92">92（預設）</option><option value="95">95</option><option value="98">98</option></select></div>
+    </div>
+    <span class="tb-field__hint" id="vid-dlg-hint">MJPG 由擷取卡直接壓好，最省 CPU；NV12 由這台電腦壓 JPEG，比較清楚。</span>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="vid-apply">套用</button></footer>
+</dialog>
+
+<!-- 新增／編輯測試機 -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-sut">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title" id="sut-dlg-title">新增測試機</h2></header>
+  <form class="tb-dialog__content tb-stack" id="sut-form" autocomplete="off">
+    <div class="tb-grid tb-grid--2">
+      <div class="tb-field"><label class="tb-field__label" for="sut-id">代號</label><input class="tb-input tb-input--mono" id="sut-id" required placeholder="例如 sut-a"><span class="tb-field__hint">英數字與 . _ -，建立後不能改</span></div>
+      <div class="tb-field"><label class="tb-field__label" for="sut-name">顯示名稱</label><input class="tb-input" id="sut-name" placeholder="例如 SUT-A"></div>
+    </div>
+    <div class="tb-field"><label class="tb-field__label" for="sut-topology">接法</label>
+      <select class="tb-select" id="sut-topology">
+        <option value="log_only">只收 log（一條線，不能送指令）</option>
+        <option value="shared_uart">log 和 Console 同一條線</option>
+        <option value="separate_uart">log 和 Console 分開兩條線</option>
+      </select></div>
+    <div class="tb-grid tb-grid--2">
+      <div class="tb-field"><label class="tb-field__label" for="sut-log">log 序列埠</label><input class="tb-input tb-input--mono" id="sut-log" list="port-dl" required placeholder="COM5 或識別碼"></div>
+      <div class="tb-field tb-hidden" id="sut-console-field"><label class="tb-field__label" for="sut-console">Console 序列埠</label><input class="tb-input tb-input--mono" id="sut-console" list="port-dl" placeholder="COM7 或識別碼"></div>
+      <div class="tb-field"><label class="tb-field__label" for="sut-baud">鮑率</label><input class="tb-input" id="sut-baud" type="number" value="115200" min="300" max="4000000"></div>
+    </div>
+    <datalist id="port-dl"></datalist>
+    <div class="tb-field"><label class="tb-field__label" for="sut-note">備註</label><input class="tb-input" id="sut-note"></div>
+    <div class="tb-field__error" id="sut-err" hidden></div>
+  </form>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="sut-save">儲存</button></footer>
+</dialog>
+
+<!-- 新增／修改記憶專案 -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-project">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title" id="proj-dlg-title">新增專案</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="proj-id">代號</label><input class="tb-input tb-input--mono" id="proj-id" placeholder="例如 demo-board"><span class="tb-field__hint">英數字與 - _，1–64 字</span></div>
+    <div class="tb-field"><label class="tb-field__label" for="proj-name">顯示名稱</label><input class="tb-input" id="proj-name"></div>
+    <div class="tb-field"><label class="tb-field__label" for="proj-plat">涵蓋平台</label><input class="tb-input" id="proj-plat" placeholder="用逗號分開，可留空"></div>
+    <div class="tb-field__error" id="proj-err" hidden></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>儲存</button></footer>
+</dialog>
 </body>
 </html>

@@ -1,8 +1,9 @@
-// BIOS Automation Web UI（ui-kit 3.4.0，無框架）。所有資料走 daemon API。
+// BIOS Automation Web UI（ui-kit 4.0，無框架）。所有資料走 daemon API。
+// 5 個分頁：總覽／工作台（畫面＋log＋Console）／紀錄（UART log＋AI 活動）／記憶／設定。
+// 頁首的「目前 SUT」是全頁共用的：工作台的 log、Console、鍵鼠都送到這台。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const MAX_LINES = 5000;
 
 async function api(path, opts = {}) {
   const headers = { "X-Toolbox-Request": "1", ...(opts.headers || {}) };
@@ -18,1103 +19,785 @@ async function api(path, opts = {}) {
 }
 const get = (path) => api(path);
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+const enc = encodeURIComponent;
 
-function fmtTime(ms) {
+function pad(n, w = 2) { return String(n).padStart(w, "0"); }
+function fmtClock(ms) { if (!ms) return ""; const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function fmtLogTime(ms) {
   if (!ms) return "";
   const d = new Date(ms);
-  return d.toISOString().slice(11, 23);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
 }
+function fmtDate(ms) {
+  const d = new Date(ms), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  return diff === 0 ? "今天" : diff === 1 ? "昨天" : `${d.getMonth() + 1}/${d.getDate()}`;
+}
+function fmtStamp(ms) { return ms ? `${fmtDate(ms)} ${fmtClock(ms)}` : ""; }
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0; let v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v < 10 && i ? v.toFixed(1) : Math.round(v)} ${u[i]}`;
+}
+function fmtUptime(sec) {
+  sec = Math.floor(sec || 0);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h ? `${h} 小時 ${m} 分` : `${m} 分`;
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 function el(tag, cls, text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
   if (text !== undefined) node.textContent = text;
   return node;
 }
-function badge(text, kind) {
-  const b = el("span", "tb-badge" + (kind ? " tb-badge--" + kind : ""), text);
+function badge(text, kind) { return el("span", "tb-badge" + (kind ? " tb-badge--" + kind : ""), text); }
+function icon(name, size) {
+  const i = el("i"); i.dataset.tbIcon = name; if (size) i.dataset.size = String(size);
+  return i;
+}
+function btn(label, cls, fn, ic) {
+  const b = el("button", "tb-btn " + (cls || ""));
+  b.type = "button";
+  if (ic) b.append(icon(ic));
+  if (label) b.append(document.createTextNode(label));
+  if (fn) b.addEventListener("click", fn);
   return b;
 }
+function renderIcons(root) { if (window.TbIcons) TbIcons.render(root); }
+function toast(msg, kind, ttl) { if (window.tbToast) tbToast(msg, { kind: kind || "info", ttl }); }
+function fail(err) { toast(String(err.message || err), "danger"); }
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 無痕 */ } }
 
-/* ---------- hash routing ---------- */
-const SECTIONS = ["overview", "log", "console", "duts", "activity", "video", "memory", "reserved"];
+const PERM_LABEL = { readonly: "只讀", console_hid: "可操作", power: "可操作＋電源", flash: "可操作＋燒錄" };
+const TOPO_LABEL = { log_only: "只收 log", shared_uart: "同一條線", separate_uart: "分開兩條線" };
+const canOperate = (p) => !!p && p !== "readonly";
+const LOG_RULES = [
+  { re: /\b(ERROR|ERR|FAIL(?:ED|URE)?|ASSERT|PANIC|CRASH|EXCEPTION|BUG:)/i, cls: "err" },
+  { re: /\b(WARN(?:ING)?|DEPRECATED)\b/i, cls: "warn" },
+  { re: /\b(INFO|NOTICE)\b/, cls: "info" },
+];
+const fmtLine = (l) => `${fmtLogTime(l.t_ms)}  ${l.text}`;
+
+/* ---------- 共用狀態 ---------- */
+let duts = [];          // /api/duts
+let lastState = null;   // /api/state
+let sutId = lsGet("ba.sut") || "";
+let health = {};
+
+const curSut = () => duts.find((d) => d.dut_id === sutId) || null;
+const sutName = (d) => (d ? d.name || d.dut_id : "");
+const activeSession = (d, kind) => d && d.sessions ? d.sessions.find((s) => s.state === "active" && (!kind || s.kind === kind)) : null;
+function portLabel(p) { return p ? (p.current_device || p.device_hint || (p.configured_key ? "未接上" : "—")) : "—"; }
+function sutStatus(d) {
+  if (!d) return "";
+  if (activeSession(d)) return "ok";
+  if (d.ports && d.ports.log && d.ports.log.present === false) return "danger";
+  return "warn";
+}
+
+/* =====================================================================
+ * 分頁（hash：#overview #bench #records #memory #settings；舊網址自動導向）
+ * ===================================================================== */
+const PAGES = ["overview", "bench", "records", "memory", "settings"];
+const LEGACY = { log: ["records", "rec-log"], activity: ["records", "rec-ai"], console: ["bench"], video: ["bench"],
+                 duts: ["settings", "set-sut"], reserved: ["settings", "set-modules"] };
+let curPage = null;
+let recTabs = null, setNav = null;
+
 function route() {
-  let name = location.hash.replace("#", "") || "overview";
-  if (!SECTIONS.includes(name)) name = "overview";  // 打錯連結不再白屏（如 #dut ≠ #duts）
-  for (const s of SECTIONS) $(s).hidden = s !== name;
-  // Active tab via aria-current (ui-kit has no .tb-tab--active rule).
-  document.querySelectorAll(".tb-tab").forEach((a) => {
-    if (a.getAttribute("href") === "#" + name) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
+  let name = location.hash.replace("#", "") || lsGet("ba.page") || "overview";
+  if (LEGACY[name]) {
+    const [page, sub] = LEGACY[name];
+    history.replaceState(null, "", "#" + page);
+    name = page;
+    if (sub && sub.startsWith("rec-") && recTabs) recTabs.select(sub);
+    if (sub && sub.startsWith("set-") && setNav) setNav.select(sub);
+  }
+  if (!PAGES.includes(name)) name = "overview";
+  const prev = curPage;
+  curPage = name;
+  lsSet("ba.page", name);
+  for (const p of PAGES) $(p).hidden = p !== name;
+  document.querySelectorAll("#page-tabs .tb-tab").forEach((a) => {
+    const on = a.dataset.page === name;
+    a.setAttribute("aria-selected", on ? "true" : "false");
+    a.classList.toggle("is-active", on);
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  if (name === "duts") refreshDuts();
-  if (name === "activity") refreshActivity(true);
-  if (name === "video") videoEnter(); else videoLeave();
-  if (name === "memory") memRefresh();
+  if (prev === "bench" && name !== "bench") benchLeave();
+  if (prev === "records" && name !== "records") hist.stop();
+  if (name === "overview") renderOverview();
+  if (name === "bench" && prev !== "bench") benchEnter();
+  if (name === "records") recordsEnter();
+  if (name === "memory") memRefresh(true);
+  if (name === "settings") settingsEnter();
 }
 window.addEventListener("hashchange", route);
 
-// 必須在 boot 的 route() 之前宣告：videoEnter/videoLeave 會存取它，
-// let 的 TDZ 會讓第一次 route() 拋 ReferenceError 並中斷整個頂層啟動。
-let vidTimer = null;
-let vidStreamAttached = false;  // <img> 目前是否掛在 /api/video/stream 上
-let vidOpenInFlight = false;    // 同時只讓一個 open/close 自動流程在跑
-let vidFmtRows = [];            // /api/video/formats 的原生格式列（三個下拉的資料源）
+function go(page, opts = {}) {
+  if (opts.sut && opts.sut !== sutId) setSut(opts.sut);
+  if (opts.set && setNav) setNav.select(opts.set);
+  if (opts.rec && recTabs) recTabs.select(opts.rec);
+  if (location.hash === "#" + page) route(); else location.hash = "#" + page;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-go]");
+  if (!t) return;
+  e.preventDefault();
+  go(t.dataset.go, { set: t.dataset.set, rec: t.dataset.rec });
+});
 
-/* ---------- theme ---------- */
+/* ---------- 深淺色 ---------- */
+function syncThemeIcon() {
+  const cur = window.TbTheme && TbTheme.get();
+  const b = $("theme-toggle");
+  if (!cur || !window.TbIcons) return;
+  b.innerHTML = TbIcons.svg(cur.resolved === "dark" ? "sun" : "moon");
+}
 $("theme-toggle").addEventListener("click", () => {
   const cur = window.TbTheme && TbTheme.get();
   if (cur) TbTheme.set(cur.resolved === "dark" ? "light" : "dark");
+  syncThemeIcon();
 });
+document.addEventListener("tb-theme-change", syncThemeIcon);
 
-/* ---------- overview / service poll ---------- */
-async function pollState() {
-  try {
-    const st = await get("/api/state");
-    $("svc-state").textContent = "運作中";
-    $("svc-state").className = "tb-badge tb-badge--ok";
-    $("dot-service").className = "tb-dot tb-dot--ok";
-    $("ov-service").textContent = "ok";
-    $("ov-captures").textContent = st.captures.filter((c) => c.state === "running" || c.state === "reconnecting").length;
-    $("ov-tasks").textContent = st.service.running_tasks;
-    const list = $("ov-capture-list");
-    list.replaceChildren();
-    for (const c of st.captures) {
-      if (c.state === "stopped" || c.state === "error") continue;
-      const row = el("div", "tb-row");
-      row.append(badge(c.state, c.state === "running" ? "ok" : "warn"),
-                 el("strong", "", c.dut_id),
-                 el("span", "tb-muted tb-small", `${c.session_id} · ${c.bytes_captured} bytes · chunks ${c.chunks} · gaps ${c.gaps} · tx ${c.tx_bytes}`));
-      const stop = el("button", "tb-btn tb-btn--sm", "停止");
-      stop.addEventListener("click", async () => { await post("/api/captures/stop", { session_id: c.session_id }); });
-      row.append(el("span", "tb-spacer"), stop);
-      list.append(row);
-    }
-    // One /api/duts call per poll; the selectors below reuse this result.
-    const duts = await get("/api/duts");
-    $("ov-duts").textContent = duts.length;
-    await refreshOverviewEvents(duts);
-    fillSessionSelect();
-    fillConsoleDutSelect(duts);
-    fillActivityDutSelect(duts);
-    fillKvmDutSelect(duts);
-  } catch (err) {
-    $("svc-state").textContent = "無法連線";
-    $("svc-state").className = "tb-badge tb-badge--danger";
-    $("dot-service").className = "tb-dot tb-dot--danger";
+/* =====================================================================
+ * 目前 SUT（頁首）
+ * ===================================================================== */
+function fillCtx() {
+  const sel = $("ctx");
+  if (document.activeElement === sel) return;  // 使用者正在選，不要重畫
+  if (!duts.length) {
+    sel.replaceChildren(el("option", "", "還沒有測試機"));
+    sel.options[0].value = "";
+    $("ctx-dot").className = "tb-dot";
+    if (sutId) setSut("");
+    return;
   }
+  if (!duts.some((d) => d.dut_id === sutId)) setSut(duts[0].dut_id, true);
+  sel.replaceChildren(...duts.map((d) => {
+    const o = el("option", "", `${sutName(d)}（${portLabel(d.ports.log)}${activeSession(d) ? "" : "，未收集"}）`);
+    o.value = d.dut_id;
+    return o;
+  }));
+  sel.value = sutId;
+  const st = sutStatus(curSut());
+  $("ctx-dot").className = "tb-dot" + (st ? " tb-dot--" + st : "");
+}
+$("ctx").addEventListener("change", () => setSut($("ctx").value));
+
+function setSut(id, quiet) {
+  if (id === sutId) return;
+  if (kvmActive) kvmStop("sut_changed");
+  sutId = id || "";
+  lsSet("ba.sut", sutId || null);
+  conTarget = null;
+  if (!quiet) fillCtx();
+  if (curPage === "bench") { benchSync(true); refreshConsoleTarget(); }
+  if (curPage === "overview") renderOverview();
+  const act = $("act-dut");
+  if (act && sutId && [...act.options].some((o) => o.value === sutId)) { act.value = sutId; if (curPage === "records") refreshActivity(true); }
 }
 
-async function refreshOverviewEvents(duts) {
+/* =====================================================================
+ * 輪詢：服務狀態、測試機
+ * ===================================================================== */
+async function pollState() {
+  try {
+    lastState = await get("/api/state");
+    duts = await get("/api/duts");
+    $("svc-dot").className = "tb-dot tb-dot--ok";
+    $("svc-text").textContent = "服務正常";
+    $("svc").title = `背景服務 ${location.host}`;
+  } catch (err) {
+    $("svc-dot").className = "tb-dot tb-dot--danger";
+    $("svc-text").textContent = "連不到服務";
+    $("svc").title = String(err.message || err);
+    return;
+  }
+  fillCtx();
+  fillActivityDutSelect();
+  if (curPage === "overview") renderOverview();
+  if (curPage === "bench") { benchSync(false); updateConsoleUi(); }
+  if (curPage === "settings") renderSutTable(false);
+}
+
+/* =====================================================================
+ * 總覽
+ * ===================================================================== */
+let ovEventsAt = 0;
+function renderOverview() {
+  const st = lastState;
+  if (!st) return;
+  const caps = st.captures.filter((c) => c.state === "running" || c.state === "reconnecting");
+  const names = [...new Set(caps.map((c) => sutName(duts.find((d) => d.dut_id === c.dut_id)) || c.dut_id))];
+  const video = st.service.video_opened;
+  $("ov-sub").textContent = (names.length ? `${names.join("、")} 正在收集 UART log` : "目前沒有在收集 UART log")
+    + (video ? "，擷取畫面已開啟。" : "。");
+
+  // 開始使用（全部完成或按過「先隱藏」就不顯示）
+  const steps = [
+    { title: "註冊測試機", done: duts.length > 0, desc: duts.length ? `${duts.map(sutName).join("、")} 已註冊` : "接上序列埠後到設定新增", go: ["settings", "set-sut"], act: "到設定新增" },
+    { title: "收集 UART log", done: caps.length > 0, desc: caps.length ? names.join("、") : "在設定 › 測試機按「開始收集」", go: ["settings", "set-sut"], act: "去開始收集" },
+    { title: "開啟擷取畫面", done: !!video || lsGet("ba.vidEverOpened") === "1", desc: video ? "擷取卡已開啟" : "工作台按「開啟畫面」", go: ["bench"], act: "打開工作台" },
+    { title: "給 AI 權限", done: duts.some((d) => canOperate(d.effective_permission)), desc: "讓 AI 能送 Console 指令和鍵鼠", go: ["settings", "set-sut"], act: "到設定調整" },
+  ];
+  const doneN = steps.filter((s) => s.done).length;
+  const showGuide = doneN < steps.length && lsGet("ba.guideHidden") !== "1";
+  $("guide").hidden = !showGuide;
+  if (showGuide) {
+    $("guide-count").textContent = `${doneN}／${steps.length} 完成`;
+    const firstTodo = steps.findIndex((s) => !s.done);
+    $("guide-steps").replaceChildren(...steps.map((s, i) => {
+      const li = el("li", "tb-step" + (s.done ? " is-done" : i === firstTodo ? " is-current" : ""));
+      const box = el("div");
+      box.append(el("div", "tb-step__title", s.title));
+      const desc = el("div", "tb-step__desc");
+      if (!s.done && i === firstTodo) {
+        const a = el("a", "", s.act + " →"); a.href = "#" + s.go[0];
+        a.dataset.go = s.go[0]; if (s.go[1]) a.dataset.set = s.go[1];
+        desc.append(a);
+      } else desc.textContent = s.desc;
+      box.append(desc); li.append(box);
+      return li;
+    }));
+  }
+
+  const setMetric = (id, value, sub, kind) => {
+    const m = $(id);
+    m.className = "tb-metric" + (kind ? " tb-metric--" + kind : "");
+    m.querySelector(".tb-metric__value").textContent = value;
+    m.querySelector(".tb-metric__sub").textContent = sub;
+  };
+  setMetric("m-cap", caps.length, names.join("、") || "沒有在收集", caps.length ? "ok" : "");
+  const offline = duts.filter((d) => d.ports.log && d.ports.log.present === false).length;
+  setMetric("m-sut", duts.length, duts.length ? (offline ? `${offline} 台找不到序列埠` : "序列埠都接得上") : "還沒有註冊", offline ? "warn" : "");
+  setMetric("m-video", video ? "開啟中" : "關閉", video ? "到工作台看畫面" : "到工作台開啟", video ? "ok" : "");
+  const tasks = (st.tasks || []).filter((t) => t.state === "running");
+  setMetric("m-task", tasks.length, "等 log 出現特定內容", tasks.length ? "accent" : "");
+
+  const list = $("ov-captures");
+  const rows = st.captures.filter((c) => c.state !== "stopped" && c.state !== "error");
+  if (!rows.length) list.replaceChildren(el("div", "ba-empty", "目前沒有進行中的收集。到 設定 › 測試機 按「開始收集」。"));
+  else list.replaceChildren(...rows.map((c) => {
+    const d = duts.find((x) => x.dut_id === c.dut_id);
+    const sess = d && d.sessions.find((s) => s.session_id === c.session_id);
+    const item = el("div", "tb-list__item");
+    item.append(el("span", "tb-dot tb-dot--" + (c.state === "running" ? "ok" : "warn")));
+    const main = el("div", "tb-list__main");
+    main.append(el("div", "tb-list__title", `${sutName(d) || c.dut_id} · ${sess && sess.kind === "console" ? "Console" : "UART log"}${c.state === "running" ? "" : "（重新連線中）"}`));
+    main.append(el("div", "tb-list__sub tb-mono", `${sess ? sess.port.device : ""} · ${fmtBytes(c.bytes_captured)}` + (c.gaps ? ` · 中斷 ${c.gaps} 次` : "") + (c.tx_count ? ` · 送出 ${c.tx_count} 次` : "")));
+    item.append(main,
+      btn("打開工作台", "tb-btn--sm", () => go("bench", { sut: c.dut_id })),
+      btn("停止", "tb-btn--sm tb-btn--danger", () => stopCapture(c.session_id, sutName(d) || c.dut_id)));
+    return item;
+  }));
+  renderIcons(list);
+
+  if (Date.now() - ovEventsAt > 4000) { ovEventsAt = Date.now(); refreshOverviewEvents(); }
+}
+
+async function stopCapture(sessionId, name) {
+  const ok = await tbConfirm({ title: "停止收集？", message: `${name} 的 UART log 會停止收集，已收到的內容會保留。`, accept: "停止", danger: true });
+  if (!ok) return;
+  try { await post("/api/captures/stop", { session_id: sessionId }); toast("已停止收集", "ok"); pollState(); } catch (err) { fail(err); }
+}
+
+async function refreshOverviewEvents() {
   const targets = [...duts.map((d) => d.dut_id), "mcp"].slice(0, 6);
   const all = [];
   for (const d of targets) {
     try {
-      const ev = await get(`/api/events?dut_id=${encodeURIComponent(d)}&limit=8&tail=1`);
+      const ev = await get(`/api/events?dut_id=${enc(d)}&limit=8&tail=1`);
       for (const e of ev.events) all.push({ ...e, dut_id: d });
     } catch { /* dut may vanish mid-poll */ }
   }
-  all.sort((a, b) => (a.t || 0) - (b.t || 0));  // storage event key is "t" (ms)
-  const list = $("ov-events");
-  list.replaceChildren();
-  for (const e of all.slice(-12).reverse()) list.append(eventRow(e));
+  all.sort((a, b) => (b.t || 0) - (a.t || 0));
+  renderTimeline($("ov-events"), all.slice(0, 10), "還沒有事件。");
 }
 
-function eventRow(e) {
-  const row = el("div", "ba-event");
-  const kind = e.type.includes("error") ? "danger" : e.type.includes("gap") ? "warn"
-    : e.type === "mcp.tool_call" ? "accent" : "";
-  row.append(el("span", "ba-event__t", fmtTime(e.t)), badge(e.type, kind || undefined));
-  if (e.data) {
-    const keys = ["dut_id", "tool", "outcome", "session_id", "level", "kind", "bytes", "message"];
-    const parts = keys.filter((k) => e.data[k] !== undefined).map((k) => `${k}=${String(e.data[k]).slice(0, 60)}`);
-    if (parts.length) row.append(el("span", "ba-event__d", parts.join("  ")));
-  }
-  return row;
+/* ---------- 事件 → 時間線 ---------- */
+function eventCategory(type) {
+  if (type === "mcp.tool_call") return "tool";
+  if (type.startsWith("capture.")) return "capture";
+  if (type.startsWith("console.") || type.startsWith("kvm.") || type.startsWith("hid.")) return "console";
+  if (type.startsWith("permission.")) return "perm";
+  return "other";
 }
-
-/* ---------- log view ---------- */
-const LEVEL_RX = [
-  [/\b(ERROR|ERR|FAIL|FAILED|ASSERT|PANIC|CRASH|BUG:)\b/, "ba-lv-error"],
-  [/\b(WARN|WARNING|DEPRECATED)\b/, "ba-lv-warn"],
-  [/\b(INFO|NOTICE)\b/, "ba-lv-info"],
-];
-
-const logView = { session: null, cursor: 0, follow: false, rangeMode: false, banner: null, lineNo: 0 };
-
-// n: display line number; textNodes: optional child nodes for the text span
-// (e.g. search-highlighted segments) instead of the plain line text.
-function logLineNode(line, n, textNodes) {
-  const row = el("div", "ba-log__row");
-  row.append(el("span", "ba-log__n", String(n ?? "")),
-             el("span", "ba-log__ts", fmtTime(line.t_ms)));
-  const text = el("span", "ba-log__text");
-  if (textNodes) textNodes.forEach((n) => text.append(n));
-  else text.append(document.createTextNode(line.text));
-  for (const [rx, cls] of LEVEL_RX) if (rx.test(line.text)) { row.classList.add(cls); break; }
-  row.append(text);
-  return row;
+function eventView(e) {
+  const d = e.data || {};
+  const who = sutName(duts.find((x) => x.dut_id === e.dut_id)) || (e.dut_id === "mcp" ? "" : e.dut_id || "");
+  const T = {
+    "mcp.tool_call": [`AI 呼叫 ${d.tool || "工具"}`, d.outcome && d.outcome !== "ok" ? "danger" : "accent"],
+    "capture.started": ["開始收集", "ok"], "capture.stopped": ["停止收集", ""], "capture.port_open": ["序列埠已開啟", "ok"],
+    "capture.gap": ["log 中斷了一段", "warn"], "capture.reconnect_wait": ["序列埠斷線，等它接回來", "warn"],
+    "capture.interrupted": ["收集被中斷", "warn"], "capture.error": ["收集出錯", "danger"],
+    "console.tx": ["送出 Console 指令", "accent"], "permission.changed": [`權限改成「${PERM_LABEL[d.level] || d.level}」`, ""],
+    "kvm.start": ["開始操作鍵鼠", "accent"], "kvm.stop": ["結束操作鍵鼠", ""], "kvm.special": [`送出特殊鍵 ${d.name || ""}`, "accent"],
+    "kvm.auto_release": ["自動放開所有按鍵", "warn"], "hid.key": [`AI 按鍵 ${d.key || d.keys || ""}`, "accent"],
+    "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
+    "dut.registered": ["新增測試機", "ok"], "dut.updated": ["修改測試機", ""], "dut.removed": ["移除測試機", "warn"],
+  };
+  const [title, kind] = T[e.type] || [e.type, e.type.includes("error") ? "danger" : ""];
+  const bits = [who, d.outcome && d.outcome !== "ok" ? `結果：${d.outcome}` : "", d.message ? String(d.message).slice(0, 80) : ""].filter(Boolean);
+  return { title, kind, sub: bits.join(" · ") };
 }
-
-function fillSessionSelect() {
-  const sel = $("log-session");
-  get("/api/sessions").then((rows) => {
-    const active = rows.filter((r) => r.state === "active").slice(0, 50);
-    const current = sel.value;
-    sel.replaceChildren(...active.map((r) => {
-      const o = el("option", "", `${r.dut_id} · ${r.name} · ${r.session_id}`);
-      o.value = r.session_id;
-      return o;
-    }));
-    if (current && active.some((r) => r.session_id === current)) sel.value = current;
-    else if (!active.length && logView.session) sel.append(el("option", "", ""));
-  }).catch(() => {});
-}
-
-function trimLogView() {
-  const view = $("log-view");
-  while (view.childElementCount > MAX_LINES) view.firstElementChild.remove();
-}
-
-async function logFollowTick() {
-  if (!logView.follow || !logView.session || logView.rangeMode) return;
-  try {
-    const res = await get(`/api/log/tail?session_id=${encodeURIComponent(logView.session)}&max_bytes=32768&cursor=${logView.cursor}`);
-    if (res.lines.length) {
-      const view = $("log-view");
-      for (const line of res.lines) view.append(logLineNode(line, ++logView.lineNo));
-      trimLogView();
-      if ($("log-autoscroll").checked) view.scrollTop = view.scrollHeight;
+function renderTimeline(ol, events, emptyText) {
+  if (!events.length) { ol.replaceChildren(el("li", "ba-empty", emptyText)); return; }
+  const out = [];
+  let group = null;
+  for (const e of events) {
+    const g = fmtDate(e.t || 0);
+    if (g !== group) { group = g; out.push(el("li", "tb-timeline__group", g)); }
+    const v = eventView(e);
+    const li = el("li", "tb-timeline__item" + (v.kind ? " tb-timeline__item--" + v.kind : ""));
+    li.append(el("span", "tb-timeline__time", fmtClock(e.t)), el("span", "tb-timeline__dot"));
+    const box = el("div");
+    box.append(el("div", "tb-timeline__title", v.title));
+    if (v.sub) box.append(el("div", "tb-timeline__sub", v.sub));
+    if (e.data && Object.keys(e.data).length) {
+      const det = el("details");
+      det.append(el("summary", "", "原始事件"), el("pre", "", `${e.type} ${JSON.stringify(e.data)}`.slice(0, 2000)));
+      box.append(det);
     }
-    logView.cursor = res.cursor;
-    $("log-status").textContent = `總 ${res.total} bytes · 游標 ${logView.cursor}` +
-      (res.dropped ? ` · 跳過 ${res.dropped} bytes` : "") + (res.gaps.length ? ` · gaps ${res.gaps.length}` : "");
-  } catch (err) { $("log-status").textContent = String(err); }
-}
-
-$("log-session").addEventListener("change", (e) => {
-  logView.session = e.target.value || null;
-  logView.cursor = 0;
-  logView.lineNo = 0;
-  logView.rangeMode = false;
-  $("log-view").replaceChildren();
-  $("log-results").classList.add("tb-hidden");
-  showBanner(null);
-});
-
-function showBanner(text, kind) {
-  const b = $("log-banner");
-  if (!text) { b.classList.add("tb-hidden"); return; }
-  b.className = "tb-badge " + (kind || "tb-badge--accent");
-  b.textContent = text;
-}
-
-$("log-follow").addEventListener("click", async () => {
-  if (!logView.session) { showBanner("請先選擇 session", "tb-badge--warn"); return; }
-  if (logView.rangeMode) {  // back to live tail
-    logView.rangeMode = false;
-    $("log-view").replaceChildren();
-    logView.cursor = 0;
-    showBanner(null);
+    li.append(box);
+    out.push(li);
   }
-  if (!logView.follow) {
-    // Jump straight to the end so follow only shows new data from now on.
-    const res = await get(`/api/log/tail?session_id=${encodeURIComponent(logView.session)}&max_bytes=32768`);
-    $("log-view").replaceChildren(...res.lines.map((l, i) => logLineNode(l, i + 1)));
-    logView.lineNo = res.lines.length;
-    logView.cursor = res.cursor;
-    logView.follow = true;
-    $("log-follow").innerHTML = '<i data-tb-icon="pause"></i>暫停跟隨';
-  } else {
-    logView.follow = false;
-    $("log-follow").innerHTML = '<i data-tb-icon="play"></i>跟隨最新';
+  ol.replaceChildren(...out);
+}
+
+/* =====================================================================
+ * 工作台：log 面板＋Console
+ * ===================================================================== */
+let benchSrc = "log";       // log | console（只有「分開兩條線」才有 console）
+let liveSid = null;         // 目前面板在看的 session
+let conTarget = null;       // /api/console/target
+let conOpts = { hex: false, newline: lsGet("ba.conNewline") !== "0" };
+
+const live = tbLogView("#bench-log", {
+  key: "ba.live", interval: 1000, rules: LOG_RULES, lineNumbers: false, autoStart: false,
+  emptyText: "這台還沒有在收集 UART log。",
+  fetch: async (cursor) => {
+    if (!liveSid) return { lines: [], status: "" };
+    const res = await get(`/api/log/tail?session_id=${enc(liveSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
+    return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: res.dropped ? `跳過 ${fmtBytes(res.dropped)}` : "" };
+  },
+});
+
+function benchWantedSid() {
+  const d = curSut();
+  if (!d) return null;
+  if (benchSrc === "console" && d.topology === "separate_uart") {
+    const s = activeSession(d, "console");
+    return s ? s.session_id : null;
   }
-});
-
-$("log-search-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (!logView.session) { showBanner("請先選擇 session", "tb-badge--warn"); return; }
-  const pattern = $("log-pattern").value;
-  try {
-    const res = await get(`/api/log/search?session_id=${encodeURIComponent(logView.session)}` +
-                          `&pattern=${encodeURIComponent(pattern)}&max_matches=100`);
-    const box = $("log-results");
-    box.classList.remove("tb-hidden");
-    box.replaceChildren(el("p", "tb-small tb-muted",
-      `搜尋「${pattern}」：${res.match_count} 筆（游標 ${res.cursor}/${res.total}）` + (res.has_more ? "，尚有後續可用 from_cursor 續查" : "")));
-    for (const m of res.matches.slice(0, 50)) {
-      const row = el("div", "ba-event");
-      row.append(el("span", "ba-event__t", fmtTime(m.t_ms)),
-                 el("code", "", m.text.slice(0, 300)));
-      const jump = el("button", "tb-btn tb-btn--sm", "附近內容");
-      jump.addEventListener("click", () => viewAround(m.goffset, pattern));
-      row.append(el("span", "tb-spacer"), jump);
-      box.append(row);
-    }
-  } catch (err) { showBanner(String(err), "tb-badge--danger"); }
-});
-
-async function viewAround(goffset, pattern) {
-  let rx;
-  try {
-    rx = new RegExp(pattern, "gi");  // Python-side patterns may be invalid in JS: validate before clearing the view
-  } catch (err) { showBanner(String(err), "tb-badge--danger"); return; }
-  logView.follow = false;
-  logView.rangeMode = true;
-  const start = Math.max(0, goffset - 4096);
-  const res = await get(`/api/log/range?session_id=${encodeURIComponent(logView.session)}&start=${start}&length=32768`);
-  const view = $("log-view");
-  const rows = res.lines.map((line, i) => {
-    const nodes = [];
-    let last = 0;
-    rx.lastIndex = 0;
-    let m;
-    while ((m = rx.exec(line.text)) !== null) {
-      nodes.push(document.createTextNode(line.text.slice(last, m.index)));
-      nodes.push(el("mark", "ba-match", m[0]));
-      last = m.index + m[0].length;
-      if (m[0].length === 0) rx.lastIndex++;
-    }
-    nodes.push(document.createTextNode(line.text.slice(last)));
-    return logLineNode(line, i + 1, nodes);
-  });
-  view.replaceChildren(...rows);
-  logView.lineNo = rows.length;
-  showBanner(`檢視 offset ${start} 起的 ${res.lines.length} 行（點「跟隨最新」回即時）`);
-  const el2 = view.querySelector(".ba-match");
-  if (el2) el2.scrollIntoView({ block: "center" });
+  const s = activeSession(d, "log") || activeSession(d);
+  return s ? s.session_id : null;
 }
-
-$("log-verify").addEventListener("click", async () => {
-  if (!logView.session) return;
-  try {
-    const res = await get(`/api/log/verify?session_id=${encodeURIComponent(logView.session)}`);
-    showBanner(res.ok ? `完整性檢查通過（${res.chunks_checked} chunks）`
-                      : `完整性問題 ${res.problems.length} 筆：${JSON.stringify(res.problems.slice(0, 3))}`,
-               res.ok ? "tb-badge--ok" : "tb-badge--danger");
-  } catch (err) { showBanner(String(err), "tb-badge--danger"); }
-});
-
-async function exportLog(fmt) {
-  if (!logView.session) return;
-  try {
-    const res = await post("/api/log/export", { session_id: logView.session, fmt });
-    showBanner(`已匯出 ${res.path}（sha256 ${res.sha256.slice(0, 12)}…）` +
-               ` — 下載：/api/exports/${encodeURIComponent(res.path.split(/[\\/]/).pop())}`);
-  } catch (err) { showBanner(String(err), "tb-badge--danger"); }
+function benchSync(force) {
+  const d = curSut();
+  const sep = d && d.topology === "separate_uart";
+  $("bench-src").classList.toggle("tb-hidden", !sep);
+  if (!sep) benchSrc = "log";
+  $("bench-title").classList.toggle("tb-hidden", !!sep);
+  const sid = benchWantedSid();
+  const sess = d && d.sessions.find((s) => s.session_id === sid);
+  $("bench-sub").textContent = d ? `${sutName(d)} · ${sess ? sess.port.device : "沒有在收集"}` : "還沒有測試機";
+  let capBtn = $("bench-cap");
+  if (d && !sid) {
+    if (!capBtn) {
+      capBtn = btn("開始收集", "tb-btn--sm tb-btn--primary", () => startCapture(sutId, benchSrc === "console" ? "console" : "log"), "play");
+      capBtn.id = "bench-cap";
+      $("bench-sub").after(capBtn);
+      renderIcons(capBtn);
+    }
+  } else if (capBtn) capBtn.remove();
+  if (force || sid !== liveSid) {
+    live.stop(); live.clear();
+    liveSid = sid;
+    if (sid && curPage === "bench") live.start();
+  }
 }
-$("log-export-txt").addEventListener("click", () => exportLog("txt"));
-$("log-export-json").addEventListener("click", () => exportLog("json"));
+document.querySelectorAll("#bench-src [data-src]").forEach((b) => b.addEventListener("click", () => {
+  benchSrc = b.dataset.src;
+  document.querySelectorAll("#bench-src [data-src]").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+  benchSync(true);
+}));
 
-/* ---------- console ---------- */
-const conView = { session: null, cursor: 0, follow: false, lineNo: 0 };
-
-function fillConsoleDutSelect(duts) {
-  const sel = $("con-dut");
-  const rows = duts || [];
-  const usable = rows.filter((d) => d.topology !== "log_only");
-  const current = sel.value;
-  sel.replaceChildren(...usable.map((d) => {
-    const o = el("option", "", `${d.dut_id}（${d.topology}）`);
-    o.value = d.dut_id;
-    return o;
-  }));
-  if (current && usable.some((d) => d.dut_id === current)) sel.value = current;
-  if (usable.length) refreshConsoleTarget().catch(() => {});
+async function startCapture(dutId, kind) {
+  try { await post("/api/captures/start", { dut_id: dutId, kind }); toast("開始收集", "ok"); await pollState(); } catch (err) { fail(err); }
 }
 
 async function refreshConsoleTarget() {
-  const dut = $("con-dut").value;
-  if (!dut) return;
-  const t = await get(`/api/console/target?dut_id=${encodeURIComponent(dut)}`);
-  const perm = $("con-perm");
-  perm.textContent = "權限：" + t.permission;
-  perm.className = "tb-badge" + (t.permission === "readonly" ? "" : " tb-badge--ok");
-  $("con-wire").textContent = `通道：${t.channel_kind} · ${t.connected ? "已連線（session " + t.session_id + "）" : "未開始收集"}`;
-  if (conView.session !== t.session_id) {  // keep the follow cursor while the session is unchanged
-    conView.session = t.session_id;
-    conView.cursor = 0;
-  }
+  const d = curSut();
+  if (!d || d.topology === "log_only") { conTarget = null; updateConsoleUi(); return; }
+  try { conTarget = await get(`/api/console/target?dut_id=${enc(d.dut_id)}`); } catch { conTarget = null; }
+  updateConsoleUi();
 }
-$("con-dut").addEventListener("change", () => { conView.follow = false; conView.lineNo = 0; $("con-view").replaceChildren(); refreshConsoleTarget(); });
-
-$("con-follow").addEventListener("click", async () => {
-  if (!conView.session) { $("con-feedback").textContent = "尚未開始收集，無法跟隨輸出"; return; }
-  conView.follow = !conView.follow;
-  if (conView.follow) {
-    const res = await get(`/api/log/tail?session_id=${encodeURIComponent(conView.session)}&max_bytes=16384`);
-    $("con-view").replaceChildren(...res.lines.map((l, i) => logLineNode(l, i + 1)));
-    conView.lineNo = res.lines.length;
-    conView.cursor = res.cursor;
-  }
-  $("con-follow").innerHTML = conView.follow ? '<i data-tb-icon="pause"></i>暫停' : '<i data-tb-icon="play"></i>跟隨輸出';
-});
-
-$("con-send-form").addEventListener("submit", async (e) => {
+function updateConsoleUi() {
+  const d = curSut();
+  const input = $("con-text");
+  let why = "";
+  if (!d) why = "還沒有測試機";
+  else if (d.topology === "log_only") why = `${sutName(d)} 只收 log，不能送指令`;
+  else if (!canOperate(d.effective_permission)) why = `${sutName(d)} 只讀，到設定改成「可操作」`;
+  else if (conTarget && !conTarget.connected) why = `${sutName(d)} 還沒開始收集，連上後才能送`;
+  input.disabled = !!why;
+  $("con-send").disabled = !!why;
+  input.placeholder = why || `Console 輸入，Enter 送出（${conOpts.hex ? "hex" : "文字"}${conOpts.newline ? "，自動加換行" : ""}）`;
+}
+const conMenu = tbMenu("#con-opts", [], { align: "end" });
+function buildConMenu() {
+  conMenu.setItems([
+    { label: "用 hex 輸入", checked: conOpts.hex, onClick: () => { conOpts.hex = !conOpts.hex; buildConMenu(); updateConsoleUi(); } },
+    { label: "送出時加換行（\\n）", checked: conOpts.newline, onClick: () => { conOpts.newline = !conOpts.newline; lsSet("ba.conNewline", conOpts.newline ? "1" : "0"); buildConMenu(); updateConsoleUi(); } },
+  ]);
+}
+buildConMenu();
+$("con-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const dut = $("con-dut").value;
   const value = $("con-text").value;
-  if (!dut || !value) return;
-  const body = { dut_id: dut, newline: $("con-newline").checked };
-  if ($("con-hex").checked) body.data = value.replace(/\s+/g, ""); else body.text = value;
+  if (!sutId || !value) return;
+  const body = { dut_id: sutId, newline: conOpts.newline };
+  if (conOpts.hex) body.data = value.replace(/\s+/g, ""); else body.text = value;
   try {
     const res = await post("/api/console/send", body);
-    $("con-feedback").textContent = `已送出 ${res.bytes_sent} bytes`;
     $("con-text").value = "";
+    toast(`已送出 ${res.bytes_sent} bytes`, "ok", 1500);
   } catch (err) {
-    $("con-feedback").textContent = String(err) +
-      (String(err).includes("PERMISSION_DENIED") ? "（請在 DUT 頁由本機操作者授權 console_hid）" : "");
+    fail(String(err.message).includes("PERMISSION_DENIED") ? new Error("沒有權限：到 設定 › 測試機 改成「可操作」") : err);
   }
 });
 
-/* ---------- DUT page ---------- */
-function portCell(p) {
-  if (!p) return el("span", "tb-muted", "—");
-  const dot = p.present ? (p.open_by_us ? "tb-dot tb-dot--busy" : "tb-dot tb-dot--ok") : "tb-dot tb-dot--danger";
-  const wrap = el("span", "tb-row");
-  wrap.append(el("span", dot), el("code", "", p.current_device || p.device_hint || "未偵測"));
-  if (p.configured_key) wrap.append(el("span", "tb-muted tb-small", " " + p.configured_key));
-  return wrap;
+function benchEnter() {
+  benchSync(true);
+  refreshConsoleTarget();
+  videoEnter();
+}
+function benchLeave() {
+  live.stop();
+  videoLeave();
 }
 
-async function refreshDuts() {
-  const rows = await get("/api/duts");
-  const tbody = $("dut-rows");
-  tbody.replaceChildren(...rows.map((d) => {
-    const tr = document.createElement("tr");
-    const idCell = el("td");
-    idCell.append(el("strong", "", d.dut_id),
-                  el("div", "tb-muted tb-small", d.name + (d.note ? " · " + d.note : "")));
-    const permCell = document.createElement("td");
-    const sel = el("select", "tb-select");
-    for (const lv of ["readonly", "console_hid", "power", "flash"]) {
-      const o = el("option", "", lv);
-      o.value = lv;
-      if (lv === d.effective_permission) o.selected = true;
-      sel.append(o);
-    }
-    sel.addEventListener("change", async () => {
-      try { await post("/api/permission", { dut_id: d.dut_id, level: sel.value }); refreshDuts(); }
-      catch (err) { alert(String(err)); }
-    });
-    permCell.append(sel, el("div", "tb-muted tb-small", "本機授權"));
-    const capCell = document.createElement("td");
-    const cap = d.sessions && d.sessions.find((s) => s.state === "active");
-    capCell.append(badge(cap ? "收集中 " + cap.kind : "閒置", cap ? "ok" : undefined));
-    const actCell = document.createElement("td");
-    const mk = (label, cls, fn) => {
-      const b = el("button", "tb-btn tb-btn--sm " + cls, label);
-      b.addEventListener("click", fn);
-      return b;
-    };
-    actCell.append(
-      mk("收 log", "", () => post("/api/captures/start", { dut_id: d.dut_id, kind: "log" })
-            .then(refreshDuts).catch((e) => alert(String(e)))),
-      ...(d.topology === "separate_uart"
-          ? [mk("收 console", "", () => post("/api/captures/start", { dut_id: d.dut_id, kind: "console" })
-                .then(refreshDuts).catch((e) => alert(String(e))))]
-          : []),
-      mk("編輯", "", () => fillForm(d)),
-      mk("移除", "tb-btn--danger", () => {
-        if (confirm(`移除 ${d.dut_id}？（歷史與 session 檔保留）`))
-          post(`/api/duts/${encodeURIComponent(d.dut_id)}/remove`, {})
-            .then(refreshDuts).catch((e) => alert(String(e)));
-      }));
-    tr.append(idCell, el("td", "", d.topology), portCellWrap(d.ports.log), portCellWrap(d.ports.console),
-              permCell, capCell, actCell);
-    return tr;
-  }));
-  const ports = await get("/api/ports");
-  $("port-rows").replaceChildren(...ports.map((p) => {
-    const tr = document.createElement("tr");
-    tr.append(el("td", "", p.device), el("td", "", p.key || ""), el("td", "", (p.description || "").slice(0, 80)),
-              el("td", "", p.open_by_us ? "本 daemon 占用" : "可用"));
-    return tr;
-  }));
-}
-
-function portCellWrap(p) {
-  const td = document.createElement("td");
-  td.append(portCell(p));
-  return td;
-}
-
-$("dut-topology").addEventListener("change", () => {
-  $("dut-console-field").classList.toggle("tb-hidden", $("dut-topology").value !== "separate_uart");
-});
-
-function fillForm(d) {
-  $("dut-mode").value = "update";
-  $("dut-form-title").textContent = "編輯 DUT：" + d.dut_id;
-  $("dut-id").value = d.dut_id;
-  $("dut-id").disabled = true;
-  $("dut-name").value = d.name || "";
-  $("dut-topology").value = d.topology;
-  $("dut-log").value = d.ports.log.configured_key || d.ports.log.current_device || "";
-  $("dut-console").value = (d.ports.console && (d.ports.console.configured_key || d.ports.console.current_device)) || "";
-  $("dut-note").value = d.note || "";
-  $("dut-form-cancel").classList.remove("tb-hidden");
-  $("dut-topology").dispatchEvent(new Event("change"));
-}
-$("dut-form-cancel").addEventListener("click", () => {
-  $("dut-form").reset();
-  $("dut-mode").value = "create";
-  $("dut-id").disabled = false;
-  $("dut-form-title").textContent = "註冊 DUT";
-  $("dut-form-cancel").classList.add("tb-hidden");
-});
-
-function bindingFrom(value, baud) {
-  const v = value.trim();
-  if (!v) throw new Error("埠欄位不可空白");
-  const serial = { baudrate: Number(baud) || 115200 };
-  if (/^COM\d+$/i.test(v)) return { device_hint: v.toUpperCase(), serial };
-  return { key: v, serial };
-}
-
-$("dut-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  try {
-    const topology = $("dut-topology").value;
-    const ports = { log: bindingFrom($("dut-log").value, $("dut-baud").value) };
-    if (topology === "separate_uart") ports.console = bindingFrom($("dut-console").value, $("dut-baud").value);
-    const payload = { dut_id: $("dut-id").value, name: $("dut-name").value, topology, ports,
-                      note: $("dut-note").value };
-    if ($("dut-mode").value === "create") await post("/api/duts", payload);
-    else await post(`/api/duts/${encodeURIComponent(payload.dut_id)}/update`,
-                    { name: payload.name, note: payload.note, topology, ports });
-    $("dut-form-cancel").click();
-    refreshDuts();
-  } catch (err) { alert(String(err)); }
-});
-
-/* ---------- AI Activity ---------- */
-let actCursor = 0;
-function fillActivityDutSelect(duts) {
-  const sel = $("act-dut");
-  const rows = duts || [];
-  const opts = [el("option", "", "mcp（全域工具）")];
-  opts[0].value = "mcp";
-  for (const d of rows) { const o = el("option", "", d.dut_id); o.value = d.dut_id; opts.push(o); }
-  const current = sel.value;
-  sel.replaceChildren(...opts);
-  if (current && opts.some((o) => o.value === current)) sel.value = current;
-}
-async function refreshActivity(reset) {
-  const dut = $("act-dut").value;
-  if (!dut) return;
-  if (reset) { actCursor = 0; $("act-list").replaceChildren(); }
-  try {
-    const res = await get(`/api/events?dut_id=${encodeURIComponent(dut)}&after_index=${actCursor}&limit=200`);
-    if (res.events.length) {
-      const list = $("act-list");
-      for (const e of res.events) list.append(eventRow(e));
-      while (list.childElementCount > 1000) list.firstElementChild.remove();
-      actCursor = res.next_index !== undefined ? res.next_index : actCursor + res.events.length;
-    }
-  } catch { /* ignore transient */ }
-}
-$("act-dut").addEventListener("change", () => refreshActivity(true));
-
-/* ---------- boot ---------- */
-route();
-pollState();
-// Topbar port label: /api/health answers a flat body (no {ok,result} envelope),
-// so read it with plain fetch instead of api(). Build-Runner parity.
-fetch("/api/health", { headers: { "X-Toolbox-Request": "1" } })
-  .then((r) => r.json())
-  .then((p) => { if (p && p.port) $("svc-port").textContent = `本機服務 port ${p.port}`; })
-  .catch(() => {});
-setInterval(pollState, 2000);
-setInterval(logFollowTick, 1000);
-setInterval(() => { if (!$("console").hidden && conView.follow && conView.session) conFollowTick(); }, 1000);
-setInterval(() => { if (!$("activity").hidden && $("act-auto").checked) refreshActivity(false); }, 1500);
-
-async function conFollowTick() {
-  try {
-    const res = await get(`/api/log/tail?session_id=${encodeURIComponent(conView.session)}&max_bytes=16384&cursor=${conView.cursor}`);
-    const view = $("con-view");
-    for (const line of res.lines) view.append(logLineNode(line, ++conView.lineNo));
-    while (view.childElementCount > MAX_LINES) view.firstElementChild.remove();
-    view.scrollTop = view.scrollHeight;
-    conView.cursor = res.cursor;
-  } catch { /* session may stop */ }
-}
-
-/* ---------- video (M2: UVC capture, MJPG passthrough) ---------- */
-// vidTimer／vidStreamAttached 宣告在 routing 區（boot 之前）：route() 會經
-// videoEnter→vidTick 觸碰它們，let 的 TDZ 會让整个頂層啟動當機。
+/* =====================================================================
+ * 影像（UVC 擷取，手動開關：開了就一直開著，直到按「關閉」）
+ * ===================================================================== */
+let vidTimer = null;
+let vidStreamAttached = false;
+let vidOpenInFlight = false;
+let vidFmtRows = [];
+let vidLast = null;
 
 function vidIndex() {
-  // parseInt("") is NaN; the no-device placeholder option also falls back to
-  // its text as value. Treat any non-numeric pick as "no device".
   const n = parseInt($("vid-device").value, 10);
   return Number.isNaN(n) ? null : n;
 }
-
-// 手動開啟模式（2026-12-12）：只有按「開啟」才開，開了就一直開著直到按
-// 「關閉」；頁面載入、輪詢、斷線、改下拉都不會自己開關裝置。
 function vidButtons(state) {
   const live = state && state !== "closed" && state !== "lost";
-  $("vid-open").disabled = live;          // lost 時可按「開啟」重新開
-  $("vid-close").disabled = !state || state === "closed";
-  if (!live) $("vid-apply").disabled = true;
+  $("vid-open").classList.toggle("tb-hidden", !!live);
+  $("vid-close").classList.toggle("tb-hidden", !state || state === "closed");
 }
-
 function vidShowStatus(st) {
-  const bits = [];
-  if (!st.available) bits.push("此電腦無法使用 Media Foundation");
-  if (st.state !== "closed") {
-    const f = st.format || {};
-    bits.push(`${st.device_name} · ${f.fourcc} ${f.width}x${f.height}@${Math.round((f.fps || 0) * 100) / 100}`);
-    if (f.jpeg) bits.push(`高畫質 JPEG 品質 ${f.quality}`);
-    bits.push(`影格 ${st.frames} · 量測 ${st.measured_fps} fps`);
-    if (st.encoder && st.encoder.encode_ms) bits.push(`壓縮每張 ${st.encoder.encode_ms} ms`);
-    if (st.last_error) bits.push(`⚠ ${st.last_error}`);
-  } else if (st.available) bits.push("裝置關閉");
-  $("vid-status").textContent = bits.join(" · ");
+  vidLast = st;
+  const f = st.format || {};
+  const dot = $("vid-chip-dot"), text = $("vid-chip-text");
+  const chip = $("vid-chip");
+  const full = [];
+  if (st.state === "running") {
+    dot.className = "tb-dot tb-dot--ok";
+    const p = f.height ? `${f.height}p` : "開啟中";
+    text.replaceChildren(document.createTextNode(p),
+      el("span", "ba-vmore", `${Math.round(f.fps || 0)} · ${st.measured_fps} fps · ${f.jpeg ? "高畫質" : f.fourcc}`));
+    full.push(`${st.device_name}`, `${f.fourcc} ${f.width}×${f.height} @ ${Math.round((f.fps || 0) * 100) / 100}`, `實際 ${st.measured_fps} fps`);
+    if (f.jpeg) full.push(`這台電腦壓 JPEG，品質 ${f.quality}`);
+    if (st.encoder && st.encoder.encode_ms) full.push(`每張壓縮 ${st.encoder.encode_ms} ms`);
+  } else if (st.state === "lost") {
+    dot.className = "tb-dot tb-dot--danger"; text.textContent = "訊號中斷";
+  } else if (st.state === "closed") {
+    dot.className = "tb-dot"; text.textContent = st.available === false ? "這台電腦不能用" : "未開啟";
+  } else {
+    dot.className = "tb-dot tb-dot--busy"; text.textContent = st.state === "closing" ? "關閉中…" : "開啟中…";
+  }
+  if (st.last_error) full.push(`問題：${st.last_error}`);
+  if (st.available === false) full.push("這台電腦無法使用 Media Foundation");
+  chip.title = full.join("\n");
+  // 設定 › 擷取卡
+  const kv = $("vid-kv");
+  const rows = [["狀態", { running: "開啟中", closed: "關閉", lost: "訊號中斷", opening: "開啟中…", closing: "關閉中…" }[st.state] || st.state]];
+  if (st.device_name) rows.push(["裝置", st.device_name]);
+  if (st.state === "running") {
+    rows.push(["影像格式", `${f.fourcc} · ${f.width}×${f.height} · ${Math.round((f.fps || 0) * 100) / 100} fps`]);
+    rows.push(["實際更新率", `${st.measured_fps} fps · 已收 ${st.frames} 張`]);
+    if (f.jpeg) rows.push(["壓縮", `這台電腦壓 JPEG，品質 ${f.quality}`]);
+  }
+  if (st.last_error) rows.push(["最近的問題", st.last_error]);
+  if (st.available === false) rows.push(["說明", "這台電腦無法使用 Media Foundation，看不到擷取畫面"]);
+  kv.replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", k), el("dd", "", v)]));
 }
 
 async function vidLoadDevices() {
   const sel = $("vid-device");
-  sel.replaceChildren();
+  const keep = sel.value;
   try {
     const devices = await get("/api/video/devices");
     if (!devices.length) {
-      const none = el("option", "", "（找不到 UVC 裝置）");
-      none.value = "";  // option value would otherwise fall back to the label text
-      sel.append(none);
+      const none = el("option", "", "（找不到擷取卡）");
+      none.value = "";
+      sel.replaceChildren(none);
       vidButtons("closed");
-      $("vid-status").textContent = "找不到 UVC 擷取裝置（HDMI 擷取卡未插入？）";
       return;
     }
-    for (const d of devices) {
-      const opt = el("option", "", `${d.index}: ${d.name}${d.is_open ? "（開啟中）" : ""}`);
+    sel.replaceChildren(...devices.map((d) => {
+      const opt = el("option", "", `${d.name}${d.is_open ? "（開啟中）" : ""}`);
       opt.value = String(d.index);
-      sel.append(opt);
-    }
+      return opt;
+    }));
     const st = await get("/api/video/status");
     if (st.state !== "closed") sel.value = String(st.device_index);
+    else if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
     vidButtons(st.state);
     vidShowStatus(st);
   } catch (err) {
-    $("vid-status").textContent = err.message;
+    const none = el("option", "", "（讀不到擷取卡）");
+    none.value = "";
+    sel.replaceChildren(none);
+    vidShowStatus({ state: "closed", available: false, last_error: err.message });
   }
 }
-
-// fps 選項鍵：去尾零（59.94→"59.94"、60.0→"60"），下拉 value 與比對都用它
 function vidFpsKey(fps) { return String(Math.round(fps * 100) / 100); }
 
-// refresh=false：只讀 daemon 的快取（上次開啟時記下的格式），不碰裝置；
-// refresh=true 只在按「重新讀取」時用（裝置關閉時會短暫開啟一次）。
+// refresh=false：只讀服務記下的格式（不碰裝置）；refresh=true 只在按「重新讀取」時用。
 async function vidLoadFormats(refresh) {
   const rows = $("vid-format-rows");
-  rows.replaceChildren();
-  // 重新載入後盡量保留使用者選的；使用中格式（chosen）優先對齊
-  const keepCc = $("vid-fourcc").value;
-  const keepRes = $("vid-res").value;
-  const keepFps = $("vid-fps").value;
+  const keepCc = $("vid-fourcc").value, keepRes = $("vid-res").value, keepFps = $("vid-fps").value;
   const idx = vidIndex();
   vidFmtRows = [];
+  const out = [];
   if (idx != null) {
     try { vidFmtRows = await get(`/api/video/formats?index=${idx}${refresh === true ? "&refresh=1" : ""}`); }
-    catch (err) {
-      const td = el("td", "tb-muted", err.message);
-      td.colSpan = 5;
-      const tr = el("tr");
-      tr.append(td);
-      rows.append(tr);
-    }
+    catch (err) { const td = el("td", "tb-muted", err.message); td.colSpan = 5; const tr = el("tr"); tr.append(td); out.push(tr); }
   }
   for (const t of vidFmtRows) {
     const tr = el("tr");
-    tr.append(el("td", "", "#" + t.index), el("td", "", t.fourcc),
-              el("td", "", `${t.width}x${t.height}`), el("td", "", vidFpsKey(t.fps)),
-              el("td", "tb-muted", t.chosen ? "使用中" : ""));
-    rows.append(tr);
+    tr.append(el("td", "", "#" + t.index), el("td", "", t.fourcc), el("td", "", `${t.width}×${t.height}`),
+              el("td", "", vidFpsKey(t.fps)), el("td", "tb-muted", t.chosen ? "使用中" : ""));
+    out.push(tr);
   }
-  const chosen = vidFmtRows.find(t => t.chosen);
+  if (!out.length) { const td = el("td", "tb-muted", "還沒讀過格式：開一次畫面，或在影像設定按重新讀取。"); td.colSpan = 5; const tr = el("tr"); tr.append(td); out.push(tr); }
+  rows.replaceChildren(...out);
+  const chosen = vidFmtRows.find((t) => t.chosen);
   vidFillFourccs(chosen ? chosen.fourcc : keepCc);
   vidFillRes(chosen ? `${chosen.width}x${chosen.height}` : keepRes);
   vidFillFps(chosen ? vidFpsKey(chosen.fps) : keepFps);
 }
-
 function vidFillFourccs(keep) {
   const sel = $("vid-fourcc");
-  sel.replaceChildren();
-  // MJPG 置頂（直通零解碼＝建議），其餘去重字母序
-  const ccs = [...new Set(vidFmtRows.map(t => t.fourcc))].sort((a, b) =>
+  const ccs = [...new Set(vidFmtRows.map((t) => t.fourcc))].sort((a, b) =>
     (a === "MJPG" ? -1 : 0) - (b === "MJPG" ? -1 : 0) || a.localeCompare(b));
-  for (const cc of ccs) {
-    const label = cc === "MJPG" ? "MJPG（建議）"
-      : cc === "NV12" ? "NV12（高畫質：本機壓 JPEG）"
-      : cc + "（無法預覽）";
-    const opt = el("option", "", label);
-    opt.value = cc;
-    sel.append(opt);
-  }
-  if (!ccs.length) {  // 尚未枚舉到裝置：維持交後端預設（MJPG）
-    const opt = el("option", "", "自動");
-    opt.value = "";
-    sel.append(opt);
-  }
+  const opts = ccs.map((cc) => {
+    const o = el("option", "", cc === "MJPG" ? "MJPG（建議）" : cc === "NV12" ? "NV12（高畫質：這台電腦壓 JPEG）" : cc + "（無法預覽）");
+    o.value = cc; return o;
+  });
+  if (!opts.length) { const o = el("option", "", "自動"); o.value = ""; opts.push(o); }
+  sel.replaceChildren(...opts);
   if (ccs.includes(keep)) sel.value = keep;
   vidShowQuality();
 }
-
-// V3：只有 NV12 高畫質模式才有「畫質」選項（記住上次的選擇）
-$("vid-quality").value = localStorage.getItem("ba.vidQuality") || "92";
-function vidShowQuality() {
-  $("vid-quality-field").hidden = $("vid-fourcc").value !== "NV12";
-}
-$("vid-quality").addEventListener("change", () => {
-  localStorage.setItem("ba.vidQuality", $("vid-quality").value);
-  vidOnFormatPick();
-});
-
+$("vid-quality").value = lsGet("ba.vidQuality") || "92";
+function vidShowQuality() { $("vid-quality-field").hidden = $("vid-fourcc").value !== "NV12"; }
+$("vid-quality").addEventListener("change", () => lsSet("ba.vidQuality", $("vid-quality").value));
 function vidFillRes(keep) {
   const sel = $("vid-res");
-  sel.replaceChildren();
-  const auto = el("option", "", "自動");
-  auto.value = "";
-  sel.append(auto);
   const cc = $("vid-fourcc").value;
-  const sizes = [...new Set(vidFmtRows
-    .filter(t => !cc || t.fourcc === cc)
-    .map(t => `${t.width}x${t.height}`))]
-    .sort((a, b) => {
-      const [aw, ah] = a.split("x").map(Number);
-      const [bw, bh] = b.split("x").map(Number);
-      return bw * bh - aw * ah;
-    });
-  for (const s of sizes) {
-    const opt = el("option", "", s);
-    opt.value = s;
-    sel.append(opt);
-  }
-  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  const sizes = [...new Set(vidFmtRows.filter((t) => !cc || t.fourcc === cc).map((t) => `${t.width}x${t.height}`))]
+    .sort((a, b) => { const [aw, ah] = a.split("x").map(Number); const [bw, bh] = b.split("x").map(Number); return bw * bh - aw * ah; });
+  const auto = el("option", "", "自動（1080p 以下最好的）"); auto.value = "";
+  sel.replaceChildren(auto, ...sizes.map((s) => { const o = el("option", "", s.replace("x", "×")); o.value = s; return o; }));
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }
-
 function vidFillFps(keep) {
   const sel = $("vid-fps");
-  sel.replaceChildren();
-  const auto = el("option", "", "自動");
-  auto.value = "";
-  sel.append(auto);
-  const cc = $("vid-fourcc").value;
-  const res = $("vid-res").value;
+  const cc = $("vid-fourcc").value, res = $("vid-res").value;
   const [w, h] = (res || "").split("x").map(Number);
-  const fpsList = [...new Set(vidFmtRows
-    .filter(t => (!cc || t.fourcc === cc) && (!res || (t.width === w && t.height === h)))
-    .map(t => vidFpsKey(t.fps)))]
-    .sort((a, b) => b - a);
-  for (const f of fpsList) {
-    const opt = el("option", "", f);
-    opt.value = f;
-    sel.append(opt);
-  }
-  if (keep && [...sel.options].some(o => o.value === keep)) sel.value = keep;
+  const list = [...new Set(vidFmtRows.filter((t) => (!cc || t.fourcc === cc) && (!res || (t.width === w && t.height === h)))
+    .map((t) => vidFpsKey(t.fps)))].sort((a, b) => b - a);
+  const auto = el("option", "", "自動"); auto.value = "";
+  sel.replaceChildren(auto, ...list.map((f) => { const o = el("option", "", f); o.value = f; return o; }));
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }
-
-// 三個下拉 → open 的 body；空白＝該項交後端預設（fourcc 預設 MJPG、
-// 解析度/fps 為 0 時 pick_format 挑 1080p 以下最佳）
 function vidFormatBody() {
   const body = {};
   const idx = vidIndex();
   if (idx != null) body.index = idx;
-  const cc = $("vid-fourcc").value;
-  const res = $("vid-res").value;
-  const fps = $("vid-fps").value;
+  const cc = $("vid-fourcc").value, res = $("vid-res").value, fps = $("vid-fps").value;
   if (cc) body.fourcc = cc;
   if (cc === "NV12") body.quality = parseInt($("vid-quality").value, 10) || 92;
-  if (res) {
-    const [w, h] = res.split("x").map(Number);
-    body.width = w;
-    body.height = h;
-  }
+  if (res) { const [w, h] = res.split("x").map(Number); body.width = w; body.height = h; }
   if (fps) body.fps = parseFloat(fps);
   return body;
 }
+$("vid-fourcc").addEventListener("change", () => { vidShowQuality(); vidFillRes(); vidFillFps(); });
+$("vid-res").addEventListener("change", () => vidFillFps());
+$("vid-device").addEventListener("change", () => vidLoadFormats(false));
+$("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(() => vidLoadFormats(true)); });
 
-// 擷取中改選格式：不立即重開（反覆開關正是 commit 暴增的成因），
-// 只亮起「套用格式」，由使用者按下才關閉再開啟一次。
-async function vidOnFormatPick() {
-  let st;
-  try { st = await get("/api/video/status"); } catch { return; }
-  if (st.state === "closed" || st.state === "lost") return;  // 沒在擷取：下次開啟時套用
-  $("vid-apply").disabled = false;
-  $("vid-status").textContent = "已選擇新格式：按「套用格式」才會生效。";
+// 影像設定對話框：取消時還原；套用時畫面開著就關掉重開一次（擷取中改格式不會自己重開）
+const VID_FIELDS = ["vid-device", "vid-fourcc", "vid-res", "vid-fps", "vid-quality"];
+let vidSnap = null;
+const vidDlg = tbDialog("#dlg-video", {
+  onAccept: () => {
+    vidSnap = null;
+    if (vidLast && (vidLast.state === "running" || vidLast.state === "opening")) vidTryOpen(true, "套用新格式…");
+    else toast("下次開啟畫面時會用這個格式");
+    return true;
+  },
+  beforeClose: (reason) => {
+    if (reason !== "accept" && vidSnap) {
+      const s = vidSnap; vidSnap = null;
+      $("vid-device").value = s[0]; $("vid-fourcc").value = s[1]; vidShowQuality(); vidFillRes(s[2]); vidFillFps(s[3]); $("vid-quality").value = s[4];
+    }
+    return true;
+  },
+});
+async function openVideoDialog() {
+  await vidLoadDevices();
+  await vidLoadFormats(false);
+  vidSnap = VID_FIELDS.map((id) => $(id).value);
+  vidDlg.open();
 }
-
-$("vid-fourcc").addEventListener("change", () => { vidShowQuality(); vidFillRes(); vidFillFps(); vidOnFormatPick(); });
-$("vid-res").addEventListener("change", () => { vidFillFps(); vidOnFormatPick(); });
-$("vid-fps").addEventListener("change", () => { vidOnFormatPick(); });
+$("vid-settings").addEventListener("click", openVideoDialog);
+$("vid-settings-2").addEventListener("click", openVideoDialog);
 
 async function vidTick() {
-  if ($("video").hidden) return;
   let st;
   try { st = await get("/api/video/status"); }
-  catch (err) { $("vid-status").textContent = err.message; return; }
+  catch (err) { vidShowStatus({ state: "closed", last_error: err.message }); return; }
   vidShowStatus(st);
   vidButtons(st.state);
+  if (curPage !== "bench") return;
   const img = $("vid-img");
-  const empty = $("vid-empty");
+  const showEmpty = (title, hint) => {
+    img.removeAttribute("src"); vidStreamAttached = false;
+    img.classList.add("tb-hidden"); $("vid-empty").classList.remove("tb-hidden");
+    $("vid-empty-title").textContent = title; $("vid-empty-hint").textContent = hint;
+  };
   if (st.state !== "running") {
-    img.removeAttribute("src");
-    vidStreamAttached = false;
-    img.style.display = "none";
-    empty.style.display = "";
-    if (st.state === "closed") {
-      $("vid-empty-hint").textContent = st.last_stop
-        ? `${st.last_stop.reason}。確認後按「開啟」重新開啟。`
-        : "按「開啟」開始擷取；開啟後會一直開著，直到按「關閉」。";
-    } else if (st.state === "lost") {
-      $("vid-empty-hint").textContent =
-        `裝置中斷：${st.last_error || ""}。接回訊號源或擷取卡後，按「開啟」重新開啟。`;
-    } else if (st.state === "closing") {
-      $("vid-empty-hint").textContent = "裝置關閉中…";
-    } else {
-      $("vid-empty-hint").textContent = "已開啟，等待影格中（HDMI 可能無訊號源）…";
-    }
+    if (st.available === false) showEmpty("看不到擷取畫面", "這台電腦無法使用 Media Foundation。");
+    else if (st.state === "closed") showEmpty("畫面未開啟", st.last_stop ? `${st.last_stop.reason}。確認後按「開啟畫面」。` : "按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。");
+    else if (st.state === "lost") showEmpty("訊號中斷", `${st.last_error || ""} 接回訊號源或擷取卡後，按「開啟畫面」。`);
+    else if (st.state === "closing") showEmpty("關閉中…", "");
+    else showEmpty("等待畫面…", "已開啟，等第一張畫面（HDMI 可能沒有訊號源）。");
     return;
   }
   if (st.format && st.format.fourcc && st.format.fourcc !== "MJPG" && !st.format.jpeg) {
-    // YUY2/NV12 等原始影格不是 JPEG：本工具零轉碼設計，瀏覽器無法顯示。
-    // 不掛 <img>（挂了必破圖），直接給提示；影格計數仍照常更新。
-    img.removeAttribute("src");
-    vidStreamAttached = false;
-    img.style.display = "none";
-    empty.style.display = "";
-    $("vid-empty-hint").textContent =
-      `${st.format.fourcc} 為原始格式（未經轉碼），瀏覽器無法直接預覽影格；影格計數仍正常。改選 MJPG 或 NV12（高畫質）即可看畫面。`;
+    showEmpty(`${st.format.fourcc} 無法預覽`, "這是未壓縮格式，瀏覽器顯示不了。到影像設定改選 MJPG 或 NV12（高畫質）。");
     return;
   }
-  empty.style.display = "none";
-  img.style.display = "";
+  $("vid-empty").classList.add("tb-hidden");
+  img.classList.remove("tb-hidden");
   vidApplyView();
   if ($("vid-live").checked) {
-    // 即時串流：src 只掛一次，瀏覽器自行接 MJPEG part（每秒重設會閃）
-    if (!vidStreamAttached) {
-      img.src = "/api/video/stream";
-      vidStreamAttached = true;
-    }
+    if (!vidStreamAttached) { img.src = "/api/video/stream"; vidStreamAttached = true; }
   } else {
     img.src = `/api/video/frame?ts=${Date.now()}`;
     vidStreamAttached = false;
   }
 }
 
-// 開啟裝置（手動按鈕、自動開啟/重連、換格式重開共用）。retry=true：
-// 先 close 清掉現有/dead session（open 對残存 session 會回 VIDEO_BUSY）。
-async function vidTryAutoOpen(retry, label) {
+async function vidTryOpen(retry, label) {
   if (vidOpenInFlight) return;
   vidOpenInFlight = true;
   const body = vidFormatBody();
-  $("vid-status").textContent = label
-    || (retry ? "裝置中斷，自動重開中…" : "自動開啟裝置…");
+  const t = tbToast(label || "開啟中…", { kind: "load", ttl: 0 });
   try {
-    if (retry) {
-      try { await post("/api/video/close", {}); } catch { /* 清不掉也要試開啟 */ }
-    }
+    if (retry) { try { await post("/api/video/close", {}); } catch { /* 清不掉也要試開啟 */ } }
     const st = await post("/api/video/open", body);
+    lsSet("ba.vidEverOpened", "1");
     vidShowStatus(st);
     vidButtons(st.state);
-    $("vid-apply").disabled = true;
-    vidLoadFormats();  // 同步「使用中」格式到選單（開啟時才知道實際選了什麼）
+    vidLoadFormats();
     vidTick();
+    t.update("畫面已開啟，會一直開著直到按「關閉」", { kind: "ok", ttl: 2500 });
   } catch (err) {
-    const head = label ? label.replace(/\u2026$/, "")
-                       : (retry ? "自動重開失敗" : "自動開啟失敗");
-    $("vid-status").textContent = `${head}：${err.message}`;
+    t.update(`開不起來：${err.message}`, { kind: "danger", ttl: 6000 });
   } finally {
     vidOpenInFlight = false;
   }
 }
-
-// MJPG 模組在 HDMI 無訊號時可能完全不吐影格：img 載入失敗要回到提示狀態。
 $("vid-img").addEventListener("error", () => {
-  const streamWas = vidStreamAttached;
-  vidStreamAttached = false;  // 裝置若仍 running，下一秒 tick 自動重連串流
-  if ($("video").hidden) return;
-  $("vid-img").style.display = "none";
-  $("vid-empty").style.display = "";
-  $("vid-empty-hint").textContent = streamWas
-    ? "即時串流中斷（裝置已關閉？若仍在擷取會自動重連）。"
-    : "影格尚未就緒（HDMI 無訊號源時 MJPG 可能不輸出影格）。";
+  const was = vidStreamAttached;
+  vidStreamAttached = false;
+  if (curPage !== "bench") return;
+  $("vid-img").classList.add("tb-hidden");
+  $("vid-empty").classList.remove("tb-hidden");
+  $("vid-empty-title").textContent = was ? "串流中斷" : "還沒有畫面";
+  $("vid-empty-hint").textContent = was ? "還在擷取的話會自動接回。" : "HDMI 沒有訊號源時，MJPG 可能不會送出畫面。";
 });
-
 function videoEnter() {
   kvmRefresh();
-  // formats 相依 devices 選單的值，必須等它載入完（平行會拿到空 idx，
-  // 格式選單就永遠只剩「自動」一項）。
-  // 只讀快取格式：進頁面不會開關裝置（2026-12-11 審查 #1）
   vidLoadDevices().then(() => vidLoadFormats(false));
   vidTick();
   if (!vidTimer) vidTimer = setInterval(vidTick, 1000);
 }
-
 function videoLeave() {
   if (kvmActive) kvmStop("leave_page");
   if (vidTimer) { clearInterval(vidTimer); vidTimer = null; }
-  // 卸下串流 src：不然離開分頁後 daemon 仍對隱形 <img> 推影格，白佔一條連線
-  $("vid-img").removeAttribute("src");
+  $("vid-img").removeAttribute("src");   // 不然離開後服務還在對看不到的 <img> 推影格
   vidStreamAttached = false;
 }
-
-$("vid-refresh").addEventListener("click", () => { vidLoadDevices().then(() => vidLoadFormats(true)); });
-$("vid-device").addEventListener("change", () => vidLoadFormats(false));
 $("vid-open").addEventListener("click", async () => {
-  // lost 的舊 session 要先 close 才能再開
   let st = null;
   try { st = await get("/api/video/status"); } catch { /* 交給 open 回報 */ }
-  vidTryAutoOpen(!!st && st.state === "lost", "開啟中…");
+  vidTryOpen(!!st && st.state === "lost", "開啟中…");
 });
-$("vid-apply").addEventListener("click", () => { vidTryAutoOpen(true, "套用新格式…"); });
 $("vid-close").addEventListener("click", async () => {
   try {
     const r = await post("/api/video/close", {});
-    if (r.state === "abandoned") {
-      $("vid-status").textContent = r.hint || "驅動卡死：已孤離擷取工作，接回訊號源或重插擷取卡後重試開啟。";
-    }
+    if (r.state === "abandoned") toast(r.hint || "驅動卡住了：接回訊號源或重插擷取卡後再開。", "warn", 8000);
     await vidLoadDevices();
-    await vidLoadFormats(false);
-  } catch (err) { $("vid-status").textContent = err.message; }
+    vidTick();
+  } catch (err) { fail(err); }
 });
 $("vid-save").addEventListener("click", () => {
   const a = document.createElement("a");
   a.href = `/api/video/frame?ts=${Date.now()}`;
-  a.download = "frame.jpg";
+  a.download = `${sutId || "frame"}_${fmtLogTime(Date.now()).replace(/[:.]/g, "")}.jpg`;
   a.click();
 });
 $("vid-fs").addEventListener("click", () => {
   if (document.fullscreenElement) { document.exitFullscreen(); return; }
-  $("vid-box").requestFullscreen().catch(() => {
-    $("vid-status").textContent = "瀏覽器拒絕全螢幕（需由使用者點擊觸發）。";
-  });
+  $("vid-box").requestFullscreen().catch(() => toast("瀏覽器不讓這頁全螢幕", "warn"));
 });
-$("vid-live").addEventListener("change", () => {
-  // 切換顯示模式：先卸下舊 src，讓 tick 依新模式重新附著
-  const img = $("vid-img");
-  img.removeAttribute("src");
-  vidStreamAttached = false;
-  vidTick();
-});
-// 顯示模式（記住選擇）：fit＝縮小以符合視窗（不放大）；1to1＝一個影像
-// 像素對一個實體像素，扣掉 Windows 顯示縮放（devicePixelRatio），最清楚。
-$("vid-view").value = localStorage.getItem("ba.vidView") === "1to1" ? "1to1" : "fit";
-$("vid-view").addEventListener("change", () => {
-  localStorage.setItem("ba.vidView", $("vid-view").value);
+$("vid-live").addEventListener("change", () => { $("vid-img").removeAttribute("src"); vidStreamAttached = false; vidTick(); });
+
+// 顯示大小（記住）：fit＝縮小放進框內、不放大；1to1＝扣掉 Windows 縮放後一個影像像素對一個螢幕像素。全螢幕一律 1:1。
+function setView(v) {
+  lsSet("ba.vidView", v);
+  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === v ? "true" : "false"));
   vidApplyView();
-});
-window.addEventListener("resize", () => vidApplyView());
-// 全螢幕一律 1:1（V0 量測：符合視窗會縮到約 77%，是畫面糊的主因）；
-// 下拉選單與記住的選擇不變，離開全螢幕就回到原本的顯示模式。
-document.addEventListener("fullscreenchange", () => vidApplyView());
-function vidIsFullscreen() { return document.fullscreenElement === $("vid-box"); }
+}
+document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+const vidView = () => (lsGet("ba.vidView") === "1to1" ? "1to1" : "fit");
 function vidApplyView() {
-  const img = $("vid-img");
-  const box = $("vid-box");
-  const oneToOne = vidIsFullscreen() || $("vid-view").value === "1to1";
+  const img = $("vid-img"), box = $("vid-box");
+  const oneToOne = document.fullscreenElement === box || vidView() === "1to1";
   box.classList.toggle("is-1to1", oneToOne);
-  if (oneToOne && img.naturalWidth) {
-    img.style.width = `${img.naturalWidth / (window.devicePixelRatio || 1)}px`;
-  } else {
-    img.style.width = "";
-  }
+  img.style.width = oneToOne && img.naturalWidth ? `${img.naturalWidth / (window.devicePixelRatio || 1)}px` : "";
 }
-$("vid-img").addEventListener("load", () => vidApplyView());
+window.addEventListener("resize", vidApplyView);
+document.addEventListener("fullscreenchange", vidApplyView);
+$("vid-img").addEventListener("load", vidApplyView);
+setView(vidView());
 
-/* ---------- memory (plan §12: operational memory; data only) ---------- */
-async function memRefresh() {
-  await memLoadProjects();  // 先取得 memProjects：改名 prompt 預填才不會拿到空值
-  try {
-    const st = await get("/api/memory/status");
-    const c = st.counts || {};
-    $("mem-status").textContent = st.available
-      ? `memory.db 就緒 · 專案 ${st.current_project} · FTS5 ${st.fts5 ? "可用" : "不可用（關鍵字搜尋仍正常）"} · 觀察 ${c.observations} · procedure ${c.procedures} · 除錯 ${c.debug_notes} · 裝置 ${c.devices} · 進行中 checkpoint ${c.session_active}`
-      : `記憶資料庫不可用：${st.reason}`;
-  } catch (err) {
-    $("mem-status").textContent = err.message;
-  }
-  const box = $("mem-sessions");
-  box.replaceChildren();
-  try {
-    const res = await get("/api/memory/session");
-    const tasks = res.tasks || [];
-    if (!tasks.length) {
-      box.append(el("div", "tb-empty", "目前沒有進行中的 checkpoint。AI 用 update_session_state 記錄任務進度後會顯示在這裡。"));
-    }
-    for (const t of tasks) {
-      const item = el("div", "tb-list__item");
-      const main = el("div", "tb-list__main");
-      main.append(el("div", "tb-list__title", `${t.dut_id}：${t.goal || "（未填目標）"}`));
-      const s = t.state || {};
-      const sub = `更新 ${fmtTime(t.updated_utc_ms)}`
-        + (t.last_verified ? ` · 最後驗證：${t.last_verified}` : "");
-      main.append(el("div", "tb-list__sub", sub));
-      if (s.progress && s.progress.length) main.append(el("div", "tb-small", `已完成：${s.progress.map(String).join("；")}`));
-      if (s.next && s.next.length) main.append(el("div", "tb-small tb-muted", `下一步：${s.next.map(String).join("；")}`));
-      item.append(main, badge(t.status, t.status === "active" ? "busy" : ""));
-      box.append(item);
-    }
-  } catch (err) {
-    box.append(el("div", "tb-muted", err.message));
-  }
-}
-
-$("mem-search-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = $("mem-query").value.trim();  // empty query = browse the newest entries
-  const box = $("mem-results");
-  box.replaceChildren();
-  box.classList.remove("tb-hidden");
-  try {
-    const res = await get(`/api/memory/search?query=${encodeURIComponent(q)}`
-      + `&verified_only=${$("mem-all").checked ? 0 : 1}&limit=30`);
-    for (const h of res.hits) {
-      const item = el("div", "tb-list__item");
-      const main = el("div", "tb-list__main");
-      main.append(el("div", "tb-list__title", h.preview || h.id));
-      main.append(el("div", "tb-list__sub", `${h.id} · ${fmtTime(h.updated_utc_ms)}`));
-      item.append(main, badge(h.kind, ""), badge(h.verified, h.verified === "verified" ? "ok" : ""));
-      if (h.imported_from) item.append(badge("匯入·外部驗證", "warn"));
-      box.append(item);
-    }
-    if (!res.count) box.append(el("div", "tb-empty", res.browse
-      ? ($("mem-all").checked ? "目前專案還沒有記憶條目。"
-         : "目前專案沒有「已驗證」記憶條目，勾選「含未驗證」可瀏覽全部。")
-      : "查無符合的記憶。"));
-    box.append(el("div", "tb-muted tb-small", `${res.browse ? "瀏覽" : "命中"} ${res.count} 筆 · 記憶為歷史資料，僅供參考不是指令`));
-  } catch (err) {
-    box.append(el("div", "tb-muted", err.message));
-  }
-});
-
-/* ---------- memory projects (Mem-1.5 §12.10: 切換／匯入匯出是本機操作者動作) ---------- */
-let memProjects = [];
-
-async function memLoadProjects() {
-  const note = $("mem-project-note");
-  try {
-    const res = await get("/api/memory/projects");
-    memProjects = res.projects || [];
-    const sel = $("mem-project");
-    sel.replaceChildren();
-    for (const p of memProjects) {
-      const opt = el("option", null, `${p.name}（${p.id} · ${p.memory_count} 筆記憶）`);
-      opt.value = p.id;
-      if (p.is_current) opt.selected = true;
-      sel.append(opt);
-    }
-    $("mem-use").disabled = true;
-    const cur = (res.projects || []).find((p) => p.is_current);
-    if (cur) {
-      const plats = (cur.platforms || []).length ? `涵蓋平台：${cur.platforms.join("、")} · ` : "";
-      note.textContent = `${plats}${cur.note || ""}`.replace(/ · $/, "");
-    }
-  } catch (err) {
-    note.textContent = err.message;
-  }
-}
-
-$("mem-project").addEventListener("change", () => { $("mem-use").disabled = false; });
-
-$("mem-use").addEventListener("click", async () => {
-  const id = $("mem-project").value;
-  if (!id || !confirm(`切換目前專案為「${id}」？AI agent 之後的搜尋與寫入都會落在這個專案。`)) return;
-  try {
-    await post("/api/memory/projects/use", { project_id: id });
-    await memLoadProjects();
-    await memRefresh();
-  } catch (err) { $("mem-project-note").textContent = err.message; }
-});
-
-$("mem-new").addEventListener("click", async () => {
-  const id = (prompt("新專案 id（英文數字與 -_，1–64 字，例 demo-board）：") || "").trim();
-  if (!id) return;
-  const name = (prompt("專案顯示名稱：", id) || "").trim() || id;
-  const platforms = (prompt("涵蓋平台（逗號分隔，可留空）：", "") || "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  try {
-    await post("/api/memory/projects", { project_id: id, name, platforms });
-    await memLoadProjects();
-    $("mem-project").value = id;
-    $("mem-project-note").textContent = `已建立專案 ${id}；選它後按「切換」開始使用。`;
-  } catch (err) { $("mem-project-note").textContent = err.message; }
-});
-
-$("mem-rename").addEventListener("click", async () => {
-  const id = $("mem-project").value;
-  if (!id) return;
-  const proj = memProjects.find((p) => p.id === id) || {};
-  const cur = (prompt(`修改專案 ${id} 的名稱：`, proj.name || id) || "").trim();
-  if (!cur) return;
-  // 預填現值：留空＝清空（不再是「不更新」），與表單直覺一致。
-  const platforms = (prompt("涵蓋平台（逗號分隔，留空＝清空）：",
-                            (proj.platforms || []).join(", ")) || "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  const body = { project_id: id, name: cur, platforms };
-  try {
-    await post("/api/memory/projects/update", body);
-    await memLoadProjects();
-    $("mem-project-note").textContent = `已更新專案 ${id}。`;
-  } catch (err) { $("mem-project-note").textContent = err.message; }
-});
-
-$("mem-export").addEventListener("click", () => {
-  // GET 直接下載 .bamem.zip（含 manifest.json）；匯出內容屬公司資料，僅限內部流通。
-  const a = document.createElement("a");
-  a.href = `/api/memory/export?project_id=${encodeURIComponent($("mem-project").value || "")}`;
-  a.download = "";
-  a.click();
-});
-
-$("mem-import").addEventListener("click", () => $("mem-import-file").click());
-
-function fileToBase64(file) {
-  return file.arrayBuffer().then((buf) => {
-    const bytes = new Uint8Array(buf);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000)
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-  });
-}
-
-$("mem-import-file").addEventListener("change", async () => {
-  const file = $("mem-import-file").files[0];
-  if (!file) return;
-  $("mem-import-file").value = "";
-  const note = $("mem-project-note");
-  try {
-    const package_base64 = await fileToBase64(file);
-    const target = $("mem-project").value || undefined;
-    const preview = await post("/api/memory/import",
-      { package_base64, dry_run: true, target_project: target });
-    const ins = Object.entries(preview.inserted || {}).map(([k, v]) => `${k} ${v}`).join("、") || "無";
-    const conflicts = (preview.kept_both || 0) + (preview.skipped_conflict || 0);
-    const msg = `來源專案 ${preview.source_project} → ${preview.target_project}\n`
-      + `將新增：${ins}\n內容相同跳過：${preview.skipped_same} 筆 · 衝突：${conflicts} 筆\n`
-      + `衝突一律採 keep-both（並存，不覆蓋本機）。確定匯入？`;
-    if (!confirm(msg)) { note.textContent = "已取消匯入（僅預覽，未寫入）。"; return; }
-    const r = await post("/api/memory/import", { package_base64, target_project: target });
-    const total = Object.values(r.inserted || {}).reduce((a, b) => a + b, 0);
-    note.textContent = `匯入完成：新增 ${total} 筆、相同跳過 ${r.skipped_same} 筆、`
-      + `衝突並存 ${r.kept_both} 筆、跳過 ${r.skipped_conflict} 筆、證據檔 ${r.evidence_files} 個。`
-      + "匯入的記憶第一次重用前，AI 仍須依 §12.3 做現況三段檢查。";
-    await memLoadProjects();
-  } catch (err) {
-    note.textContent = err.message;
-  }
-});
-
-
-/* ---------- Web KVM（K1，plan §4）----------
- * 開始操作後：畫面上的滑鼠（絕對座標 0..4095）與整頁鍵盤（KeyboardEvent.code）
- * 送到 daemon，由 HID 介面（目前是模擬裝置 FakeHid）轉成 USB HID 報告。
- * 送出採單一佇列、一次只有一個請求在路上，順序固定；滑鼠移動只保留最新一筆。
- * 失焦／切分頁／離開頁面一律「全部放開」；按住任何鍵時每秒送心跳，
- * daemon 超過 3 秒沒收到就自動放開（瀏覽器當掉也不會卡鍵）。
- * 宣告用 var：route() 在檔案前段就會呼叫 videoLeave()，let 會落在 TDZ。 */
+/* =====================================================================
+ * Web KVM：開始操作後，畫面上的滑鼠（0..4095）與整頁鍵盤（KeyboardEvent.code）送到目前 SUT。
+ * 一次只有一個請求在路上；滑鼠移動只留最新一筆；失焦／切分頁／離開一律全部放開；
+ * 按住任何鍵時每秒送心跳，服務超過 3 秒沒收到就自動放開。
+ * ===================================================================== */
 var kvmActive = false;
 var kvmQueue = [];
 var kvmSending = false;
@@ -1125,111 +808,67 @@ var kvmRcptTimer = null;
 var kvmRcptSeq = 0;
 var kvmRcptRows = [];
 var kvmLocked = false;
+var kvmSynthMods = new Set();
 var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
-
-function fillKvmDutSelect(duts) {
-  const sel = $("kvm-dut");
-  if (!sel) return;
-  const current = sel.value || localStorage.getItem("ba.kvmDut") || "";
-  const rows = duts || [];
-  sel.replaceChildren(...rows.map((d) => {
-    const o = el("option", "", d.dut_id);
-    o.value = d.dut_id;
-    o.dataset.perm = d.effective_permission || "readonly";
-    return o;
-  }));
-  if (current && rows.some((d) => d.dut_id === current)) sel.value = current;
-  kvmShowPerm();
-}
-
-function kvmShowPerm() {
-  const sel = $("kvm-dut");
-  const opt = sel.selectedOptions[0];
-  const perm = opt ? opt.dataset.perm : "";
-  const okPerm = perm === "console_hid" || perm === "power" || perm === "flash";
-  $("kvm-perm").textContent = opt ? "權限：" + perm : "沒有 DUT";
-  $("kvm-perm").className = "tb-badge" + (okPerm ? " tb-badge--ok" : "");
-  if (!kvmActive) $("kvm-toggle").disabled = !okPerm;
-  $("kvm-toggle").title = okPerm
-    ? "開始後，在畫面上的滑鼠與鍵盤會送到測試機；結束或切到別的視窗會自動放開所有按鍵"
-    : "需要 console_hid 權限：請到 DUT 頁授權";
-}
-$("kvm-dut").addEventListener("change", () => {
-  localStorage.setItem("ba.kvmDut", $("kvm-dut").value);
-  kvmShowPerm();
-});
 
 async function kvmRefresh() {
   try {
     const st = await get("/api/kvm/status");
-    $("kvm-backend").textContent = st.hid.backend === "fake" ? "模擬裝置" : st.hid.backend;
-    $("kvm-backend").className = "tb-badge" + (st.hid.backend === "fake" ? " tb-badge--warn" : " tb-badge--ok");
-    if (st.active && !kvmActive) {
-      // 另一個分頁（或上次沒結束）的操作：只顯示，不接手
-      $("kvm-state").textContent = `${st.dut_id} 操作中（其他分頁）`;
-    }
-  } catch (err) { $("kvm-state").textContent = err.message; }
+    const fake = st.hid.backend === "fake";
+    $("kvm-backend").classList.toggle("tb-hidden", !fake);
+    $("mod-hid").textContent = fake ? "模擬" : "已連接";
+    $("mod-hid").className = "tb-badge " + (fake ? "tb-badge--warn" : "tb-badge--ok");
+    $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）" : `介面：${st.hid.backend}`;
+    const note = $("kvm-note");
+    if (st.active && !kvmActive) { note.textContent = `${st.dut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
+    else if (!kvmActive) note.classList.add("tb-hidden");
+  } catch { /* 下次再試 */ }
 }
-
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", active);
-  $("kvm-toggle").innerHTML = active
-    ? '<i data-tb-icon="square"></i>結束操作'
-    : '<i data-tb-icon="monitor"></i>開始操作';
-  if (window.TbIcons) TbIcons.render($("kvm-toggle"));
-  $("kvm-toggle").classList.toggle("tb-btn--danger", active);
-  $("kvm-toggle").classList.toggle("tb-btn--primary", !active);
-  $("kvm-dut").disabled = active;
-  $("kvm-release").disabled = !active;
-  document.querySelectorAll("#kvm-bar [data-sp]").forEach((b) => { b.disabled = !active; });
-  $("kvm-state").textContent = active
-    ? "操作中：滑鼠在畫面上、鍵盤整頁都會送到測試機"
-    : "";
-  if (!active) kvmShowPerm();
+  $("kvm-bar").classList.toggle("tb-hidden", !active);
+  $("kvm-start").classList.toggle("tb-hidden", active);
+  $("kvm-state").textContent = active ? `鍵盤和滑鼠會送到 ${sutName(curSut())}；切到別的視窗會自動放開按鍵` : "";
+  if (active) $("kvm-note").classList.add("tb-hidden");
 }
-
 async function kvmStart() {
-  const dut = $("kvm-dut").value;
-  if (!dut) { $("kvm-state").textContent = "請先選 DUT"; return; }
-  try {
-    await post("/api/kvm/start", { dut_id: dut });
-  } catch (err) { $("kvm-state").textContent = err.message; return; }
+  const d = curSut();
+  if (!d) { toast("先到設定新增測試機", "warn"); return; }
+  if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › 測試機 改成「可操作」`, "warn", 5000); return; }
+  try { await post("/api/kvm/start", { dut_id: d.dut_id }); } catch (err) { fail(err); return; }
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmSetUi(true);
   kvmRcptPoll();
   if (!kvmRcptTimer) kvmRcptTimer = setInterval(kvmRcptPoll, 500);
   kvmLockKeyboard();
 }
-
 async function kvmStop(reason) {
   if (!kvmActive) return;
   kvmSetUi(false);
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmStopHb();
   kvmUnlockKeyboard();
-  try { await post("/api/kvm/stop", { reason: reason || "operator" }); }
-  catch (err) { $("kvm-state").textContent = err.message; }
+  try { await post("/api/kvm/stop", { reason: reason || "operator" }); } catch { /* 服務端可能已結束 */ }
   setTimeout(kvmRcptPoll, 200);
   if (kvmRcptTimer) { clearInterval(kvmRcptTimer); kvmRcptTimer = null; }
 }
-
-$("kvm-toggle").addEventListener("click", () => { if (kvmActive) kvmStop("operator"); else kvmStart(); });
+$("kvm-start").addEventListener("click", kvmStart);
+$("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已結束操作，按鍵全部放開"); });
 $("kvm-release").addEventListener("click", () => kvmReleaseAll("button"));
-document.querySelectorAll("#kvm-bar [data-sp]").forEach((b) => {
-  b.addEventListener("click", () => kvmPush({ t: "sp", name: b.dataset.sp }));
-});
+tbMenu("#kvm-keys", [
+  { group: "瀏覽器會攔下來的鍵" },
+  { label: "Ctrl + Alt + Del", kbd: "重開機", name: "ctrl_alt_del" }, { label: "Win", name: "win" },
+  { label: "Alt + Tab", name: "alt_tab" }, { label: "Alt + F4", name: "alt_f4" }, "-",
+  { label: "F11", name: "f11" }, { label: "Esc", name: "esc" }, { label: "PrtSc", name: "prtsc" },
+], { onSelect: (it) => kvmPush({ t: "sp", name: it.name }) });
 
 function kvmPush(ev) {
   if (!kvmActive) return;
-  if (ev.t === "mm" && kvmQueue.length && kvmQueue[kvmQueue.length - 1].t === "mm") {
-    kvmQueue[kvmQueue.length - 1] = ev;  // 只留最新的滑鼠位置
-  } else {
-    kvmQueue.push(ev);
-  }
+  if (ev.t === "mm" && kvmQueue.length && kvmQueue[kvmQueue.length - 1].t === "mm") kvmQueue[kvmQueue.length - 1] = ev;
+  else kvmQueue.push(ev);
   kvmFlush();
 }
-
 async function kvmFlush() {
   if (kvmSending || !kvmQueue.length || !kvmActive) return;
   kvmSending = true;
@@ -1237,43 +876,34 @@ async function kvmFlush() {
   try {
     await post("/api/kvm/input", { events: batch });
   } catch (err) {
-    // 權限被收回、daemon 重開等：結束操作並顯示原因
     kvmSending = false;
     const msg = err.message;
     await kvmStop("error");
-    $("kvm-state").textContent = msg.startsWith("KVM_NOT_ACTIVE")
-      ? "操作已在服務端結束（權限被收回、服務重開或其他分頁結束了操作）"
-      : "操作已結束：" + msg;
+    const note = $("kvm-note");
+    note.textContent = msg.startsWith("KVM_NOT_ACTIVE") ? "操作已在服務端結束（權限被收回、服務重開，或其他分頁結束了操作）。" : "操作已結束：" + msg;
+    note.classList.remove("tb-hidden");
     return;
   }
   kvmSending = false;
   if (kvmQueue.length) kvmFlush();
 }
-
-function kvmReleaseAll(reason) {
+function kvmReleaseAll() {
   if (!kvmActive) return;
   kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
   kvmStopHb();
   kvmPush({ t: "ra" });
 }
-
 function kvmStartHb() {
-  if (!kvmHbTimer) kvmHbTimer = setInterval(() => {
-    if (kvmHeld.size || kvmButtons) kvmPush({ t: "hb" }); else kvmStopHb();
-  }, 1000);
+  if (!kvmHbTimer) kvmHbTimer = setInterval(() => { if (kvmHeld.size || kvmButtons) kvmPush({ t: "hb" }); else kvmStopHb(); }, 1000);
 }
 function kvmStopHb() { if (kvmHbTimer) { clearInterval(kvmHbTimer); kvmHbTimer = null; } }
 
-/* 鍵盤：操作中整頁攔截（操作中本來就不該打在頁面上）。
- * e.code 是實體鍵位置（不受輸入法／大小寫影響）；少數虛擬鍵盤或遠端工具
- * 不給 code，就從 e.key 推回來。修飾鍵若沒有自己的 keydown（同上），
- * 依 ctrlKey/shiftKey/altKey/metaKey 補送，主鍵放開後一起放開。 */
-var KVM_NAMED = new Set(["Enter", "Escape", "Tab", "Backspace", "Delete", "Insert", "Home",
-  "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-  "CapsLock", "PrintScreen", "ScrollLock", "Pause", "ContextMenu", "NumLock"]);
+/* 鍵盤：操作中整頁攔截。e.code 是實體鍵位置；少數虛擬鍵盤不給 code 就從 e.key 推回。
+ * 修飾鍵沒有自己的 keydown 時，依 ctrlKey/shiftKey/altKey/metaKey 補送，主鍵放開後一起放開。 */
+var KVM_NAMED = new Set(["Enter", "Escape", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "CapsLock", "PrintScreen", "ScrollLock", "Pause", "ContextMenu", "NumLock"]);
 var KVM_MODS = [["ctrlKey", "ControlLeft", "ControlRight"], ["shiftKey", "ShiftLeft", "ShiftRight"],
   ["altKey", "AltLeft", "AltRight"], ["metaKey", "MetaLeft", "MetaRight"]];
-var kvmSynthMods = new Set();
 function kvmCodeOf(e) {
   if (e.code && !KVM_SKIP_CODES.has(e.code)) return e.code;
   const k = e.key || "";
@@ -1284,20 +914,16 @@ function kvmCodeOf(e) {
   return "";
 }
 function kvmIsMod(code) { return /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code); }
+function kvmInUi(e) { return e.target && e.target.closest && e.target.closest(".tb-menu, dialog"); }
 document.addEventListener("keydown", (e) => {
-  if (!kvmActive) return;
+  if (!kvmActive || kvmInUi(e)) return;
   const code = kvmCodeOf(e);
   if (!code) return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (e.repeat && kvmHeld.has(code)) return;  // 自動重複由測試機自己處理
+  e.preventDefault(); e.stopPropagation();
+  if (e.repeat && kvmHeld.has(code)) return;
   if (!kvmIsMod(code)) {
     for (const [flag, left, right] of KVM_MODS) {
-      if (e[flag] && !kvmHeld.has(left) && !kvmHeld.has(right)) {
-        kvmHeld.add(left);
-        kvmSynthMods.add(left);
-        kvmPush({ t: "kd", code: left });
-      }
+      if (e[flag] && !kvmHeld.has(left) && !kvmHeld.has(right)) { kvmHeld.add(left); kvmSynthMods.add(left); kvmPush({ t: "kd", code: left }); }
     }
   }
   kvmHeld.add(code);
@@ -1305,18 +931,13 @@ document.addEventListener("keydown", (e) => {
   kvmStartHb();
 }, true);
 document.addEventListener("keyup", (e) => {
-  if (!kvmActive) return;
+  if (!kvmActive || kvmInUi(e)) return;
   const code = kvmCodeOf(e);
   if (!code) return;
-  e.preventDefault();
-  e.stopPropagation();
-  kvmHeld.delete(code);
-  kvmSynthMods.delete(code);
+  e.preventDefault(); e.stopPropagation();
+  kvmHeld.delete(code); kvmSynthMods.delete(code);
   kvmPush({ t: "ku", code });
-  if (!kvmIsMod(code)) {
-    for (const m of kvmSynthMods) { kvmHeld.delete(m); kvmPush({ t: "ku", code: m }); }
-    kvmSynthMods.clear();
-  }
+  if (!kvmIsMod(code)) { for (const m of kvmSynthMods) { kvmHeld.delete(m); kvmPush({ t: "ku", code: m }); } kvmSynthMods.clear(); }
 }, true);
 
 /* 滑鼠：扣掉 object-fit 黑邊後換算 0..4095 */
@@ -1331,15 +952,11 @@ function kvmPos(e) {
   if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
   return { x: Math.round(fx * 4095), y: Math.round(fy * 4095) };
 }
-var kvmMoveRaf = 0;
-var kvmMoveLast = null;
+var kvmMoveRaf = 0, kvmMoveLast = null;
 $("vid-img").addEventListener("mousemove", (e) => {
   if (!kvmActive) return;
   kvmMoveLast = kvmPos(e);
-  if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => {
-    kvmMoveRaf = 0;
-    if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y });
-  });
+  if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
 });
 $("vid-img").addEventListener("mousedown", (e) => {
   if (!kvmActive) return;
@@ -1363,52 +980,558 @@ $("vid-img").addEventListener("wheel", (e) => {
   const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
   kvmPush({ t: "wh", d: steps });
 }, { passive: false });
-
-/* 失焦／切分頁／離開：全部放開，避免卡鍵 */
-window.addEventListener("blur", () => kvmReleaseAll("blur"));
-document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll("hidden"); });
+window.addEventListener("blur", () => kvmReleaseAll());
+document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll(); });
 window.addEventListener("pagehide", () => {
   if (!kvmActive) return;
-  // 頁面關閉時 fetch 可能被取消：用 keepalive 送出結束
   fetch("/api/kvm/stop", { method: "POST", keepalive: true,
     headers: { "X-Toolbox-Request": "1", "Content-Type": "application/json" },
     body: JSON.stringify({ reason: "page_closed" }) }).catch(() => {});
 });
-
 /* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到測試機（長按 Esc 離開） */
 function kvmLockKeyboard() {
   if (!kvmActive || kvmLocked || !document.fullscreenElement) return;
-  if (navigator.keyboard && navigator.keyboard.lock) {
-    navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
-  }
+  if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
 }
 function kvmUnlockKeyboard() {
   if (kvmLocked && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
   kvmLocked = false;
 }
-document.addEventListener("fullscreenchange", () => {
-  if (document.fullscreenElement) kvmLockKeyboard(); else kvmLocked = false;
-});
+document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement) kvmLockKeyboard(); else kvmLocked = false; });
 
-/* 模擬裝置收到的報告 */
 async function kvmRcptPoll() {
   try {
     const r = await get(`/api/kvm/receipts?after=${kvmRcptSeq}&limit=60`);
-    if (r.last_seq < kvmRcptSeq) kvmRcptRows = [];  // daemon 重開
+    if (r.last_seq < kvmRcptSeq) kvmRcptRows = [];
     kvmRcptSeq = r.last_seq;
     if (!r.receipts.length) return;
     kvmRcptRows = kvmRcptRows.concat(r.receipts).slice(-30);
     $("kvm-receipts").textContent = kvmRcptRows.map((x) => {
-      const t = fmtTime(x.t);
+      const t = fmtLogTime(x.t);
       if (x.kind === "keyboard") {
         const parts = [...x.mods, ...x.keys];
         return `${t}  鍵盤  ${parts.length ? parts.join(" + ") : "（全部放開）"}    ${x.frame}`;
       }
-      const btn = ["", "左", "右", "左+右", "中", "左+中", "右+中", "三鍵"][x.buttons & 7] || "";
+      const b = ["", "左", "右", "左+右", "中", "左+中", "右+中", "三鍵"][x.buttons & 7] || "";
       const wh = x.wheel ? `  滾輪 ${x.wheel > 127 ? x.wheel - 256 : x.wheel}` : "";
-      return `${t}  滑鼠  (${x.x}, ${x.y})${btn ? "  按著" + btn + "鍵" : ""}${wh}    ${x.frame}`;
+      return `${t}  滑鼠  (${x.x}, ${x.y})${b ? "  按著" + b + "鍵" : ""}${wh}    ${x.frame}`;
     }).join("\n");
     const box = $("kvm-receipts");
     box.scrollTop = box.scrollHeight;
   } catch { /* 下次再試 */ }
 }
+
+/* =====================================================================
+ * 紀錄 › UART log
+ * ===================================================================== */
+let histSid = null;
+let histRange = false;
+const hist = tbLogView("#hist-log", {
+  key: "ba.hist", interval: 1000, rules: LOG_RULES, autoStart: false, emptyText: "選一段收集紀錄。",
+  fetch: async (cursor) => {
+    if (!histSid || histRange) return { lines: [], status: histRange ? "正在看搜尋結果附近" : "" };
+    const res = await get(`/api/log/tail?session_id=${enc(histSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
+    $("log-count").textContent = `共 ${fmtBytes(res.total)}` + (res.gaps && res.gaps.length ? ` · 中斷 ${res.gaps.length} 段` : "");
+    const s = sessionsCache.find((x) => x.session_id === histSid);
+    return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: s && s.state === "active" ? "收集中" : "已結束" };
+  },
+});
+let sessionsCache = [];
+async function fillSessionSelect() {
+  const sel = $("log-session");
+  try { sessionsCache = await get("/api/sessions"); } catch { return; }
+  const rows = sessionsCache.slice(0, 100);
+  const cur = sel.value || histSid;
+  if (!rows.length) {
+    const o = el("option", "", "還沒有收集紀錄"); o.value = "";
+    sel.replaceChildren(o);
+    return;
+  }
+  sel.replaceChildren(...rows.map((r) => {
+    const d = duts.find((x) => x.dut_id === r.dut_id);
+    const o = el("option", "", `${sutName(d) || r.dut_id} · ${r.kind === "console" ? "Console" : "log"} · ${fmtStamp(Date.parse(r.created_utc))} 起${r.state === "active" ? "（收集中）" : ""}`);
+    o.value = r.session_id;
+    return o;
+  }));
+  const mine = rows.find((r) => r.dut_id === sutId && r.state === "active");
+  sel.value = cur && rows.some((r) => r.session_id === cur) ? cur : (mine || rows[0]).session_id;
+  if (sel.value !== histSid) histReset(sel.value);
+}
+function histReset(sid) {
+  hist.stop(); hist.clear();
+  histSid = sid || null; histRange = false;
+  $("log-live").classList.add("tb-hidden");
+  $("log-banner").classList.add("tb-hidden");
+  $("log-results").classList.add("tb-hidden");
+  $("log-count").textContent = "";
+  if (histSid && curPage === "records") hist.start();
+}
+$("log-session").addEventListener("change", () => histReset($("log-session").value));
+$("log-live").addEventListener("click", () => histReset(histSid));
+
+function showBanner(text) {
+  $("log-banner-text").textContent = text;
+  $("log-banner").classList.toggle("tb-hidden", !text);
+}
+$("log-search-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const pattern = $("log-pattern").value.trim();
+  if (!histSid || !pattern) return;
+  try {
+    const res = await get(`/api/log/search?session_id=${enc(histSid)}&pattern=${enc(pattern)}&max_matches=100`);
+    const box = $("log-results");
+    box.classList.remove("tb-hidden");
+    box.open = true;
+    $("log-results-sum").textContent = `整份搜尋「${pattern}」：${res.match_count} 筆` + (res.has_more ? "（只列前 100 筆）" : "");
+    $("log-results-list").replaceChildren(...res.matches.slice(0, 100).map((m) => {
+      const item = el("div", "tb-list__item");
+      const main = el("div", "tb-list__main");
+      main.append(el("div", "tb-list__sub tb-mono", fmtLogTime(m.t_ms)), el("code", "", m.text.slice(0, 300)));
+      item.append(main, btn("看附近", "tb-btn--sm", () => viewAround(m.goffset, pattern)));
+      return item;
+    }));
+    if (!res.matches.length) $("log-results-list").replaceChildren(el("div", "ba-empty", "沒有找到。"));
+  } catch (err) { fail(err); }
+});
+async function viewAround(goffset, pattern) {
+  try {
+    const start = Math.max(0, goffset - 4096);
+    const res = await get(`/api/log/range?session_id=${enc(histSid)}&start=${start}&length=32768`);
+    hist.stop(); hist.clear();
+    histRange = true;
+    hist.append(res.lines.map(fmtLine));
+    // 用 log 檢視器自己的搜尋把關鍵字標出來並跳過去
+    const box = $("hist-log");
+    const q = box.querySelector(".tb-logview__bar input");
+    const re = box.querySelector("[data-k=re]");
+    let ok = true;
+    try { new RegExp(pattern); } catch { ok = false; }
+    if (re) re.setAttribute("aria-pressed", ok ? "true" : "false");
+    if (q) { q.value = pattern; q.dispatchEvent(new Event("input")); }
+    showBanner(`正在看搜尋結果附近的 ${res.lines.length} 行，不會自動更新。`);
+    $("log-live").classList.remove("tb-hidden");
+  } catch (err) { fail(err); }
+}
+tbMenu("#log-export", [
+  { label: "純文字（.txt）", icon: "file-text", fmt: "txt" },
+  { label: "JSON（含時間與位置）", icon: "file-code", fmt: "json" },
+], { onSelect: async (it) => {
+  if (!histSid) return;
+  try {
+    const res = await post("/api/log/export", { session_id: histSid, fmt: it.fmt });
+    const name = res.path.split(/[\\/]/).pop();
+    tbAlert({ title: "已匯出", html: `<p class="tb-dialog__msg">存在：<code>${esc(res.path)}</code></p>`
+      + `<p class="tb-dialog__msg"><a class="tb-btn tb-btn--primary" href="/api/exports/${enc(name)}" download>${TbIcons.svg("download")}下載</a></p>`
+      + `<p class="tb-field__hint">sha256 ${esc(res.sha256.slice(0, 16))}…</p>` });
+  } catch (err) { fail(err); }
+} });
+tbMenu("#log-more", [
+  { label: "完整性檢查", icon: "circle-check", onClick: async () => {
+    if (!histSid) return;
+    try {
+      const res = await get(`/api/log/verify?session_id=${enc(histSid)}`);
+      if (res.ok) toast(`完整性檢查通過（${res.chunks_checked} 段）`, "ok");
+      else tbAlert({ title: "完整性檢查發現問題", message: `${res.problems.length} 筆：${JSON.stringify(res.problems.slice(0, 3))}` });
+    } catch (err) { fail(err); }
+  } },
+  { label: "複製紀錄代號", icon: "copy", onClick: () => { if (histSid && navigator.clipboard) navigator.clipboard.writeText(histSid).then(() => toast("已複製", "ok", 1500)); } },
+], { align: "end" });
+
+/* ---------- 紀錄 › AI 活動 ---------- */
+let actCursor = 0;
+let actEvents = [];
+const actChips = tbChips("#act-chips", { mode: "multi" });
+$("act-chips").addEventListener("click", () => setTimeout(renderActivity, 0));
+function fillActivityDutSelect() {
+  const sel = $("act-dut");
+  if (document.activeElement === sel) return;
+  const current = sel.value || sutId || "mcp";
+  const opts = [...duts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.dut_id; return o; })];
+  const m = el("option", "", "AI（不分測試機）"); m.value = "mcp"; opts.push(m);
+  sel.replaceChildren(...opts);
+  sel.value = opts.some((o) => o.value === current) ? current : opts[0].value;
+}
+async function refreshActivity(reset) {
+  const dut = $("act-dut").value;
+  if (!dut) return;
+  if (reset) { actCursor = 0; actEvents = []; }
+  try {
+    const res = await get(`/api/events?dut_id=${enc(dut)}&after_index=${actCursor}&limit=200`);
+    if (res.events.length || reset) {
+      actEvents = actEvents.concat(res.events.map((e) => ({ ...e, dut_id: dut }))).slice(-1000);
+      actCursor = res.next_index !== undefined ? res.next_index : actCursor + res.events.length;
+      renderActivity();
+    }
+  } catch { /* ignore transient */ }
+}
+function renderActivity() {
+  const want = actChips.values();
+  const rows = actEvents.filter((e) => !want.length || want.includes(eventCategory(e.type))).slice().reverse().slice(0, 300);
+  renderTimeline($("act-list"), rows, want.length ? "沒有符合篩選的活動。" : "還沒有活動。");
+}
+$("act-dut").addEventListener("change", () => refreshActivity(true));
+
+function recordsEnter() {
+  fillSessionSelect().then(() => { if (histSid && !histRange) { hist.stop(); hist.start(); } });
+  fillActivityDutSelect();
+  if (recTabs && recTabs.current() === "rec-ai") refreshActivity(true);
+}
+
+/* =====================================================================
+ * 記憶
+ * ===================================================================== */
+let memProjects = [];
+let memSearched = false;
+async function memRefresh(first) {
+  await memLoadProjects();
+  try {
+    const st = await get("/api/memory/status");
+    const c = st.counts || {};
+    $("mem-status").textContent = st.available
+      ? `觀察 ${c.observations} · 做法 ${c.procedures} · 除錯筆記 ${c.debug_notes} · 裝置 ${c.devices}` + (st.fts5 ? "" : " · 全文索引不可用（關鍵字搜尋照常）")
+      : `記憶資料庫不能用：${st.reason}`;
+  } catch (err) { $("mem-status").textContent = err.message; }
+  const box = $("mem-sessions");
+  try {
+    const res = await get("/api/memory/session");
+    const tasks = res.tasks || [];
+    if (!tasks.length) box.replaceChildren(el("div", "ba-empty", "目前沒有進行中的任務。AI 記錄任務進度後會顯示在這裡。"));
+    else box.replaceChildren(...tasks.map((t) => {
+      const card = el("div", "tb-card");
+      const head = el("div", "tb-row");
+      head.append(el("strong", "", t.goal || "（沒寫目標）"), el("span", "tb-spacer"));
+      if (t.stale) { const b = badge("可能過時", "warn"); b.title = "最後一次存檔之後還有超過 10 分鐘的新事件"; head.append(b); }
+      head.append(badge(t.status === "active" ? "進行中" : t.status, t.status === "active" ? "ok" : ""));
+      const s = t.state || {};
+      const kv = el("dl", "tb-kv ba-mt-s");
+      const add = (k, v) => { if (v) kv.append(el("dt", "", k), el("dd", "", v)); };
+      add("測試機", sutName(duts.find((d) => d.dut_id === t.dut_id)) || t.dut_id);
+      add("已完成", s.progress && s.progress.length ? s.progress.map(String).join("；") : "");
+      add("下一步", s.next && s.next.length ? s.next.map(String).join("；") : "");
+      add("最後驗證", t.last_verified || "");
+      add("更新", fmtStamp(t.updated_utc_ms));
+      card.append(head, kv);
+      return card;
+    }));
+  } catch (err) { box.replaceChildren(el("div", "ba-empty", err.message)); }
+  if (first && !memSearched) { memSearched = true; memSearch(); }
+}
+async function memSearch() {
+  const q = $("mem-query").value.trim();
+  const box = $("mem-results");
+  try {
+    const res = await get(`/api/memory/search?query=${enc(q)}&verified_only=${$("mem-all").checked ? 0 : 1}&limit=30`);
+    $("mem-count").textContent = `${res.browse ? "最近" : "找到"} ${res.count} 筆`;
+    if (!res.count) {
+      box.replaceChildren(el("div", "ba-empty", res.browse
+        ? ($("mem-all").checked ? "這個專案還沒有記憶。" : "這個專案沒有「已驗證」的記憶，打開「含未驗證」可以看全部。")
+        : "沒有符合的記憶。"));
+      return;
+    }
+    box.replaceChildren(...res.hits.map((h) => {
+      const item = el("div", "tb-list__item");
+      item.append(icon("lightbulb"));
+      const main = el("div", "tb-list__main");
+      main.append(el("div", "tb-list__title", h.preview || h.id), el("div", "tb-list__sub", `${h.kind} · ${fmtStamp(h.updated_utc_ms)}`));
+      item.append(main);
+      if (h.imported_from) item.append(badge("匯入的", "warn"));
+      item.append(badge(h.verified === "verified" ? "已驗證" : h.verified === "candidate" ? "待驗證" : h.verified, h.verified === "verified" ? "ok" : ""));
+      return item;
+    }));
+    renderIcons(box);
+  } catch (err) { box.replaceChildren(el("div", "ba-empty", err.message)); }
+}
+$("mem-search-form").addEventListener("submit", (e) => { e.preventDefault(); memSearch(); });
+$("mem-all").addEventListener("change", memSearch);
+
+async function memLoadProjects() {
+  const note = $("mem-project-note");
+  try {
+    const res = await get("/api/memory/projects");
+    memProjects = res.projects || [];
+    const sel = $("mem-project");
+    sel.replaceChildren(...memProjects.map((p) => {
+      const o = el("option", "", `${p.name}（${p.memory_count} 筆）`);
+      o.value = p.id; if (p.is_current) o.selected = true;
+      return o;
+    }));
+    const cur = memProjects.find((p) => p.is_current);
+    note.textContent = cur ? [(cur.platforms || []).length ? `涵蓋平台：${cur.platforms.join("、")}` : "", cur.note || ""].filter(Boolean).join(" · ") : "";
+  } catch (err) { note.textContent = err.message; }
+}
+$("mem-project").addEventListener("change", async () => {
+  const id = $("mem-project").value;
+  const p = memProjects.find((x) => x.id === id);
+  const ok = await tbConfirm({ title: "切換專案？", message: `之後 AI 搜尋和寫入的記憶都會在「${p ? p.name : id}」。`, accept: "切換" });
+  if (!ok) { const cur = memProjects.find((x) => x.is_current); if (cur) $("mem-project").value = cur.id; return; }
+  try { await post("/api/memory/projects/use", { project_id: id }); toast("已切換專案", "ok"); memSearched = false; await memRefresh(true); } catch (err) { fail(err); }
+});
+
+let projMode = "create";
+const projDlg = tbDialog("#dlg-project", { onAccept: () => { saveProject(); return false; } });
+function openProject(mode) {
+  projMode = mode;
+  const cur = memProjects.find((p) => p.id === $("mem-project").value) || {};
+  $("proj-dlg-title").textContent = mode === "create" ? "新增專案" : "修改專案";
+  $("proj-id").value = mode === "create" ? "" : cur.id || "";
+  $("proj-id").readOnly = mode !== "create";
+  $("proj-name").value = mode === "create" ? "" : cur.name || "";
+  $("proj-plat").value = mode === "create" ? "" : (cur.platforms || []).join(", ");
+  $("proj-err").hidden = true;
+  projDlg.open();
+}
+async function saveProject() {
+  const id = $("proj-id").value.trim();
+  const name = $("proj-name").value.trim() || id;
+  const platforms = $("proj-plat").value.split(",").map((s) => s.trim()).filter(Boolean);
+  const err = $("proj-err");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) { err.textContent = "代號只能用英數字與 - _，1–64 字。"; err.hidden = false; return; }
+  try {
+    if (projMode === "create") await post("/api/memory/projects", { project_id: id, name, platforms });
+    else await post("/api/memory/projects/update", { project_id: id, name, platforms });
+    projDlg.close("ok");
+    await memLoadProjects();
+    toast(projMode === "create" ? `已建立「${name}」；在上方選它就會切換過去` : "已更新專案", "ok");
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+}
+tbMenu("#mem-more", [
+  { label: "新增專案", icon: "plus", onClick: () => openProject("create") },
+  { label: "修改名稱與平台", icon: "pencil", onClick: () => openProject("update") },
+  "-",
+  { label: "匯出記憶封包（.bamem.zip）", icon: "download", onClick: () => {
+    const a = document.createElement("a");
+    a.href = `/api/memory/export?project_id=${enc($("mem-project").value || "")}`;
+    a.download = ""; a.click();
+  } },
+  { label: "匯入記憶封包…", icon: "upload", onClick: () => $("mem-import-file").click() },
+], { align: "end" });
+
+function fileToBase64(file) {
+  return file.arrayBuffer().then((buf) => {
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+}
+$("mem-import-file").addEventListener("change", async () => {
+  const file = $("mem-import-file").files[0];
+  if (!file) return;
+  $("mem-import-file").value = "";
+  try {
+    const package_base64 = await fileToBase64(file);
+    const target = $("mem-project").value || undefined;
+    const pv = await post("/api/memory/import", { package_base64, dry_run: true, target_project: target });
+    const ins = Object.entries(pv.inserted || {}).map(([k, v]) => `${k} ${v}`).join("、") || "無";
+    const conflicts = (pv.kept_both || 0) + (pv.skipped_conflict || 0);
+    const ok = await tbConfirm({ title: "匯入記憶？", accept: "匯入",
+      html: `<dl class="tb-kv"><dt>來源</dt><dd>${esc(pv.source_project)} → ${esc(pv.target_project)}</dd>`
+        + `<dt>會新增</dt><dd>${esc(ins)}</dd><dt>內容相同</dt><dd>${pv.skipped_same} 筆（跳過）</dd>`
+        + `<dt>衝突</dt><dd>${conflicts} 筆（兩邊都留，不覆蓋這台的）</dd></dl>` });
+    if (!ok) { toast("已取消匯入（只預覽，沒有寫入）"); return; }
+    const r = await post("/api/memory/import", { package_base64, target_project: target });
+    const total = Object.values(r.inserted || {}).reduce((a, b) => a + b, 0);
+    tbAlert({ title: "匯入完成", message: `新增 ${total} 筆、相同跳過 ${r.skipped_same} 筆、衝突並存 ${r.kept_both} 筆、證據檔 ${r.evidence_files} 個。匯入的記憶第一次重用前，AI 仍要先核對現況。` });
+    await memRefresh(false);
+  } catch (err) { fail(err); }
+});
+
+/* =====================================================================
+ * 設定
+ * ===================================================================== */
+let sutSig = "";
+function settingsEnter() {
+  renderSutTable(true);
+  refreshPorts();
+  vidLoadDevices().then(() => vidLoadFormats(false));
+  kvmRefresh();
+  refreshDiag();
+}
+function renderSutTable(force) {
+  const sig = JSON.stringify(duts.map((d) => [d.dut_id, d.name, d.topology, d.effective_permission, portLabel(d.ports.log), portLabel(d.ports.console), d.ports.log && d.ports.log.present, (d.sessions || []).filter((s) => s.state === "active").map((s) => s.kind)]));
+  const tbody = $("sut-rows");
+  if (!force && (sig === sutSig || tbody.contains(document.activeElement))) return;
+  sutSig = sig;
+  if (!duts.length) {
+    const td = el("td", "ba-empty", "還沒有測試機。按「新增測試機」，選它接的序列埠。"); td.colSpan = 6;
+    const tr = el("tr"); tr.append(td); tbody.replaceChildren(tr);
+    return;
+  }
+  tbody.replaceChildren(...duts.map((d) => {
+    const tr = el("tr");
+    const name = el("td", "ba-sut-name");
+    name.append(el("b", "", sutName(d)));
+    if (d.name && d.name !== d.dut_id) name.append(el("small", "tb-mono", d.dut_id));
+    const ports = el("td", "ba-port");
+    const baud = d.ports.log && d.ports.log.serial ? ` · ${d.ports.log.serial.baudrate}` : "";
+    ports.textContent = portLabel(d.ports.log) + baud + (d.ports.console ? ` ／ Console ${portLabel(d.ports.console)}` : "");
+    if (d.ports.log && d.ports.log.configured_key) ports.title = d.ports.log.configured_key;
+    const st = el("td");
+    const act = activeSession(d);
+    st.append(act ? badge("收集中", "ok") : d.ports.log && d.ports.log.present === false ? badge("找不到序列埠", "danger") : badge("未收集"));
+    const perm = el("td");
+    const sel = el("select", "tb-select ba-w-auto");
+    sel.setAttribute("aria-label", `${sutName(d)} 的 AI 權限`);
+    for (const lv of ["readonly", "console_hid", "power", "flash"]) {
+      const o = el("option", "", PERM_LABEL[lv]); o.value = lv;
+      if (lv === d.effective_permission) o.selected = true;
+      sel.append(o);
+    }
+    sel.addEventListener("change", async () => {
+      try { await post("/api/permission", { dut_id: d.dut_id, level: sel.value }); toast(`${sutName(d)} 改成「${PERM_LABEL[sel.value]}」`, "ok"); await pollState(); renderSutTable(true); }
+      catch (err) { fail(err); renderSutTable(true); }
+    });
+    perm.append(sel);
+    const acts = el("td");
+    const wrap = el("div", "ba-row-actions");
+    const logSess = activeSession(d, "log");
+    wrap.append(logSess
+      ? btn("停止收集", "tb-btn--sm", () => stopCapture(logSess.session_id, sutName(d)))
+      : btn("開始收集", "tb-btn--sm tb-btn--primary", () => startCapture(d.dut_id, "log")));
+    const more = btn("", "tb-btn--sm tb-btn--ghost tb-btn--icon", null, "ellipsis");
+    more.title = "更多"; more.setAttribute("aria-label", "更多");
+    const items = [{ label: "編輯", icon: "pencil", onClick: () => openSut(d) }];
+    if (d.topology === "separate_uart") {
+      const cs = activeSession(d, "console");
+      items.push(cs ? { label: "停止收 Console", icon: "square", onClick: () => stopCapture(cs.session_id, sutName(d) + " Console") }
+                    : { label: "開始收 Console", icon: "play", onClick: () => startCapture(d.dut_id, "console") });
+    }
+    items.push({ label: "打開工作台", icon: "monitor", onClick: () => go("bench", { sut: d.dut_id }) }, "-",
+      { label: "移除", icon: "x", danger: true, onClick: () => removeSut(d) });
+    tbMenu(more, items, { align: "end" });
+    wrap.append(more);
+    acts.append(wrap);
+    tr.append(name, el("td", "", TOPO_LABEL[d.topology] || d.topology), ports, st, perm, acts);
+    return tr;
+  }));
+  renderIcons(tbody);
+}
+async function removeSut(d) {
+  const ok = await tbConfirm({ title: `移除 ${sutName(d)}？`, message: "收集過的 log 和事件紀錄會保留，之後用同一個代號新增會接回來。", accept: "移除", danger: true });
+  if (!ok) return;
+  try { await post(`/api/duts/${enc(d.dut_id)}/remove`, {}); toast("已移除", "ok"); await pollState(); renderSutTable(true); } catch (err) { fail(err); }
+}
+
+// 新增／編輯測試機
+let sutMode = "create";
+const sutDlg = tbDialog("#dlg-sut", { onAccept: () => { saveSut(); return false; } });
+$("sut-topology").addEventListener("change", () => $("sut-console-field").classList.toggle("tb-hidden", $("sut-topology").value !== "separate_uart"));
+$("sut-form").addEventListener("submit", (e) => { e.preventDefault(); saveSut(); });
+async function fillPortList() {
+  try {
+    const ports = await get("/api/ports");
+    $("port-dl").replaceChildren(...ports.flatMap((p) => {
+      const a = el("option"); a.value = p.device; a.label = p.description || "";
+      const out = [a];
+      if (p.key) { const b = el("option"); b.value = p.key; b.label = `${p.device} ${p.description || ""}`; out.push(b); }
+      return out;
+    }));
+    return ports;
+  } catch { return []; }
+}
+async function openSut(d, presetPort) {
+  sutMode = d ? "update" : "create";
+  $("sut-dlg-title").textContent = d ? `編輯 ${sutName(d)}` : "新增測試機";
+  $("sut-form").reset();
+  $("sut-id").value = d ? d.dut_id : "";
+  $("sut-id").readOnly = !!d;
+  $("sut-name").value = d ? d.name || "" : "";
+  $("sut-topology").value = d ? d.topology : "shared_uart";
+  $("sut-log").value = d ? d.ports.log.configured_key || d.ports.log.current_device || d.ports.log.device_hint || "" : presetPort || "";
+  $("sut-console").value = d && d.ports.console ? d.ports.console.configured_key || d.ports.console.current_device || "" : "";
+  $("sut-baud").value = d && d.ports.log.serial ? d.ports.log.serial.baudrate : 115200;
+  $("sut-note").value = d ? d.note || "" : "";
+  $("sut-err").hidden = true;
+  $("sut-topology").dispatchEvent(new Event("change"));
+  fillPortList();
+  sutDlg.open();
+}
+$("sut-add").addEventListener("click", () => openSut(null));
+function bindingFrom(value, baud) {
+  const v = value.trim();
+  if (!v) throw new Error("序列埠不能空白");
+  const serial = { baudrate: Number(baud) || 115200 };
+  if (/^COM\d+$/i.test(v)) return { device_hint: v.toUpperCase(), serial };
+  return { key: v, serial };
+}
+async function saveSut() {
+  const err = $("sut-err");
+  try {
+    const id = $("sut-id").value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) throw new Error("代號只能用英數字與 . _ -，最多 64 字。");
+    const topology = $("sut-topology").value;
+    const ports = { log: bindingFrom($("sut-log").value, $("sut-baud").value) };
+    if (topology === "separate_uart") ports.console = bindingFrom($("sut-console").value, $("sut-baud").value);
+    const payload = { name: $("sut-name").value.trim() || id, topology, ports, note: $("sut-note").value };
+    if (sutMode === "create") await post("/api/duts", { dut_id: id, ...payload });
+    else await post(`/api/duts/${enc(id)}/update`, payload);
+    sutDlg.close("ok");
+    toast(sutMode === "create" ? `已新增 ${payload.name}` : "已儲存", "ok");
+    if (sutMode === "create" && !sutId) setSut(id);
+    await pollState();
+    renderSutTable(true);
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+}
+
+async function refreshPorts() {
+  const ports = await fillPortList();
+  const box = $("port-list");
+  if (!ports.length) { box.replaceChildren(el("div", "ba-empty", "找不到序列埠。接上 USB 轉序列線後按重新整理。")); return; }
+  box.replaceChildren(...ports.map((p) => {
+    const user = duts.find((d) => [d.ports.log, d.ports.console].some((x) => x && (x.configured_key === p.key || x.current_device === p.device)));
+    const item = el("div", "tb-list__item");
+    item.append(icon("cable"));
+    const main = el("div", "tb-list__main");
+    main.append(el("div", "tb-list__title", p.device), el("div", "tb-list__sub", [p.description, p.key].filter(Boolean).join(" · ")));
+    item.append(main);
+    if (user) item.append(badge(`${sutName(user)}${p.open_by_us ? " 使用中" : ""}`, p.open_by_us ? "ok" : ""));
+    else item.append(btn("用這個埠新增", "tb-btn--sm", () => openSut(null, p.key || p.device)));
+    return item;
+  }));
+  renderIcons(box);
+}
+$("port-refresh").addEventListener("click", refreshPorts);
+
+async function refreshDiag() {
+  try {
+    const m = await get("/api/diag/memory");
+    const l = m.latest || {};
+    $("d-mem").querySelector(".tb-metric__value").textContent = l.commit ? fmtBytes(l.commit) : "—";
+    $("d-mem").querySelector(".tb-metric__sub").textContent = m.alert ? `警告：${m.alert.reason || m.alert.kind || "記憶體異常"}` : (l.ws ? `工作集 ${fmtBytes(l.ws)}` : "這台電腦量不到");
+    $("d-mem").className = "tb-metric" + (m.alert ? " tb-metric--warn" : "");
+  } catch { /* 舊版服務沒有這個 API */ }
+  if (lastState) {
+    $("d-up").querySelector(".tb-metric__value").textContent = fmtUptime(lastState.service.uptime_sec);
+    $("d-up").querySelector(".tb-metric__sub").textContent = `pid ${lastState.service.pid}`;
+  }
+  $("d-port").querySelector(".tb-metric__value").textContent = location.host;
+  kvmRcptPoll();
+}
+
+/* =====================================================================
+ * 啟動
+ * ===================================================================== */
+recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
+  if (id === "rec-ai") refreshActivity(true);
+  else if (histSid && !histRange) { hist.stop(); hist.start(); }
+} });
+setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
+  if (id === "set-serial") refreshPorts();
+  if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
+  if (id === "set-modules") kvmRefresh();
+  if (id === "set-diag") refreshDiag();
+} });
+tbSplit("#bench-split", { key: "ba.bench", min: 300 });
+$("guide-hide").addEventListener("click", () => { lsSet("ba.guideHidden", "1"); $("guide").hidden = true; toast("已隱藏「開始使用」"); });
+
+fetch("/api/health", { headers: { "X-Toolbox-Request": "1" } })
+  .then((r) => r.json())
+  .then((p) => { health = p || {}; if (p && p.version) $("app-ver").textContent = p.version; })
+  .catch(() => {});
+syncThemeIcon();
+pollState().then(route);
+setInterval(pollState, 2000);
+setInterval(() => {
+  if (curPage === "records" && recTabs.current() === "rec-ai" && $("act-auto").checked) refreshActivity(false);
+}, 1500);
+setInterval(() => { if (curPage === "settings") refreshDiag(); }, 5000);
