@@ -489,7 +489,6 @@ function benchLeave() {
  * 影像（UVC 擷取，手動開關：開了就一直開著，直到按「關閉」）
  * ===================================================================== */
 let vidTimer = null;
-let vidStreamAttached = false;
 let vidOpenInFlight = false;
 let vidFmtRows = [];
 let vidLast = null;
@@ -674,6 +673,188 @@ async function openVideoDialog() {
 $("vid-settings").addEventListener("click", openVideoDialog);
 $("vid-settings-2").addEventListener("click", openVideoDialog);
 
+/* =====================================================================
+ * 即時預覽播放器：自己讀 multipart 串流，一律只畫最新一張。
+ * <img src="/api/video/stream"> 由瀏覽器排隊：它一張一張解、一張一張畫，
+ * 只要有一瞬間畫得比送來的慢，那個差就留在那裡了，越看越久（用過 1～3 秒）。
+ * 這裡讓新影格蓋掉還沒畫的舊影格：寧可掉格，也不排隊，延遲就不會累積。
+ * 每張影格帶著 X-Captured-Utc-Ms（daemon 收到擷取卡的時刻），所以畫面旁邊
+ * 能直接報「延遲幾 ms」，不用靠感覺。
+ * ===================================================================== */
+var vidPlayer = null;
+var vidRetryAt = 0;
+var vidImgStream = false;
+const VID_BOUNDARY = "--vbframe";
+
+function vidStreamFps() {
+  const v = parseInt($("vid-rate").value, 10);
+  return Number.isNaN(v) ? "" : v;
+}
+$("vid-rate").value = lsGet("ba.vidStreamFps") ?? "60";
+$("vid-rate").addEventListener("change", () => {
+  lsSet("ba.vidStreamFps", $("vid-rate").value);
+  if (vidPlayer) { vidPlayerStop(); vidTick(); }    // 下一張畫面就換新速率
+});
+
+function vidCanStream() {
+  return !!window.fetch && !!window.ReadableStream && !!window.createImageBitmap;
+}
+function vidShowSurface(which) {
+  $("vid-canvas").classList.toggle("tb-hidden", which !== "canvas");
+  $("vid-img").classList.toggle("tb-hidden", which !== "img");
+  vidApplyView();
+}
+
+function vidPlayerStop() {
+  if (!vidPlayer) return;
+  const p = vidPlayer;
+  vidPlayer = null;
+  p.stopped = true;
+  try { p.abort.abort(); } catch (err) { /* 已經結束了 */ }
+  if (vidImgStream) { $("vid-img").removeAttribute("src"); vidImgStream = false; }
+}
+function vidPlayerDied(reason) {
+  if (!vidPlayer) return;
+  vidPlayerStop();
+  vidRetryAt = Date.now() + 1500;                   // 別在 vidTick 每秒的迴圈裡空轉重連
+  $("vid-img").removeAttribute("src"); vidImgStream = false;
+  vidShowSurface("none");
+  $("vid-empty").classList.remove("tb-hidden");
+  $("vid-empty-title").textContent = "串流中斷";
+  $("vid-empty-hint").textContent = "還在擷取的話會自動接回。" + (reason ? `（${reason}）` : "");
+}
+
+function vidOffer(p, head, body) {
+  const m = /X-Captured-Utc-Ms:\s*(\d+)/.exec(head);
+  p.latest = { bytes: body, sent: m ? Number(m[1]) : null };
+}
+
+/* 一張影格＝ boundary + 標頭 + 本體，本體長度寫在標頭裡，所以收齊 Content-Length
+   個位元組就是一張完整的圖：不必等下一張的 boundary（那會白等一張的時間），也不去
+   影格內容裡找 boundary（JPEG 是任意位元組，內容撞上 boundary 字樣時只能靠長度判）。
+   真的對不上協定才退回掃描找回同步。latin1 讓字元與位元組一一對應，字串索引可直接
+   當位元組偏移用；標頭只在前面一小段視窗內解，不會每來一個 chunk 就整包重解。 */
+const VID_HEAD_MAX = 1024;      // 標頭區 1 KB 還收不到 \r\n\r\n 就是協定不對
+
+function vidPump(p, latin) {
+  for (;;) {
+    if (!p.part) {
+      if (p.buf.length < VID_BOUNDARY.length) return;
+      if (p.buf[0] === 13 && p.buf[1] === 10) { p.buf = p.buf.subarray(2); continue; }  // 上一張後面的 \r\n
+      if (latin.decode(p.buf.subarray(0, VID_BOUNDARY.length)) !== VID_BOUNDARY) { vidResync(p, latin); return; }
+      const win = latin.decode(p.buf.subarray(0, Math.min(p.buf.length, VID_HEAD_MAX)));
+      const sep = win.indexOf("\r\n\r\n");
+      if (sep < 0) {
+        if (p.buf.length >= VID_HEAD_MAX) { vidResync(p, latin); return; }
+        return;                                                    // 標頭還沒收齊
+      }
+      const head = win.slice(VID_BOUNDARY.length, sep);
+      const len = /Content-Length:\s*(\d+)/i.exec(head);
+      if (!len) { vidResync(p, latin); return; }
+      p.part = { head: head, len: Number(len[1]), from: sep + 4 };
+    }
+    const need = p.part.from + p.part.len;
+    if (p.buf.length < need) return;                               // 本體還沒收齊
+    const part = p.part;
+    p.part = null;
+    vidOffer(p, part.head, p.buf.subarray(part.from, need));
+    p.buf = p.buf.subarray(need);                                  // 後面那 \r\n 下一輪跳過
+  }
+}
+
+/* 協定對不上（被中途改寫的代理、斷線殘渣）：丟掉手上這團，從下一個 boundary 重新接。
+   寧可掉幾張，也不要從此黑在那裡。 */
+function vidResync(p, latin) {
+  const at = latin.decode(p.buf).indexOf(VID_BOUNDARY, 1);
+  p.part = null;
+  p.resyncs = (p.resyncs || 0) + 1;
+  p.badRun = (p.badRun || 0) + 1;
+  p.buf = at < 0 ? new Uint8Array(0) : p.buf.subarray(at);
+}
+
+function vidReader(p) {
+  const latin = new TextDecoder("latin1");
+  const url = "/api/video/stream" + (vidStreamFps() ? "?fps=" + vidStreamFps() : "");
+  const step = (value) => {
+    if (p.stopped) return;
+    if (value && value.length) {
+      const merged = new Uint8Array(p.buf.length + value.length);
+      merged.set(p.buf); merged.set(value, p.buf.length);
+      p.buf = merged;
+      vidPump(p, latin);
+    }
+  };
+  fetch(url, { signal: p.abort.signal }).then((res) => {
+    if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+    const reader = res.body.getReader();
+    const loop = () => reader.read().then((got) => {
+      if (p.stopped) return;
+      if (got.done) { vidPlayerDied("connection closed"); return; }
+      step(got.value);
+      return loop();
+    });
+    return loop();
+  }).catch((err) => {
+    if (!p.stopped) vidPlayerDied(err && err.message ? err.message : err);
+  });
+}
+
+function vidPainter(p) {
+  const canvas = $("vid-canvas");
+  const ctx = canvas.getContext("2d");
+  const frame = () => {
+    if (p.stopped || vidPlayer !== p) return;
+    // 一直要靠丟棄資料找回同步＝這條串流的格式不對（例如代理改寫了 boundary）：
+    // 重連有機會換掉那條路，比一直黑著好。靜止畫面不會走到這裡（那是沒資料，不是格式錯）。
+    if (p.badRun >= 30) { vidPlayerDied("影格格式讀不通"); return; }
+    const shot = p.latest;
+    if (!shot) { setTimeout(frame, 6); return; }
+    p.latest = null;                                // 中間積下來的舊影格就此丟掉
+    createImageBitmap(new Blob([shot.bytes], { type: "image/jpeg" })).then((bmp) => {
+      if (p.stopped || vidPlayer !== p) { bmp.close(); return; }
+      if (bmp.width !== canvas.width || bmp.height !== canvas.height) {
+        canvas.width = bmp.width; canvas.height = bmp.height; vidApplyView();
+      }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      p.drawn++;
+      p.badRun = 0;                                 // 畫得出來，之前的小錯不算
+      p.ageMs = shot.sent ? Date.now() - shot.sent : null;
+      frame();
+    }).catch(() => frame());                        // 解不了的影格丟掉，不要停
+  };
+  frame();
+}
+
+function vidPlayerStart() {
+  if (vidPlayer) return true;
+  if (!vidCanStream()) return false;
+  const p = { abort: new AbortController(), stopped: false, buf: new Uint8Array(0), part: null,
+              latest: null, drawn: 0, badRun: 0, resyncs: 0, ageMs: null,
+              statDrawn: 0, statAt: performance.now() };
+  vidPlayer = p;
+  if (vidImgStream) { $("vid-img").removeAttribute("src"); vidImgStream = false; }
+  $("vid-empty").classList.add("tb-hidden");
+  vidShowSurface("canvas");
+  vidReader(p);
+  vidPainter(p);
+  return true;
+}
+
+/* 延遲報成數字：這是「影格到瀏覽器」加「瀏覽器自己畫出來」的時間，
+   擷取卡本身從 HDMI 進到 USB 出的延遲不在裡面（那一段量不到）。 */
+function vidShowDelay() {
+  const chip = $("vid-delay");
+  if (!vidPlayer) { chip.classList.add("tb-hidden"); return; }
+  const now = performance.now();
+  const p = vidPlayer, span = now - p.statAt;
+  const fps = span > 0 ? Math.round((p.drawn - p.statDrawn) * 10000 / span) / 10 : null;
+  p.statDrawn = p.drawn; p.statAt = now;
+  const age = p.ageMs === null ? "—" : Math.round(p.ageMs);
+  $("vid-delay-text").textContent = `延遲 ${age} ms · 顯示 ${fps === null ? "—" : fps.toFixed(1)} fps`;
+  chip.classList.remove("tb-hidden");
+}
+
 async function vidTick() {
   let st;
   try { st = await get("/api/video/status"); }
@@ -683,8 +864,9 @@ async function vidTick() {
   if (curPage !== "bench") return;
   const img = $("vid-img");
   const showEmpty = (title, hint) => {
-    img.removeAttribute("src"); vidStreamAttached = false;
-    img.classList.add("tb-hidden"); $("vid-empty").classList.remove("tb-hidden");
+    vidPlayerStop();
+    img.removeAttribute("src"); vidImgStream = false;
+    vidShowSurface("none"); $("vid-empty").classList.remove("tb-hidden");
     $("vid-empty-title").textContent = title; $("vid-empty-hint").textContent = hint;
   };
   if (st.state !== "running") {
@@ -700,14 +882,20 @@ async function vidTick() {
     return;
   }
   $("vid-empty").classList.add("tb-hidden");
-  img.classList.remove("tb-hidden");
-  vidApplyView();
   if ($("vid-live").checked) {
-    if (!vidStreamAttached) { img.src = "/api/video/stream"; vidStreamAttached = true; }
+    if (Date.now() < vidRetryAt) { vidShowDelay(); return; }     // 剛斷線：等一秒再接，別空轉
+    // 不支援串流讀取的瀏覽器才退回 <img>（那種写法會排队，延遲會累積）
+    if (!vidPlayerStart()) {
+      vidShowSurface("img");
+      if (!vidImgStream) { img.src = "/api/video/stream"; vidImgStream = true; }
+    }
   } else {
+    vidPlayerStop();
+    vidShowSurface("img");
     img.src = `/api/video/frame?ts=${Date.now()}`;
-    vidStreamAttached = false;
+    vidImgStream = false;
   }
+  vidShowDelay();
 }
 
 async function vidTryOpen(retry, label) {
@@ -731,10 +919,10 @@ async function vidTryOpen(retry, label) {
   }
 }
 $("vid-img").addEventListener("error", () => {
-  const was = vidStreamAttached;
-  vidStreamAttached = false;
+  const was = vidImgStream;
+  vidImgStream = false;
   if (curPage !== "bench") return;
-  $("vid-img").classList.add("tb-hidden");
+  vidShowSurface("none");
   $("vid-empty").classList.remove("tb-hidden");
   $("vid-empty-title").textContent = was ? "串流中斷" : "還沒有畫面";
   $("vid-empty-hint").textContent = was ? "還在擷取的話會自動接回。" : "HDMI 沒有訊號源時，MJPG 可能不會送出畫面。";
@@ -748,8 +936,10 @@ function videoEnter() {
 function videoLeave() {
   if (kvmActive) kvmStop("leave_page");
   if (vidTimer) { clearInterval(vidTimer); vidTimer = null; }
-  $("vid-img").removeAttribute("src");   // 不然離開後服務還在對看不到的 <img> 推影格
-  vidStreamAttached = false;
+  $("vid-img").removeAttribute("src");   // 不然離開後服務還在對看不到的畫面推影格
+  vidPlayerStop();
+  vidImgStream = false;
+  vidShowDelay();
 }
 $("vid-open").addEventListener("click", async () => {
   let st = null;
@@ -774,7 +964,12 @@ $("vid-fs").addEventListener("click", () => {
   if (document.fullscreenElement) { document.exitFullscreen(); return; }
   $("vid-box").requestFullscreen().catch(() => toast("瀏覽器不讓這頁全螢幕", "warn"));
 });
-$("vid-live").addEventListener("change", () => { $("vid-img").removeAttribute("src"); vidStreamAttached = false; vidTick(); });
+$("vid-live").addEventListener("change", () => {
+  vidPlayerStop();
+  $("vid-img").removeAttribute("src");
+  vidImgStream = false; vidRetryAt = 0;
+  vidTick();
+});
 
 // 顯示大小（記住）：fit＝縮小放進框內、不放大；1to1＝扣掉 Windows 縮放後一個影像像素對一個螢幕像素。全螢幕一律 1:1。
 function setView(v) {
@@ -784,11 +979,17 @@ function setView(v) {
 }
 document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
 const vidView = () => (lsGet("ba.vidView") === "1to1" ? "1to1" : "fit");
+function vidNaturalSize(node) {
+  return node.tagName === "CANVAS" ? [node.width, node.height] : [node.naturalWidth, node.naturalHeight];
+}
 function vidApplyView() {
-  const img = $("vid-img"), box = $("vid-box");
+  const box = $("vid-box");
   const oneToOne = document.fullscreenElement === box || vidView() === "1to1";
   box.classList.toggle("is-1to1", oneToOne);
-  img.style.width = oneToOne && img.naturalWidth ? `${img.naturalWidth / (window.devicePixelRatio || 1)}px` : "";
+  for (const node of [$("vid-img"), $("vid-canvas")]) {
+    const [nw] = vidNaturalSize(node);
+    node.style.width = oneToOne && nw ? `${nw / (window.devicePixelRatio || 1)}px` : "";
+  }
 }
 window.addEventListener("resize", vidApplyView);
 document.addEventListener("fullscreenchange", vidApplyView);
@@ -948,11 +1149,12 @@ document.addEventListener("keyup", (e) => {
   if (!kvmIsMod(code)) { for (const m of kvmSynthMods) { kvmHeld.delete(m); kvmPush({ t: "ku", code: m }); } kvmSynthMods.clear(); }
 }, true);
 
-/* 滑鼠：扣掉 object-fit 黑邊後換算 0..4095 */
+/* 滑鼠：扣掉 object-fit 黑邊後換算 0..4095（畫面可能是 <img> 或播放器的 <canvas>） */
 function kvmPos(e) {
-  const img = $("vid-img");
-  const r = img.getBoundingClientRect();
-  const nw = img.naturalWidth || r.width, nh = img.naturalHeight || r.height;
+  const node = e.currentTarget;
+  const r = node.getBoundingClientRect();
+  const [nw0, nh0] = vidNaturalSize(node);
+  const nw = nw0 || r.width, nh = nh0 || r.height;
   const scale = Math.min(r.width / nw, r.height / nh);
   const w = nw * scale, h = nh * scale;
   const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
@@ -961,33 +1163,35 @@ function kvmPos(e) {
   return { x: Math.round(fx * 4095), y: Math.round(fy * 4095) };
 }
 var kvmMoveRaf = 0, kvmMoveLast = null;
-$("vid-img").addEventListener("mousemove", (e) => {
-  if (!kvmActive) return;
-  kvmMoveLast = kvmPos(e);
-  if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
-});
-$("vid-img").addEventListener("mousedown", (e) => {
-  if (!kvmActive) return;
-  e.preventDefault();
-  const p = kvmPos(e);
-  if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
-  kvmButtons |= 1 << e.button;
-  kvmPush({ t: "mb", b: e.button, down: true });
-  kvmStartHb();
-});
+for (const surface of [$("vid-img"), $("vid-canvas")]) {
+  surface.addEventListener("mousemove", (e) => {
+    if (!kvmActive) return;
+    kvmMoveLast = kvmPos(e);
+    if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
+  });
+  surface.addEventListener("mousedown", (e) => {
+    if (!kvmActive) return;
+    e.preventDefault();
+    const p = kvmPos(e);
+    if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
+    kvmButtons |= 1 << e.button;
+    kvmPush({ t: "mb", b: e.button, down: true });
+    kvmStartHb();
+  });
+  surface.addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
+  surface.addEventListener("dragstart", (e) => { if (kvmActive) e.preventDefault(); });
+  surface.addEventListener("wheel", (e) => {
+    if (!kvmActive) return;
+    e.preventDefault();
+    const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
+    kvmPush({ t: "wh", d: steps });
+  }, { passive: false });
+}
 window.addEventListener("mouseup", (e) => {
   if (!kvmActive || !(kvmButtons & (1 << e.button))) return;
   kvmButtons &= ~(1 << e.button);
   kvmPush({ t: "mb", b: e.button, down: false });
 });
-$("vid-img").addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
-$("vid-img").addEventListener("dragstart", (e) => { if (kvmActive) e.preventDefault(); });
-$("vid-img").addEventListener("wheel", (e) => {
-  if (!kvmActive) return;
-  e.preventDefault();
-  const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
-  kvmPush({ t: "wh", d: steps });
-}, { passive: false });
 window.addEventListener("blur", () => kvmReleaseAll());
 document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll(); });
 window.addEventListener("pagehide", () => {

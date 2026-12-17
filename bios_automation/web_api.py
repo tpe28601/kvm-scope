@@ -11,9 +11,11 @@ import base64
 import json
 import os
 import re
+import socket
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from bios_automation import __version__ as TOOL_VERSION
 from bios_automation.core.errors import ToolError
@@ -110,6 +112,12 @@ class Api:
 
     # ------------------------------------------------------------------
     MJPEG_MAX_SECONDS = 8 * 3600  # one live view per working day; the UI reattaches after
+    MJPEG_MIN_FPS = 1
+    MJPEG_MAX_FPS = 120           # nothing upstream is faster; a typo must not mean "no pacing"
+    # A 60.00 fps capture is really 16.66.. ms apart, so "arrived 33.32 ms after the
+    # last send" is the frame for the 30 fps slot, not one to drop. Without slack a
+    # target that divides the source rate loses every other slot (30 -> 23 fps).
+    MJPEG_PACING_SLACK = 0.005
 
     def serve_mjpeg(self, handler):
         """GET /api/video/stream (handled before routing): live view over the
@@ -118,9 +126,19 @@ class Api:
         transcoding, no per-second refresh gap. Writes to the socket until the
         viewer disconnects, the capture ends or the session can no longer
         serve MJPEG. Read-only like /api/video/frame (no X-Toolbox-Request:
-        plain <img> tags cannot send custom headers)."""
+        plain <img> tags cannot send custom headers).
+
+        ?fps=N paces the stream: a frame that arrives before the next slot is
+        dropped, and the next wait only ever returns a newer one, so the sender
+        cannot be the place where stale pictures pile up. Every part carries
+        X-Frame-Seq and X-Captured-Utc-Ms: the page shows the delay as a number
+        instead of the operator guessing whether the picture is behind."""
         if handler.command != "GET":
             raise HttpError(405, "METHOD_NOT_ALLOWED", "Video stream only supports GET。")
+        fps = qs_int(parse_qs(handler.path.partition("?")[2], keep_blank_values=True), "fps", None)
+        if fps is not None and not self.MJPEG_MIN_FPS <= fps <= self.MJPEG_MAX_FPS:
+            raise HttpError(400, "INVALID_REQUEST",
+                            f"fps 必須是 {self.MJPEG_MIN_FPS}~{self.MJPEG_MAX_FPS} 的整數（留空代表不節流）。")
         st = self.service.video_status()
         if st["state"] not in ("running", "starting"):
             raise HttpError(409, "VIDEO_NOT_RUNNING",
@@ -138,7 +156,14 @@ class Api:
         handler.send_header("Connection", "close")
         handler.end_headers()
         handler.close_connection = True
+        try:
+            # A live view is the one place where waiting to coalesce is the bug.
+            handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         last_seq = 0
+        interval = 1.0 / fps if fps is not None else 0.0
+        sent_at = 0.0
         deadline = time.monotonic() + self.MJPEG_MAX_SECONDS
         try:
             while time.monotonic() < deadline:
@@ -149,10 +174,18 @@ class Api:
                     continue   # starting / static scene frame-skip: keep waiting
                 meta, jpeg = out
                 last_seq = meta["seq"]
+                now = time.monotonic()
+                if interval and now - sent_at < interval - self.MJPEG_PACING_SLACK:
+                    continue   # dropped on purpose: the next wait gives a newer frame
+                sent_at = now
+                # One write per frame: the 2-byte trailer as its own segment would
+                # sit behind Nagle waiting for the image's ACK, and a slow frame is
+                # exactly what this endpoint must not produce.
                 handler.wfile.write(b"--vbframe\r\nContent-Type: image/jpeg\r\n"
-                                    b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n")
-                handler.wfile.write(jpeg)
-                handler.wfile.write(b"\r\n")
+                                    b"X-Frame-Seq: " + str(meta["seq"]).encode() + b"\r\n"
+                                    b"X-Captured-Utc-Ms: " + str(meta["captured_utc_ms"]).encode() + b"\r\n"
+                                    b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
+                                    + jpeg + b"\r\n")
         except (ConnectionError, OSError, TimeoutError):
             pass  # the viewer closed the tab: normal end of a live stream
 

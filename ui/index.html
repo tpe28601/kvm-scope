@@ -68,6 +68,7 @@
         <button class="tb-btn tb-btn--primary" id="vid-open" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟畫面</button>
         <button class="tb-btn tb-btn--danger tb-hidden" id="vid-close" type="button"><i data-tb-icon="square"></i>關閉</button>
         <span class="tb-chip ba-vstat" id="vid-chip"><span class="tb-dot" id="vid-chip-dot"></span><span id="vid-chip-text">未開啟</span></span>
+        <span class="tb-chip ba-vstat tb-hidden" id="vid-delay" title="這張畫面離被擷取下來多久（擷取卡本身的延遲不在內）· 這個頁面每秒真的畫出幾張"><span id="vid-delay-text">—</span></span>
         <button class="tb-btn tb-btn--ghost" id="vid-settings" type="button" title="影像設定"><i data-tb-icon="sliders-horizontal"></i><span class="ba-lbl">影像設定</span></button>
         <span class="ba-sep"></span>
         <div class="tb-seg" role="group" aria-label="顯示大小">
@@ -93,6 +94,7 @@
         <div class="tb-split__main ba-video-wrap">
           <div class="ba-video" id="vid-box">
             <img id="vid-img" class="ba-video__img tb-hidden" alt="擷取畫面">
+            <canvas id="vid-canvas" class="ba-video__img tb-hidden"></canvas>
             <div class="ba-video__empty" id="vid-empty"><strong id="vid-empty-title">畫面未開啟</strong><span id="vid-empty-hint">按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。</span></div>
           </div>
         </div>
@@ -207,6 +209,15 @@
               <div class="tb-row"><h2 class="tb-card__title">擷取卡</h2><span class="tb-spacer"></span><button class="tb-btn" id="vid-settings-2" type="button"><i data-tb-icon="sliders-horizontal"></i>影像設定</button></div>
               <dl class="tb-kv" id="vid-kv"></dl>
               <label class="tb-switch"><input type="checkbox" id="vid-live" checked>即時串流（關掉改成每秒抓一張）</label>
+              <div class="tb-field"><label class="tb-field__label" for="vid-rate">串流更新率</label>
+                <select class="tb-select" id="vid-rate">
+                  <option value="60">60 fps（建議，跟得上擷取卡）</option>
+                  <option value="30">30 fps（電腦慢或透過代理看）</option>
+                  <option value="15">15 fps（網路入口很會塞）</option>
+                  <option value="">不限制（擷取卡給多少送多少）</option>
+                </select>
+              </div>
+              <span class="tb-field__hint">預覽只畫最新一張，落後的影格直接丟掉；這裡決定伺服器每秒最多送幾張給瀏覽器。改完下一張畫面就生效。</span>
               <details><summary>擷取卡支援的格式</summary><div class="tb-table-wrap ba-mt-s"><table class="tb-table"><thead><tr><th>#</th><th>格式</th><th>解析度</th><th>fps</th><th></th></tr></thead><tbody id="vid-format-rows"></tbody></table></div></details>
             </div>
           </section>

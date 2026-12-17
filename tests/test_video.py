@@ -605,6 +605,32 @@ class WorkerModeTests(ManagerCase):
         self.assertEqual(self.fake.format_calls, [1])
 
 
+class PacedVideo:
+    """會一口氣不停給影格的假管理元件：只有源源不絕才看得出 fps 有沒有被節流。"""
+
+    FRAME = b"\xff\xd8" + b"p" * 64
+
+    def __init__(self, cadence=0.005):
+        self.cadence = cadence          # 5 ms → 約 200 fps，比任何節流目標都快
+        self.seq = 0
+
+    def _fmt(self):
+        return {"fourcc": "MJPG", "width": 1920, "height": 1080, "fps": 200.0}
+
+    def status(self):
+        return {"available": True, "state": "running", "device_index": 0,
+                "device_name": "PacedCap", "format": self._fmt(),
+                "frames": self.seq, "measured_fps": 200.0, "last_error": ""}
+
+    def wait_frame(self, after_seq=0, timeout=1.0):
+        time.sleep(self.cadence)
+        self.seq += 1
+        return ({"seq": self.seq, "captured_utc_ms": int(time.time() * 1000),
+                 "bytes": len(self.FRAME), "format": self._fmt(), "device_index": 0,
+                 "device_name": "PacedCap", "frames": self.seq,
+                 "measured_fps": 200.0}, self.FRAME)
+
+
 class RouteCase(unittest.TestCase):
     """HTTP 契約測試：以 FakeVideo 注入 Service，不觸碰真實 mf。"""
 
@@ -780,6 +806,57 @@ class RouteCase(unittest.TestCase):
             self.assertIn(b"--vbframe\r\n", body)
             self.assertIn(b"Content-Type: image/jpeg\r\n", body)
             self.assertIn(b"Content-Length: 3\r\n\r\n\xff\xd8x", body)
+
+    def stream_window(self, path, seconds):
+        """讀串流 seconds 秒，回傳 (回應標頭, 影格本體)。結尾由逾時或關線決定。"""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}"
+                      f"\r\nConnection: close\r\n\r\n".encode())
+            s.settimeout(seconds)
+            head, data = b"", b""
+            end = time.perf_counter() + seconds
+            while time.perf_counter() < end:
+                try:
+                    block = s.recv(262144)
+                except socket.timeout:
+                    break
+                if not block:
+                    break
+                data += block
+                if not head and b"\r\n\r\n" in data:
+                    head, _, data = data.partition(b"\r\n\r\n")
+            return head, data
+
+    def test_stream_parts_carry_timing_headers(self):
+        # 頁面要能把延遲報成數字，每張影格就必須帶著自己的擷取時刻出來；
+        # 少了它，「看起來很慢」只能靠感覺。
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        _head, body = self.stream_window("/api/video/stream", 0.5)
+        self.assertIn(b"--vbframe\r\n", body)
+        self.assertIn(b"X-Frame-Seq: 7\r\n", body)
+        self.assertIn(b"X-Captured-Utc-Ms: 1234\r\n", body)
+
+    def test_stream_rejects_bad_fps(self):
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        for bad in ("0", "-1", "999", "abc"):
+            status, body = self.json_request("GET", f"/api/video/stream?fps={bad}")
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
+        # 不節流是「不帶參數」，不是 fps=0
+        head, _body = self.stream_window("/api/video/stream", 0.3)
+        self.assertIn(b" 200 ", head.split(b"\r\n\r\n", 1)[0])
+
+    def test_stream_fps_paces_the_sender(self):
+        # 節流時被丟掉的一定是較舊的影格：下一個 wait_frame 只會給更新的一張，
+        # 所以送出端不會變成舊影格堆積的地方。判斷用比值：整套測試在跑的時候
+        # 「半秒送得出幾張」本身會抖，但「有節流比沒節流少很多」不會。
+        self.service.video = PacedVideo()
+        _h, fast = self.stream_window("/api/video/stream", 0.6)
+        _h, paced = self.stream_window("/api/video/stream?fps=5", 0.6)
+        n_fast, n_paced = fast.count(b"--vbframe"), paced.count(b"--vbframe")
+        self.assertGreaterEqual(n_fast, 8, f"不節流時應該盡量送（{n_fast} 張）")
+        self.assertLessEqual(n_paced, 6, f"fps=5 在 0.6 秒內不該超過 4 張（{n_paced} 張）")
+        self.assertGreater(n_fast, 3 * n_paced, "fps=5 應該明顯比不節流少")
 
     def test_frame_binary_with_provenance_headers(self):
         self.json_request("POST", "/api/video/open", {"index": 0})

@@ -46,7 +46,7 @@
 
 | 需求 | 本工具現況 | 判定 |
 |---|---|---|
-| 給人的低延遲畫面 | **已實作**：`GET /api/video/stream` 以 `multipart/x-mixed-replace` 輸出 MJPG passthrough，ring buffer 的整張 JPEG 直接送出、不二次編碼（`web_api.py:114-155`、`web.py:252-255`）；NV12 高畫質模式編碼後的 JPEG 亦放行 | 先量實測延遲再決定是否要 WebRTC，BIOS setup 場景 MJPEG 通常已夠 |
+| 給人的低延遲畫面 | **已實作**：`GET /api/video/stream` 以 `multipart/x-mixed-replace` 輸出 MJPG passthrough，ring buffer 的整張 JPEG 直接送出、不二次編碼（`web_api.py:122-190`、`web.py:252-255`）；NV12 高畫質模式編碼後的 JPEG 亦放行；每張影格帶 `X-Captured-Utc-Ms`，`?fps=N` 可節流，網頁端播放器只畫最新一張（2026-12-17 實測端到端 7～19 ms，不含擷取卡內部延遲） | 延遲已量到、數字就在畫面上；BIOS setup 場景 MJPEG 夠用，不需要 WebRTC |
 | 人接手鍵鼠 | **已實作**（K1）：`core/kvm.py` 有 session、輸入協議、特殊鍵、審計 | 不缺 |
 | WebRTC H.264 | 無 | 自建需編碼管線＋ICE／TURN，數週級；是 One-KVM 最厚的一块 |
 | RTSP | 無 | 用 ffmpeg 轉接即可，見下節 |
@@ -93,8 +93,8 @@
 
 ## 後續行動
 
-- [ ] 量測 `/api/video/stream` 實測端到端延遲（對時畫面比對），作為是否需要 WebRTC 的依據。
-- [ ] 確認現有 CH9329 模組與 HDMI 擷取卡型號，以及擷取卡有無音頻回傳。
+- [x] 量測 `/api/video/stream` 端到端延遲：2026-12-17 以影格自帶的 `X-Captured-Utc-Ms` 比對，daemon 收到擷取卡 → 本機客戶端中位數 17.9 ms（不節流 60.5 fps；`?fps=30` 為 30.0 fps），瀏覽器端顯示延遲 7～19 ms。擷取卡內部（HDMI 進 → USB 出）那一段量不到。**判定：不需要 WebRTC。**
+- [ ] 確認擷取卡有無音頻回傳（CH9329 模組已確認：FT232R `COM10` → CH9329 韌體 `V3.4`；擷取卡為 UGREEN `VID_345F PID_2130`）。
 - [ ] 決定是否實作串口繼電器電源控制（優先序最高：重開機與強制關機是 BIOS 測試高頻需求）。
 - [ ] 確認 `_ensure_free()` 的人機互斥語意。
 
