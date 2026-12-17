@@ -1055,15 +1055,149 @@ var kvmErr = "";       // 上一次操作為什麼結束
 var kvmSynthMods = new Set();
 var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
 
-async function ocrRefresh() {
-  let installed = null;
-  try { installed = (await get("/api/video/status")).ocr_installed === true; } catch { /* 下面顯示讀不到 */ }
-  $("mod-ocr").textContent = installed ? "已安裝" : installed === null ? "讀不到" : "未安裝";
-  $("mod-ocr").className = "tb-badge " + (installed ? "tb-badge--ok" : "tb-badge--warn");
-  $("mod-ocr-sub").textContent = installed ? "RapidOCR，只在這台電腦上辨識；用畫面上方的「畫面轉文字」"
-    : installed === null ? "服務沒有回應"
-    : "在 KVM Scope 資料夾執行 py -3 tools\\setup_ocr.py 安裝";
+/* ---------- 設定 › 模組狀態：OCR 套件與 USB 轉串口驅動 ---------- */
+const MB = (n) => Math.round(n / 1e6) + " MB";
+const OCR_STEPS = [["check", "檢查磁碟空間"], ["download", "下載"], ["copy", "讀取 ZIP"], ["verify", "驗證檔案"], ["extract", "解壓縮"], ["test", "讀一張測試圖"]];
+var ocrState = null, ocrTimer = 0, ocrUpload = null, ocrFromFile = false;
+async function sendZip(path, file, signal) {
+  const res = await fetch(path, { method: "POST", body: file, signal, headers: { "X-Toolbox-Request": "1", "Content-Type": "application/zip" } });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || !out || out.ok === false) throw new Error((out && out.error && out.error.message) || "檔案傳送失敗");
+  return out.result;
 }
+async function ocrRefresh() {
+  clearTimeout(ocrTimer);
+  const wasRunning = ocrState && ocrState.job.state === "running";
+  try { ocrState = await get("/api/ocr/status"); }
+  catch { ocrState = null; }
+  ocrShow();
+  if (!ocrState) return;
+  if (ocrState.job.state === "running") ocrTimer = setTimeout(ocrRefresh, 500);
+  else if (wasRunning && ocrState.job.state === "done") { ocrDlg.close(); toast("OCR 裝好了，可以用「畫面轉文字」", "ok", 4000); ocrAskLegacy(); }
+  else if (wasRunning && ocrState.job.state === "failed" && !ocrDlg.el.open) toast("OCR 沒有裝好：" + ocrState.job.error, "danger", 8000);
+}
+async function ocrAskLegacy() {
+  if (!ocrState.legacy_left) return;
+  const ok = await tbConfirm({ title: "刪除舊的 OCR？", message: "新套件已經可以使用。舊的安裝約佔 320 MB，不會再用到。", accept: "刪除" });
+  if (!ok) return;
+  try { await post("/api/ocr/remove", { legacy_only: true }); toast("已刪除舊的 OCR", "ok"); } catch (err) { fail(err); }
+  ocrRefresh();
+}
+function ocrShow() {
+  const s = ocrState, badge = $("mod-ocr"), sub = $("mod-ocr-sub"), open = $("ocr-open"), more = $("ocr-more");
+  if (!s) {
+    badge.textContent = "讀不到"; badge.className = "tb-badge tb-badge--warn";
+    sub.textContent = "背景服務沒有回應，或還是舊版：從 Hub 重開 KVM Scope"; open.hidden = more.hidden = true;
+    return;
+  }
+  const { job, installed: now, package: pkg } = s, running = job.state === "running";
+  const sizes = `下載 ${MB(pkg.size)}，安裝後約 ${MB(pkg.unpacked)}`;
+  const [text, kind, about, button] = {
+    none: ["未安裝", "warn", `選用元件：${sizes}`, "安裝…"],
+    legacy: ["已安裝", "ok", "舊的安裝方式，仍可使用；換成新套件後不再需要電腦上的 Python", "更新…"],
+    outdated: ["需要更新", "warn", `目前 ${now && now.version}，這一版需要 ${pkg.version}`, "更新…"],
+    update: ["可更新", "ok", `目前 ${now && now.version}，仍可使用；建議版本 ${pkg.version}`, "更新…"],
+    ready: ["已安裝", "ok", now && `套件 ${now.version} · ${now.engine} · ${MB(now.bytes)}`, ""],
+  }[s.state];
+  const step = (OCR_STEPS.find((n) => n[0] === job.step) || ["", "準備中"])[1];
+  badge.textContent = running ? "安裝中" : text;
+  badge.className = "tb-badge tb-badge--" + (running ? "running" : kind);
+  sub.textContent = running ? step + (job.total ? `：${MB(job.done)} / ${MB(job.total)}` : "…")
+    : job.state === "failed" ? `上次沒有裝好：${job.error}` : about;
+  open.hidden = !running && !button;
+  open.textContent = running ? "看進度" : button;
+  open.classList.toggle("tb-btn--primary", !running && kind === "warn");
+  more.hidden = running || !now;
+
+  $("ocr-pick").hidden = running; $("ocr-run").hidden = !running;
+  $("ocr-go").hidden = running; $("ocr-cancel").hidden = !running;
+  $("ocr-close").textContent = running ? "在背景執行" : "取消";
+  $("ocr-online-sub").textContent = `從 GitHub 下載 OCR 套件 ${pkg.version}（${MB(pkg.size)}，安裝後約 ${MB(pkg.unpacked)}）`;
+  $("ocr-file-sub").textContent = `選已經下載好的 ${pkg.file}`;
+  $("ocr-err").hidden = running || job.state !== "failed";
+  $("ocr-err").textContent = job.error || "";
+  if (!running) return;
+  if (job.step === "copy") ocrFromFile = true;
+  if (job.step === "download") ocrFromFile = false;
+  const steps = OCR_STEPS.filter((n) => n[0] !== (ocrFromFile ? "download" : "copy"));
+  if (ocrFromFile) steps.sort((a, b) => (b[0] === "copy") - (a[0] === "copy"));
+  const at = steps.findIndex((n) => n[0] === job.step);
+  $("ocr-steps").innerHTML = steps.map((n, i) => `<li class="${i < at ? "is-done" : i === at ? "is-now" : ""}"><span>${n[1]}</span>`
+    + `<span class="tb-muted">${i === at && job.total ? `${MB(job.done)} / ${MB(job.total)}` : ""}</span></li>`).join("");
+  $("ocr-bar").classList.toggle("tb-progress--indeterminate", !job.total);
+  $("ocr-bar").firstElementChild.style.width = job.total ? (100 * job.done / job.total) + "%" : "";
+}
+const ocrDlg = tbDialog("#dlg-ocr", { onAccept: () => {
+  if (document.querySelector("[name=ocr-src]:checked").value === "file") { $("ocr-file").value = ""; $("ocr-file").click(); }
+  else {
+    ocrFromFile = false; $("ocr-go").disabled = true;
+    post("/api/ocr/install").catch(fail).finally(() => { $("ocr-go").disabled = false; ocrRefresh(); });
+  }
+  return false;
+} });
+async function ocrOpen() { await ocrRefresh(); if (ocrState) ocrDlg.open(); else toast("背景服務還是舊版：從 Hub 重開 KVM Scope 後再試", "warn", 6000); }
+$("ocr-open").addEventListener("click", ocrOpen);
+$("ocr-file").addEventListener("change", async () => {
+  const file = $("ocr-file").files[0], pkg = ocrState && ocrState.package;
+  if (!file || !pkg) return;
+  if (file.size !== pkg.size) {          // 不必先傳一百多 MB 才知道選錯
+    $("ocr-err").textContent = `這不是這一版需要的檔案，或檔案不完整。請選 ${pkg.file}。`; $("ocr-err").hidden = false;
+    return;
+  }
+  ocrFromFile = true; ocrUpload = new AbortController(); $("ocr-go").disabled = true;
+  setTimeout(ocrRefresh, 150);
+  try { await sendZip("/api/ocr/upload", file, ocrUpload.signal); }
+  catch (err) { if (err.name !== "AbortError") fail(err); }
+  ocrUpload = null; $("ocr-go").disabled = false; ocrRefresh();
+});
+$("ocr-cancel").addEventListener("click", async () => {
+  try { await post("/api/ocr/cancel"); } catch (err) { fail(err); }
+  if (ocrUpload) ocrUpload.abort();
+  ocrRefresh();
+});
+$("ocr-copy").addEventListener("click", (e) => { e.preventDefault(); if (ocrState) TbKit.copy(ocrState.package.url); });
+tbMenu("#ocr-more", [
+  { label: "重新安裝…", icon: "refresh-cw", onClick: ocrOpen },
+  { label: "移除", icon: "trash-2", danger: true, onClick: async () => {
+    const ok = await tbConfirm({ title: "移除 OCR？", message: "「畫面轉文字」和 AI 讀畫面文字會停用，之後可以再安裝。", accept: "移除", danger: true });
+    if (!ok) return;
+    try { await post("/api/ocr/remove"); toast("已移除 OCR", "ok"); } catch (err) { fail(err); }
+    ocrRefresh();
+  } },
+], { align: "end" });
+
+var drvState = null;
+async function drvRefresh() {
+  try { drvState = await get("/api/usb_driver/status"); } catch { drvState = null; }
+  const s = drvState, badge = $("mod-drv"), miss = s ? s.missing : [], ready = s ? s.ready : [];
+  const names = [...new Set(miss.map((d) => `${d.maker} ${d.chip}`))].join("、");
+  badge.textContent = !s ? "讀不到" : miss.length ? "缺驅動" : ready.length ? "正常" : "沒有裝置";
+  badge.className = "tb-badge" + (!s || miss.length ? " tb-badge--warn" : ready.length ? " tb-badge--ok" : "");
+  $("mod-drv-sub").textContent = !s ? "背景服務沒有回應，或還是舊版：從 Hub 重開 KVM Scope"
+    : miss.length ? `找到 ${miss.length} 個沒有驅動的裝置：${names}`
+    : ready.length ? ready.map((d) => `${d.port}：${d.maker} 驅動 ${d.version || ""}`.trim()).join("、")
+    : "沒有接上 FTDI 或 WCH 的 USB 轉串口裝置";
+  $("drv-open").hidden = !miss.length;
+  $("drv-list").innerHTML = [...new Map(miss.map((d) => [d.url, d])).values()].map((d) =>
+    `<p class="tb-dialog__msg">${esc(d.maker)} ${esc(d.chip)}：<a href="${esc(d.url)}" target="_blank" rel="noopener">開啟原廠下載頁</a></p>`).join("");
+}
+const drvDlg = tbDialog("#dlg-drv", { onAccept: () => { $("drv-file").value = ""; $("drv-file").click(); return false; } });
+$("drv-open").addEventListener("click", () => { $("drv-err").hidden = true; drvDlg.open(); });
+$("drv-file").addEventListener("change", async () => {
+  const file = $("drv-file").files[0];
+  if (!file) return;
+  $("drv-err").hidden = true; $("drv-go").disabled = true; $("drv-go").textContent = "安裝中…";
+  try {
+    const out = await sendZip("/api/usb_driver/install", file);
+    drvDlg.close();
+    if (out.restart) toast("驅動裝好了，Windows 需要重新開機才會生效", "warn", 8000);
+    else if (out.missing.length) toast("Windows 已加入驅動，但裝置還沒就緒：拔掉再插上試試", "warn", 8000);
+    else toast("驅動裝好了", "ok");
+    refreshPorts();
+  } catch (err) { $("drv-err").textContent = String(err.message || err); $("drv-err").hidden = false; }
+  $("drv-go").disabled = false; $("drv-go").textContent = "選擇 ZIP…";
+  drvRefresh();
+});
 
 async function kvmRefresh() {
   try {
@@ -1365,6 +1499,7 @@ async function textRead(region) {
   } catch (err) {
     t.close();
     if (/ROUTE_NOT_FOUND/.test(String(err.code || err.message || err))) toast("背景服務還是舊版：從 Hub 重開 KVM Scope 後再試", "warn", 6000);
+    else if (/OCR_NOT_INSTALLED/.test(String(err.message))) ocrOpen();
     else fail(err);
   }
 }
@@ -2356,7 +2491,7 @@ setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
   if (id === "set-serial") refreshPorts();
   if (id === "set-hid") refreshHid();
   if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
-  if (id === "set-modules") { kvmRefresh(); ocrRefresh(); }
+  if (id === "set-modules") { kvmRefresh(); ocrRefresh(); drvRefresh(); }
   if (id === "set-diag") refreshDiag();
 } });
 tbSplit("#bench-split", { key: "ba.bench", min: 300 });

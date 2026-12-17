@@ -79,7 +79,7 @@ class ReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ToolError) as caught:
             ocr.OcrReader(tmp).read(b"x")
         self.assertEqual(caught.exception.code, "OCR_NOT_INSTALLED")
-        self.assertIn("setup_ocr.py", caught.exception.message)
+        self.assertIn("模組狀態", caught.exception.message)
 
     def wait(self, screens, text, **kwargs):
         shots = list(enumerate(screens, 1))

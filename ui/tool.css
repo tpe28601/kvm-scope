@@ -116,3 +116,13 @@ body.tb-app { margin: 0; overflow: hidden; }
   .tb-appbar.ba-appbar { flex-wrap: wrap; }
   .ba-appbar .tb-appbar__tabs { order: 3; width: 100%; }
 }
+
+/* 安裝進度：一步一行 */
+.ba-steps { list-style: none; margin: 0 0 var(--tb-space-3); padding: 0; display: grid; gap: var(--tb-space-2); }
+.ba-steps li { display: flex; gap: var(--tb-space-2); color: var(--tb-muted); }
+.ba-steps li::before { content: "○"; width: 1.2em; flex: none; }
+.ba-steps li span:first-child { flex: 1; }
+.ba-steps .is-done::before { content: "✓"; color: var(--tb-ok); }
+.ba-steps .is-now { color: var(--tb-text); font-weight: 600; }
+.ba-steps .is-now::before { content: "●"; color: var(--tb-accent); }
+.tb-btn[hidden], .tb-dialog .tb-stack[hidden] { display: none; }

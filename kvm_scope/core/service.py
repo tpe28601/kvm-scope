@@ -30,9 +30,11 @@ from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
 from .ocr import OcrReader
+from .ocr_setup import OcrSetup
 from .recorder import Recorder
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
+from .usb_driver import DriverSetup
 
 TASK_STATES = ("running", "done", "error", "cancelled")
 
@@ -121,6 +123,8 @@ class Service:
         self.recorder = Recorder(self.video.wait_frame, self.storage.root)
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root)
+        self.ocr_setup = OcrSetup(self.storage.root, release=self.ocr.close)
+        self.usb_driver = DriverSetup(self.storage.root)
         self.knowledge = Knowledge(self.storage.root)
         # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
         # it is configured (it waits for a missing or busy port by itself),

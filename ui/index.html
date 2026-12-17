@@ -298,7 +298,8 @@
             <div class="tb-card tb-stack"><h2 class="tb-card__title">模組狀態</h2>
               <div class="tb-list">
                 <div class="tb-list__item"><i data-tb-icon="keyboard"></i><div class="tb-list__main"><div class="tb-list__title">鍵盤滑鼠（HID）</div><div class="tb-list__sub" id="mod-hid-sub">讀取中…</div></div><span class="tb-badge" id="mod-hid">—</span></div>
-                <div class="tb-list__item"><i data-tb-icon="scan-text"></i><div class="tb-list__main"><div class="tb-list__title">畫面文字辨識（OCR）</div><div class="tb-list__sub" id="mod-ocr-sub">讀取中…</div></div><span class="tb-badge" id="mod-ocr">—</span></div>
+                <div class="tb-list__item"><i data-tb-icon="scan-text"></i><div class="tb-list__main"><div class="tb-list__title">畫面文字辨識（OCR）</div><div class="tb-list__sub" id="mod-ocr-sub">讀取中…</div></div><span class="tb-badge" id="mod-ocr">—</span><button class="tb-btn tb-btn--sm" id="ocr-open" type="button" hidden>安裝…</button><button class="tb-btn tb-btn--sm" id="ocr-more" type="button" hidden>管理</button></div>
+                <div class="tb-list__item"><i data-tb-icon="cable"></i><div class="tb-list__main"><div class="tb-list__title">USB 轉串口驅動</div><div class="tb-list__sub" id="mod-drv-sub">讀取中…</div></div><span class="tb-badge" id="mod-drv">—</span><button class="tb-btn tb-btn--sm" id="drv-open" type="button" hidden>安裝…</button></div>
                 <div class="tb-list__item"><i data-tb-icon="download"></i><div class="tb-list__main"><div class="tb-list__title">QR code 收檔案</div><div class="tb-list__sub">待辦：測試機用畫面上的 QR code 傳檔過來。開始做之前，先確認公司規定允許這樣傳檔</div></div><span class="tb-badge">待辦</span></div>
                 <div class="tb-list__item"><i data-tb-icon="power"></i><div class="tb-list__main"><div class="tb-list__title">電源與燒錄</div><div class="tb-list__sub">需要額外硬體；權限層級已預留</div></div><span class="tb-badge">未安裝</span></div>
               </div></div>
@@ -336,6 +337,38 @@
     <span class="tb-field__hint" id="vid-dlg-hint">MJPG 由擷取卡直接壓好，最省 CPU；NV12 由這台電腦壓 JPEG，比較清楚。</span>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="vid-apply">套用</button></footer>
+</dialog>
+
+<!-- 安裝 OCR：選來源 → 進度 -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-ocr">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">安裝畫面文字辨識（OCR）</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-stack" id="ocr-pick">
+      <label class="tb-choice"><input type="radio" name="ocr-src" value="online" checked><span><span class="tb-choice__title">線上安裝</span><br><span class="tb-choice__desc" id="ocr-online-sub"></span></span></label>
+      <label class="tb-choice"><input type="radio" name="ocr-src" value="file"><span><span class="tb-choice__title">離線安裝</span><br><span class="tb-choice__desc" id="ocr-file-sub"></span></span></label>
+      <input type="file" id="ocr-file" accept=".zip" hidden>
+      <div class="tb-field__hint">裝在 KVM Scope 的資料夾底下，不會動到你的 Python，也不需要系統管理員。<br>這台電腦不能上網？<a href="#" id="ocr-copy">複製下載連結</a>，在別台下載後再選「離線安裝」。</div>
+    </div>
+    <div id="ocr-run" hidden>
+      <ol class="ba-steps" id="ocr-steps"></ol>
+      <div class="tb-progress" id="ocr-bar"><div class="tb-progress__bar"></div></div>
+      <p class="tb-field__hint">可以關掉這個視窗，安裝會在背景繼續。</p>
+    </div>
+    <div class="tb-field__error" id="ocr-err" role="alert" hidden></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" id="ocr-cancel" hidden>取消安裝</button><button class="tb-btn" type="button" data-tb-close id="ocr-close">取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="ocr-go">安裝</button></footer>
+</dialog>
+
+<!-- 安裝 USB 轉串口驅動（原廠檔案） -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-drv">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">安裝 USB 轉串口驅動</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div id="drv-list"></div>
+    <div class="tb-field__hint">先從原廠下載 ZIP 格式的驅動，再按「選擇 ZIP」。安裝時 Windows 會要求系統管理員確認。如果下載的是安裝程式（.exe），直接執行它即可。</div>
+    <input type="file" id="drv-file" accept=".zip" hidden>
+    <div class="tb-field__error" id="drv-err" role="alert" hidden></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="drv-go">選擇 ZIP…</button></footer>
 </dialog>
 
 <!-- 貼上文字到測試機 -->

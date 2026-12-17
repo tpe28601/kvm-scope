@@ -41,6 +41,18 @@ class WebCase(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=5)
 
+    def test_ocr_package_routes(self):
+        status, body = self.request("GET", "/api/ocr/status")[:2]
+        self.assertEqual((status, body["result"]["state"]), (200, "none"))
+        zipped = {"X-Toolbox-Request": "1", "Content-Type": "application/zip"}
+        status, body = self.request("POST", "/api/ocr/upload", body=b"abc", headers=dict(zipped))[:2]
+        self.assertEqual((status, body["error"]["code"]), (422, "OCR_WRONG_PACKAGE"))
+        status, body = self.request("POST", "/api/ocr/upload", body=b"abc",
+                                    headers={"Content-Type": "application/zip"})[:2]
+        self.assertEqual((status, body["error"]["code"]), (403, "MISSING_TOOLBOX_HEADER"))
+        status, body = self.request("POST", "/api/usb_driver/install", body=b"abc")[:2]
+        self.assertEqual((status, body["error"]["code"]), (415, "UNSUPPORTED_MEDIA_TYPE"))
+
     def request(self, method, path, body=None, headers=None, raw_host=None):
         hdrs = {"X-Toolbox-Request": "1"}
         if headers is not None:

@@ -1,5 +1,5 @@
-"""OCR child process. Runs inside the separate OCR environment made by
-tools/setup_ocr.py, so it must not import anything from kvm_scope.
+"""OCR child process. Runs on the OCR package's own Python (see
+ocr_setup.py), so it must not import anything from kvm_scope.
 
 Parent -> child (stdin):  <II json_len, jpeg_len> + JSON {"region": [x,y,w,h] or null} + JPEG
 Child -> parent (stdout): <I json_len> + JSON {"width", "height", "lines": [...]} or {"error": text}

@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### OCR 改成獨立套件，可以線上或離線安裝（2026-12-18）
+
+- 「設定 › 模組狀態」的 OCR 那一列可以直接安裝、更新、移除，並顯示進度；可以取消，也可以關掉視窗讓它在背景繼續。還沒安裝就用「畫面轉文字」時，會直接開啟安裝視窗。
+- 線上安裝從 GitHub release `ocr-v1.0.0` 下載一個 ZIP（約 108 MB）；離線安裝選已經下載好的同一個 ZIP。兩種都核對 SHA-256，並讀一張測試圖，通過才切換。下載斷線會從中斷的地方繼續。中途失敗或取消時，原本的 OCR 不受影響。
+- 套件自帶 Python 和 Visual C++ 執行檔，電腦上不必有 Python；完整版和輕量版用同一個套件。
+- 0.6.0 用 `setup_ocr.py` 裝的 OCR 繼續可用；換成新套件後會問要不要刪除舊的。
+- `tools/setup_ocr.py` 改成安裝同一個套件，新增 `--zip <檔案>`；不再從 PyPI 安裝。
+- 套件由 `tools/pack_ocr.py` 產生，內容鎖定在 `tools/ocr-requirements.txt`。這一版接受哪個套件寫在 `kvm_scope/ocr-package.json`。
+- 新增 `GET /api/ocr/status`、`POST /api/ocr/install`、`/upload`、`/cancel`、`/remove`。
+
+### 找出缺驅動的 USB 轉串口線（2026-12-18）
+
+- 「模組狀態」新增「USB 轉串口驅動」：列出沒有驅動的 FTDI 和 WCH 裝置與原廠下載頁，也能從原廠 ZIP 安裝。安裝前檢查是否符合目前的裝置、簽章是否有效，再交給 Windows 的 `pnputil`。
+- 新增 `GET /api/usb_driver/status`、`POST /api/usb_driver/install`。
+
 ## [0.6.0] - 2026-12-18
 
 ### 控制列固定一排（2026-12-18）

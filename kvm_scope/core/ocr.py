@@ -1,36 +1,28 @@
 """Text on the captured screen, read by RapidOCR in a child process.
 
 RapidOCR needs numpy, OpenCV and onnxruntime, which the service itself must not
-depend on. They live in their own environment under the data folder
-(tools/setup_ocr.py makes it) and are only loaded when somebody asks for text;
+depend on. They live in a package of their own under the data folder
+(ocr_setup.py installs it) and are only loaded when somebody asks for text;
 the child is closed again after a while without work.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import struct
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 from .errors import ToolError
 from .framediff import FrameDiff
+from .ocr_setup import WORKER, find
 
-ENV_NAME = "ocr-env"
 START_TIMEOUT = 60.0         # first start loads the models from disk
 READ_TIMEOUT = 30.0
 IDLE_CLOSE_SEC = 600.0
 MAX_WAIT_MS = 25_000
-WORKER = Path(__file__).with_name("ocr_worker.py")
-
-
-def env_python(root):
-    base = Path(root) / ENV_NAME
-    return base / "Scripts" / "python.exe" if os.name == "nt" else base / "bin" / "python"
 
 
 def mark_highlights(lines):
@@ -76,14 +68,14 @@ def squash(text):
 
 class OcrReader:
     def __init__(self, root, command=None):
-        self._python = env_python(root)
+        self._root = root
         self._command = command
         self._lock = threading.Lock()       # one picture at a time
         self._child = None
         self._last_use = 0.0
 
     def available(self):
-        return bool(self._command) or self._python.is_file()
+        return bool(self._command) or bool((find(self._root) or {}).get("usable"))
 
     # ------------------------------------------------------------- child process
     def _receive(self, timeout):
@@ -106,13 +98,17 @@ class OcrReader:
         if self._child is not None and self._child.poll() is None:
             return
         self._close()
-        if not self.available():
-            raise ToolError("OCR_NOT_INSTALLED",
-                            "還沒安裝文字辨識。在 KVM Scope 資料夾執行 py -3 tools\\setup_ocr.py 後再試。", 409)
+        command = self._command
+        if not command:
+            found = find(self._root)
+            if not found or not found["usable"]:
+                raise ToolError("OCR_NOT_INSTALLED", ("OCR 套件需要更新" if found else "還沒安裝文字辨識（OCR）")
+                                + "。請到「設定 › 模組狀態」安裝。", 409)
+            command = [str(found["python"]), "-I", str(WORKER)]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             self._child = subprocess.Popen(
-                self._command or [str(self._python), "-I", str(WORKER)], stdin=subprocess.PIPE,
+                command, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
         except OSError as exc:
             raise ToolError("OCR_FAILED", f"文字辨識程式開不起來：{exc}", 502) from exc

@@ -38,6 +38,8 @@ MAX_BODY = 1024 * 1024
 # Memory package import (§12.10) is the one route that legitimately carries a
 # file: a .bamem.zip base64-encoded in JSON. Only this path gets the larger cap.
 BIG_BODY_PATHS = {"/api/memory/import": 24 * 1024 * 1024}
+# A ZIP picked in the page is sent as it is; api.upload checks the size and the content.
+UPLOAD_PATHS = ("/api/ocr/upload", "/api/usb_driver/install")
 ROOT = Path(__file__).resolve().parents[1]
 STATIC_FILES = {
     "/": ("index.html", "text/html"),
@@ -76,6 +78,18 @@ class LocalServer(ThreadingHTTPServer):
         if os.name == "nt":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+class Counted:
+    """A request body that knows how much of it was read."""
+
+    def __init__(self, stream):
+        self.stream, self.count = stream, 0
+
+    def read(self, size):
+        data = self.stream.read(size)
+        self.count += len(data)
+        return data
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -160,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             return int(lengths[0])
         return None
 
-    def validate_write(self):
+    def validate_write(self, content_type="application/json"):
         if self.headers.get_all("X-Toolbox-Request") != ["1"]:
             raise HttpError(403, "MISSING_TOOLBOX_HEADER", "缺少 X-Toolbox-Request: 1。")
         origins = self.headers.get_all("Origin", [])
@@ -168,8 +182,8 @@ class Handler(BaseHTTPRequestHandler):
         if origins and (len(origins) != 1 or origins[0].lower() not in allowed):
             raise HttpError(403, "FORBIDDEN_ORIGIN", "不允許此請求來源。")
         types = self.headers.get_all("Content-Type", [])
-        if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
-            raise HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type 必須是 application/json。")
+        if len(types) != 1 or types[0].partition(";")[0].strip().lower() != content_type:
+            raise HttpError(415, "UNSUPPORTED_MEDIA_TYPE", f"Content-Type 必須是 {content_type}。")
 
     def body_limit(self):
         return BIG_BODY_PATHS.get(self.path.partition("?")[0], MAX_BODY)
@@ -199,6 +213,19 @@ class Handler(BaseHTTPRequestHandler):
         if len(raw) != size or not isinstance(value, dict):
             raise HttpError(400, "BAD_JSON", "請求本體必須是完整的 JSON 物件。")
         return value
+
+    def receive_upload(self, path):
+        self.validate_host()
+        self.validate_write("application/zip")
+        size = self.body_size()
+        if size is None:
+            raise HttpError(400, "INVALID_BODY_LENGTH", "需要有效的 Content-Length。")
+        body = Counted(self.rfile)
+        try:
+            status, result = self.server.api.upload(path, body, size)
+        finally:
+            self.body_read = body.count == size    # otherwise handle_request drains or closes
+        self.send_json(status, result)
 
     def drain_rejected_body(self):
         size = self.body_size()
@@ -240,8 +267,11 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and (self.headers.get("Transfer-Encoding") is not None
                                     or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
                 raise HttpError(400, "INVALID_BODY_LENGTH", "GET 與 HEAD 不接受請求本體。")
-            body = self.read_body() if method != "GET" else {}
             path, _, raw_query = self.path.partition("?")
+            if method == "POST" and path in UPLOAD_PATHS:
+                self.receive_upload(path)
+                return
+            body = self.read_body() if method != "GET" else {}
             if method == "GET" and path in STATIC_FILES:
                 name, content_type = STATIC_FILES[path]
                 self.send_bytes(200, f"{content_type}; charset=utf-8", (ROOT / "ui" / name).read_bytes())

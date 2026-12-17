@@ -49,12 +49,26 @@
 
 ### 安裝 OCR（選用）
 
+到「設定 › 模組狀態」，在「畫面文字辨識（OCR）」按「安裝」：
+
+- **線上安裝**：從 GitHub 下載 OCR 套件，約 108 MB。
+- **離線安裝**：在別台電腦下載 `kvm-scope-ocr-1.0.0-win-x64.zip`（視窗裡可以複製連結），帶過來後選這個檔案。
+
+裝好約佔 280 MB，放在資料夾底下的 `ocr`。套件自帶 Python，不會動到你的 Python，也不需要系統管理員；裝好後不需要網路。KVM Scope 會核對檔案的 SHA-256，並讀一張測試圖，通過才啟用。移除也在同一列的「管理」。
+
+也可以用指令安裝，輕量版請把 `runtime\python\python.exe` 換成 `py -3`：
+
 ```powershell
-runtime\python\python.exe tools\setup_ocr.py    # 完整版
-py -3 tools\setup_ocr.py                        # 輕量版或原始碼
+runtime\python\python.exe tools\setup_ocr.py                 # 線上
+runtime\python\python.exe tools\setup_ocr.py --zip <ZIP 檔>  # 離線
+runtime\python\python.exe tools\setup_ocr.py --remove        # 移除
 ```
 
-下載約 320 MB，裝在資料夾底下獨立的 `ocr-env`，不會動到你的 Python；裝好後不需要網路。移除時加上 `--remove`。OCR 容易混淆 0／O、1／l／I，序號和金鑰請對照截圖。
+從 0.6.0 升級時，原本裝好的 OCR 可以繼續用。OCR 容易混淆 0／O、1／l／I，序號和金鑰請對照截圖。
+
+### USB 轉串口驅動
+
+「設定 › 模組狀態」會列出沒有驅動的 FTDI 和 WCH（CH340 等）裝置。KVM Scope 不附驅動：從視窗裡的連結到原廠下載 ZIP，再選這個檔案安裝，Windows 會要求系統管理員確認。
 
 ## 給 AI 使用（MCP）
 
@@ -84,7 +98,7 @@ exit code：0 成功、1 失敗、3 參數錯誤、5 Core Service 起不來。CL
 
 - 只綁 `127.0.0.1`。會改變狀態的請求要帶 `X-Toolbox-Request: 1`，並檢查 Host、Origin、Content-Type 和大小。
 - log、Console 輸出、畫面文字和記憶內容一律當成資料，不會當成指令執行。
-- 依賴只有 Python 標準函式庫和內附的 pyserial 3.5（授權見 `VENDOR-LICENSES.md`）。OCR 是選用的，裝在獨立環境。
+- 依賴只有 Python 標準函式庫和內附的 pyserial 3.5（授權見 `VENDOR-LICENSES.md`）。OCR 是選用的獨立套件。
 
 ## 發布套件（完整版／輕量版）
 
@@ -107,7 +121,7 @@ py -3 -m unittest discover -s tests
 kvm_scope/   服務、網頁 API、CLI          ui/         網頁介面
 mcp_server.py  MCP server                 knowledge/  指令知識庫
 skills/      AI 操作手冊                  docs/       MCP 設定、CH9329 鮑率
-tools/       OCR 安裝、鮑率工具、實測工具  vendor/     pyserial
+tools/       OCR 安裝與打包、鮑率工具、實測工具  vendor/     pyserial
 tests/       自動測試
 ```
 

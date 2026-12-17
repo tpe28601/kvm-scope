@@ -217,6 +217,14 @@ class Api:
         except ToolError as exc:
             raise tool_error(exc) from exc
 
+    def upload(self, path, stream, size):
+        try:
+            if path == "/api/ocr/upload":
+                return ok(self.service.ocr_setup.receive(stream, size), 202)
+            return ok(self.service.usb_driver.install(stream, size))
+        except ToolError as exc:
+            raise tool_error(exc) from exc
+
     # ------------------------------------------------------------------
     def dispatch(self, method, path, query, body):
         if method == "GET" and path == "/api/health":
@@ -398,6 +406,17 @@ class Api:
             return ok(self.service.recorder.open_folder())
         if method == "POST" and path == "/api/video/text":
             return ok(self.service.video_text(parse_region(body.get("region"))))
+        # ----- optional parts (the settings page; on purpose not offered as MCP tools) -----
+        if method == "GET" and path == "/api/ocr/status":
+            return ok(self.service.ocr_setup.status())
+        if method == "POST" and path == "/api/ocr/install":
+            return ok(self.service.ocr_setup.start_online(), 202)
+        if method == "POST" and path == "/api/ocr/cancel":
+            return ok(self.service.ocr_setup.cancel())
+        if method == "POST" and path == "/api/ocr/remove":
+            return ok(self.service.ocr_setup.remove(legacy_only=body_bool(body, "legacy_only")))
+        if method == "GET" and path == "/api/usb_driver/status":
+            return ok(self.service.usb_driver.status())
         if method == "POST" and path == "/api/video/wait_text":
             return ok(self.service.video_wait_text(
                 body_str(body, "text"), gone=body.get("gone") is True,
