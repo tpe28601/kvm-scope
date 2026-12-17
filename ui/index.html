@@ -183,6 +183,7 @@
         <nav class="tb-settings__nav">
           <a class="tb-subnav__item" href="#set-sut"><i data-tb-icon="server"></i>測試機</a>
           <a class="tb-subnav__item" href="#set-serial"><i data-tb-icon="cable"></i>序列埠</a>
+          <a class="tb-subnav__item" href="#set-hid"><i data-tb-icon="mouse-pointer"></i>鍵盤滑鼠</a>
           <a class="tb-subnav__item" href="#set-video"><i data-tb-icon="monitor"></i>擷取卡</a>
           <a class="tb-subnav__item" href="#set-modules"><i data-tb-icon="package"></i>模組狀態</a>
           <a class="tb-subnav__item" href="#set-diag"><i data-tb-icon="gauge"></i>診斷</a>
@@ -202,6 +203,35 @@
               <div class="tb-row"><h2 class="tb-card__title">可用的序列埠</h2><span class="tb-spacer"></span><button class="tb-btn" id="port-refresh" type="button"><i data-tb-icon="refresh-cw"></i>重新整理</button></div>
               <div class="tb-list" id="port-list"></div>
               <span class="tb-field__hint">序列埠用穩定識別碼記住，重插後 COM 號變了也會自動認回，不用重新註冊。</span>
+            </div>
+          </section>
+          <section class="tb-settings__panel" id="set-hid" hidden>
+            <div class="tb-card tb-stack">
+              <div class="tb-row"><h2 class="tb-card__title">鍵盤滑鼠（HID）</h2><span class="tb-spacer"></span><button class="tb-btn" id="hid-refresh" type="button"><i data-tb-icon="refresh-cw"></i>重新整理</button></div>
+              <dl class="tb-kv" id="hid-kv"></dl>
+              <div class="tb-field"><label class="tb-field__label" for="hid-backend">後端</label>
+                <select class="tb-select" id="hid-backend">
+                  <option value="fake">模擬裝置（不接硬體，只記錄）</option>
+                  <option value="ch9329">CH9329（USB-TTL 實體鍵鼠）</option>
+                </select>
+              </div>
+              <div class="tb-field tb-hidden" id="hid-port-field"><label class="tb-field__label" for="hid-port">序列埠</label>
+                <input class="tb-input tb-input--mono" id="hid-port" list="port-dl" placeholder="COM10 或識別碼">
+              </div>
+              <div class="tb-field tb-hidden" id="hid-baud-field"><label class="tb-field__label" for="hid-baud">鮑率</label>
+                <select class="tb-select" id="hid-baud">
+                  <option value="9600">9600（出廠預設）</option>
+                  <option value="19200">19200</option>
+                  <option value="38400">38400</option>
+                  <option value="57600">57600</option>
+                  <option value="115200">115200（指標較跟手，要先改過晶片）</option>
+                </select>
+              </div>
+              <div class="tb-callout tb-hidden" id="hid-restart"><i data-tb-icon="info"></i><div id="hid-restart-text">設定已儲存，<b>重新啟動服務後生效</b>；換後端會釋放序列埠，不能熱切換。</div></div>
+              <div class="tb-callout tb-hidden" id="hid-note-callout"><i data-tb-icon="info"></i><div id="hid-note-text"></div></div>
+              <div class="tb-row"><button class="tb-btn tb-btn--primary" id="hid-save" type="button"><i data-tb-icon="check"></i>儲存設定</button></div>
+              <div class="tb-field__error" id="hid-err" hidden></div>
+              <span class="tb-field__hint">鮑率要和 CH9329 晶片裡存的值一致，兩邊不同會連線失敗、退回模擬裝置（改晶片用 <code>tools/ch9329_baud.py</code>，見 <code>docs/ch9329-baud.md</code>）。這裡只改這台電腦存的 <code>hid.json</code>，不碰晶片。</span>
             </div>
           </section>
           <section class="tb-settings__panel" id="set-video" hidden>

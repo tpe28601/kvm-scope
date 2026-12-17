@@ -356,5 +356,48 @@ class ParentAliveTests(unittest.TestCase):
         self.assertFalse(web.parent_alive(child.pid))
 
 
+class HidConfigApiTests(WebCase):
+    """K2: GET/POST /api/hid/config write hid.json and report restart_required."""
+
+    def saved_config(self):
+        return json.loads((Path(self.root) / "hid.json").read_text(encoding="utf-8"))
+
+    def test_get_defaults_fake(self):
+        status, body = self.request("GET", "/api/hid/config")
+        self.assertEqual(status, 200)
+        res = body["result"]
+        self.assertEqual(res["requested"]["backend"], "fake")
+        self.assertEqual(res["effective"]["backend"], "fake")
+        self.assertFalse(res["restart_required"])
+        self.assertIn("ch9329", res["backends"])
+
+    def test_post_persists_and_requires_restart(self):
+        status, body = self.request("POST", "/api/hid/config",
+                                    {"backend": "ch9329", "port": "COM9", "baud": 115200})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["result"]["restart_required"])
+        self.assertEqual(self.saved_config(),
+                         {"backend": "ch9329", "port": "COM9", "baud": 115200})
+        # The running backend is untouched until restart: still fake, now diverging.
+        _, body = self.request("GET", "/api/hid/config")
+        res = body["result"]
+        self.assertEqual(res["effective"]["backend"], "fake")
+        self.assertEqual(res["requested"]["backend"], "ch9329")
+        self.assertTrue(res["restart_required"])
+
+    def test_post_rejects_bad_values(self):
+        status, body = self.request("POST", "/api/hid/config", {"backend": "vnc"})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "HID_BACKEND_UNKNOWN")
+        status, body = self.request("POST", "/api/hid/config",
+                                    {"backend": "ch9329", "port": ""})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "HID_PORT_REQUIRED")
+        status, body = self.request("POST", "/api/hid/config",
+                                    {"backend": "ch9329", "port": "COM9", "baud": 60})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"]["code"], "HID_BAUD_INVALID")
+
+
 if __name__ == "__main__":
     unittest.main()

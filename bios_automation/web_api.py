@@ -316,6 +316,14 @@ class Api:
                 button=body_opt_str(body, "button"),
                 action=body_str(body, "action", required=False, default="click") or "click",
                 wheel=body_int(body, "wheel", 0, -127, 127)))
+        # HID backend config (K2): local-only write to hid.json, live after restart.
+        if method == "GET" and path == "/api/hid/config":
+            return ok(self.service.hid_config_get())
+        if method == "POST" and path == "/api/hid/config":
+            return ok(self.service.hid_config_save(
+                backend=body_str(body, "backend"),
+                port=body_opt_str(body, "port"),
+                baud=body_int(body, "baud", 0, 0, 2_000_000) or None))
 
         # ----- video (UVC capture; observation only, like log capture) -----
         if method == "GET" and path == "/api/video/status":

@@ -1722,6 +1722,58 @@ async function refreshPorts() {
 }
 $("port-refresh").addEventListener("click", refreshPorts);
 
+/* =====================================================================
+ * HID 後端設定（K2）：fake／CH9329、USB-TTL 埠與晶片鮑率。
+ * 儲存只寫 hid.json，重新啟動服務才生效（換後端會動到實體埠）。
+ * ===================================================================== */
+const HID_LABEL = { fake: "模擬裝置", ch9329: "CH9329" };
+async function refreshHid() {
+  fillPortList();
+  try { hidRender(await get("/api/hid/config")); }
+  catch (e) { $("hid-err").textContent = e.message; $("hid-err").hidden = false; }
+}
+function hidDesc(cfg) {
+  return [HID_LABEL[cfg.backend] || cfg.backend, cfg.port, cfg.baud ? `${cfg.baud} baud` : ""]
+    .filter(Boolean).join(" · ");
+}
+function hidRender(cfg) {
+  $("hid-err").hidden = true;
+  const want = cfg.requested || {};
+  $("hid-backend").value = want.backend || "fake";
+  $("hid-port").value = want.port || "";
+  $("hid-baud").value = String(want.baud || 9600);
+  hidToggleFields();
+  const rows = [["使用中", hidDesc(cfg.effective || {})]];
+  if (cfg.restart_required) rows.push(["已儲存（待重啟生效）", hidDesc(want)]);
+  $("hid-kv").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", k), el("dd", "", v)]));
+  $("hid-restart").classList.toggle("tb-hidden", !cfg.restart_required);
+  const note = cfg.error || cfg.note || "";
+  $("hid-note-callout").classList.toggle("tb-hidden", !note);
+  $("hid-note-text").textContent = note;
+}
+function hidToggleFields() {
+  const real = $("hid-backend").value === "ch9329";
+  $("hid-port-field").classList.toggle("tb-hidden", !real);
+  $("hid-baud-field").classList.toggle("tb-hidden", !real);
+}
+$("hid-backend").addEventListener("change", hidToggleFields);
+$("hid-refresh").addEventListener("click", refreshHid);
+$("hid-save").addEventListener("click", async () => {
+  const err = $("hid-err");
+  const body = { backend: $("hid-backend").value };
+  if (body.backend === "ch9329") {
+    const port = $("hid-port").value.trim();
+    if (!port) { err.textContent = "使用 CH9329 必須填序列埠（COM 名稱或識別碼）。"; err.hidden = false; return; }
+    body.port = port;
+    body.baud = Number($("hid-baud").value) || 9600;
+  }
+  try {
+    const r = await post("/api/hid/config", body);
+    await refreshHid();
+    toast(r.restart_required ? "已儲存，重新啟動服務後生效" : "已儲存", "ok", 5000);
+  } catch (e) { err.textContent = e.message; err.hidden = false; }
+});
+
 async function refreshDiag() {
   try {
     const m = await get("/api/diag/memory");
@@ -1747,6 +1799,7 @@ recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
 } });
 setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
   if (id === "set-serial") refreshPorts();
+  if (id === "set-hid") refreshHid();
   if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
   if (id === "set-modules") kvmRefresh();
   if (id === "set-diag") refreshDiag();
