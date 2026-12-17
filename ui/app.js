@@ -884,7 +884,7 @@ async function vidTick() {
   $("vid-empty").classList.add("tb-hidden");
   if ($("vid-live").checked) {
     if (Date.now() < vidRetryAt) { vidShowDelay(); return; }     // 剛斷線：等一秒再接，別空轉
-    // 不支援串流讀取的瀏覽器才退回 <img>（那種写法會排队，延遲會累積）
+    // 不支援串流讀取的瀏覽器才退回 <img>（那種寫法會排隊，延遲會累積）
     if (!vidPlayerStart()) {
       vidShowSurface("img");
       if (!vidImgStream) { img.src = "/api/video/stream"; vidImgStream = true; }

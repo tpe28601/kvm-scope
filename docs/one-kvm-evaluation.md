@@ -27,7 +27,7 @@
 | `one_kvm_mount_media` | 依 `image_id` 掛到空槽，預設 CD-ROM＋唯讀 |
 | `one_kvm_unmount_media` | 只卸載指定 `image_id` |
 
-認證：`Authorization: Bearer okvm_...`，服务端比對 SHA-256（常數時間）；Origin 標頭缺失時放行，故非瀏覽器客戶端可用（`src/mcp/mod.rs:41-81`）。請求本體上限 64 KB（`src/mcp/mod.rs:99`）。
+認證：`Authorization: Bearer okvm_...`，服務端比對 SHA-256（常數時間）；Origin 標頭缺失時放行，故非瀏覽器客戶端可用（`src/mcp/mod.rs:41-81`）。請求本體上限 64 KB（`src/mcp/mod.rs:99`）。
 
 ## 平台能力（`src/platform/windows.rs`）
 
@@ -76,7 +76,7 @@
 | 音訊 | 先查擷取卡型號有無音頻回傳；有則 wasapi 存檔當 evidence，不做即時串流（POST beep 用 UART log 或 GPIO 更可靠） | 低 |
 | WebRTC | 僅在實測 MJPEG 延遲不可接受後才做；優先試提高 fps、降 JPEG quality、確認走 MJPG passthrough | 高 |
 
-## 何时重新評估
+## 何時重新評估
 
 出現任一項，應重啟評估並改採 **Linux SBC 當 KVM host**（本工具保留 UART＋驗證＋記憶＋人機仲裁，經 One-KVM 的 MCP 呼叫鍵鼠，座標 `x/4095` 換算）：
 

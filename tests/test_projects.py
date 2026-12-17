@@ -1,6 +1,6 @@
 """Mem-1.5：專案作用域記憶與匯出匯入（§12.10）。
 
-覆盖：專案 CRUD／切換、各記憶方法的 project_id 作用域、v1→v2 遷移、
+覆蓋：專案 CRUD／切換、各記憶方法的 project_id 作用域、v1→v2 遷移、
 .bamem.zip 匯出匯入（provenance、冪等、衝突策略、checksum 拒收、dry-run、
 證據檔、schema 攔截）。匯入的記憶必帶 imported_from，第一次重用仍要三段
 檢查（本檔只驗資料層標記；強制檢查是 Mem-4 行為）。

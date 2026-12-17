@@ -1,4 +1,4 @@
-"""M1-6：Web daemon HTTP 层（安全中介、路由、错误映射）。不起真实收集。"""
+"""M1-6：Web daemon HTTP 層（安全中介、路由、錯誤映射）。不起真實收集。"""
 
 from http.client import HTTPConnection
 from pathlib import Path
@@ -87,7 +87,7 @@ class HealthAndStaticTests(WebCase):
         self.assertEqual(body["result"]["service"]["state"], "ok")
 
     def test_diag_memory(self):
-        # 恢复路径：诊断读数永不被 guard 挡住
+        # 恢復路徑：診斷讀數永不被 guard 擋住
         status, body = self.request("GET", "/api/diag/memory", headers={})
         self.assertEqual(status, 200)
         res = body["result"]
@@ -170,7 +170,7 @@ class HealthAndStaticTests(WebCase):
         self.assertEqual(resp.getheader("X-Content-Type-Options"), "nosniff")
         self.assertIn("frame-ancestors", resp.getheader("Content-Security-Policy"))
         csp = resp.getheader("Content-Security-Policy")
-        # Hub 嵌入时 tb-theme.js 会跨源载入 tool-theme.css（玻璃等背景样式的来源）。
+        # Hub 嵌入時 tb-theme.js 會跨源載入 tool-theme.css（玻璃等背景樣式的來源）。
         self.assertIn("http://127.0.0.1:8700/tool-theme.css", csp)
 
 

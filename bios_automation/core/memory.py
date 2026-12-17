@@ -900,7 +900,7 @@ class MemoryManager:
                     (dut_id, self._resolve_project(project_id))).fetchone()
         if row is None:
             return {"found": False, "device_key": device_key, "dut_id": dut_id,
-                    "hint": "尚無 Device Memory；Mem-2 會在收集／開裝置時自動登记，"
+                    "hint": "尚無 Device Memory；Mem-2 會在收集／開裝置時自動登記，"
                             "或以 save_observation(kind=device) 記錄。"}
         return {"found": True, **self._device_public(dict(row))}
 

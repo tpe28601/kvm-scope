@@ -1,4 +1,4 @@
-"""M1-7：MCP stdio server 端到端（握手、daemon 自动拉起、錯誤映射、非同步 wait）。
+"""M1-7：MCP stdio server 端到端（握手、daemon 自動拉起、錯誤映射、非同步 wait）。
 
 MCP server 以子程序執行，daemon 會被自動拉起並共用同一資料夾；測試結束前
 用 /api/shutdown 收掉 daemon，避免殘留程序。全程不碰實體 COM 埠。

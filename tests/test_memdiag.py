@@ -1,8 +1,8 @@
 """M2-9：記憶體診斷與保護（memdiag，2026-12 commit 異常事件）。
 
 重點：警戒只升起／解除各一次、guard 只在警戒中拒絕新任務、op 量測一定有
-一條 JSONL、ring log 有上限、alert dump 是一次性的存證檔。全部不依赖真实
-内存状态：Windows API 以 module-level monkeypatch 替代。
+一條 JSONL、ring log 有上限、alert dump 是一次性的存證檔。全部不依賴真實
+記憶體狀態：Windows API 以 module-level monkeypatch 替代。
 """
 
 from pathlib import Path

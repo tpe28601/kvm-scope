@@ -1,10 +1,10 @@
 """M1-9：高吞吐浸泡（模擬驗證）。
 
-以已知序列 bytes 灌入 fake transport（约 2 MB、带 rotation），验证：
+以已知序列 bytes 灌入 fake transport（約 2 MB、帶 rotation），驗證：
 1) index/raw CRC 完整性（verify ok）；
-2) 落盘内容与预期序列逐 record 完全一致（无缺失、无重复、顺序正确）。
-这是「模拟验证」栏；实机 loopback 栏需 COM10 TX-RX 短路后经 MCP/API 重跑
-同样的已知序列比对。断线 gap 标记与重连由 test_capture.py 覆盖。
+2) 落盤內容與預期序列逐 record 完全一致（無缺失、無重複、順序正確）。
+這是「模擬驗證」欄；實機 loopback 欄需 COM10 TX-RX 短路後經 MCP/API 重跑
+同樣的已知序列比對。斷線 gap 標記與重連由 test_capture.py 覆蓋。
 """
 
 from pathlib import Path

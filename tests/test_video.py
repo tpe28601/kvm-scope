@@ -496,7 +496,7 @@ class OpenCloseFrameTests(ManagerCase):
 
     def test_concurrent_close_orphans_only_once(self):
         # 兩個 close 並行（UI 連點＋MCP 各發一次）：只能有一次 abandoned
-        # 計數；後完成者發現 session 已不屬於自己时必须不動新狀態。
+        # 計數；後完成者發現 session 已不屬於自己時必須不動新狀態。
         class DeadStream(FakeStream):
             def shutdown(self):
                 self.shutdown_calls += 1

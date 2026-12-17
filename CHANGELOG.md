@@ -29,7 +29,7 @@
 - 新增 `tests/test_ch9329.py`（24）、`tests/test_hidconfig.py`（15）；`tests/test_dut.py` 加 6 條、`tests/test_service.py` 加 2 條 `kvm_only`。`tests/test_uart.py` 的實機測試改為埠被占用時 skip（daemon 啟用 ch9329 後會長期持有該埠）。
 - 實機（FT232R `COM10` → CH9329，模組 USB 端接測試機，SUT 為 Windows）：9600 首次即回應、韌體 `V3.4`、`usb_connected: true`；裝置鍵 `vid:0403-pid:6001-sn:AJ00B8IKA` 自動解析為 `COM10`（換 COM 號不用重新註冊）；daemon 重啟後 `hid_status` 為 `backend: "ch9329"`。
 - 實機已驗證：滑鼠移動為像素級（送 `x=1493, y=2048` → 指標落在 699,539 px；點擊後狀態列游標欄位與換算結果一致），一次點擊正好 3 筆報告（移動／按下／釋放），`errors: 0`、`dropped_moves: 0`、按壓結束後 `buttons` 回到 0。鍵盤端以 receipts 核對到送出的封包內容正確（`57 ab 00 02 08 …`、按下帶 usage、釋放為全零、每狀態各一幀），晶片逐條回成功。
-- 尚未驗證：鍵盤打字的 1:1 對應。DUT 目前处在中文輸入法（注音），字母與數字會被 IME 拿去做組字／選字，畫面出現的亂碼與長串符號來自於此，不能算在 CH9329 頭上；需把 DUT 切到英文輸入法再打一次 26 個小寫字母比對。另有一次「整行被選取」的現象（像是 Shift 未釋放）後續無法重現，持續觀察。
+- 尚未驗證：鍵盤打字的 1:1 對應。DUT 目前處在中文輸入法（注音），字母與數字會被 IME 拿去做組字／選字，畫面出現的亂碼與長串符號來自於此，不能算在 CH9329 頭上；需把 DUT 切到英文輸入法再打一次 26 個小寫字母比對。另有一次「整行被選取」的現象（像是 Shift 未釋放）後續無法重現，持續觀察。
 - 尚未做的：改晶片鮑率（`SET_PARA_CFG` 會寫入晶片，有變磚風險）；工具與文件已就緒，**尚未執行寫入**，見下節。
 
 ### CH9329 鮑率（2026-12-17：量到成因，工具就緒但未執行寫入）
@@ -144,7 +144,7 @@
 - **單次 activate 開啟**（`mf.open_capture(..., picker=)`、`video.open`）：原 `formats()` 先 activate 一次列格式、`open_capture()` 再 activate 一次，等於每次 open 對驅動做一次快速 close→open（正是緩衝堆積觸發）。改為在單一 activate 內列 native 格式並交 picker 選格式，一次 open 只 activate 一次。
 - **錯誤路徑必釋 sample**（`mf.read`）：`READERF_ERROR`/`EOF` 檢查移入 `try/finally`；每顆未釋放的 MJPEG sample = 驅動依 `dwMaxVideoFrameBufferSize` 配的 4.15 MB commit 緩衝，錯誤時也必須 Release。
 - **關閉先 Shutdown 再 Release**（`CaptureStream.close`）：先 `IMFMediaSource::Shutdown` 再放 reader/source，避免 source 停在 started 讓 sample 緩衝一直被 commit。
-- **孤兒 session 由單一 janitor 獨佔釋放**（`video._reap_video_pipeline`）：close 被迫孤離卡死的擷取時（join 逾時），不再讓 COM 參考洩漏到 daemon 結束。改由一條 janitor 執行緒先 `join` 完 grab 與 shutdown helper、確認都沒在执行 COM 呼叫後才 `stream.close()`——避免「把釋放交給 grab 執行緒」在 grab 已解脫而 shutdown helper 仍卡住時永不釋放，也避免兩條執行緒並發 Release 同組 COM（use-after-release）。janitor／shutdown helper 都補上 `ensure_thread_com`／`uninit_thread_com`（每個碰 COM 的執行緒都要自己的 apartment）。並行 close 只建立一顆共用的 Shutdown helper（鎖下登入 session），不再有人沒被 join 的第二顆。
+- **孤兒 session 由單一 janitor 獨佔釋放**（`video._reap_video_pipeline`）：close 被迫孤離卡死的擷取時（join 逾時），不再讓 COM 參考洩漏到 daemon 結束。改由一條 janitor 執行緒先 `join` 完 grab 與 shutdown helper、確認都沒在執行 COM 呼叫後才 `stream.close()`——避免「把釋放交給 grab 執行緒」在 grab 已解脫而 shutdown helper 仍卡住時永不釋放，也避免兩條執行緒並發 Release 同組 COM（use-after-release）。janitor／shutdown helper 都補上 `ensure_thread_com`／`uninit_thread_com`（每個碰 COM 的執行緒都要自己的 apartment）。並行 close 只建立一顆共用的 Shutdown helper（鎖下登入 session），不再有人沒被 join 的第二顆。
 - **閘門改斜率**（`memdiag`、`service`）：新增 commit 斜率偵測（60 秒視窗、≥40MB/s 觸發 `kind=slope`）。實測同進程重開以 110~250MB/s 洩漏，原 ceiling(16GB) 與 growth(2GB/300s) 在窗口填滿前**完全偵測不到**（`alert=False`），斜率規則約一分鐘即攔下。alert 加 `active` 旗標（斜率 ≥10MB/s＝仍在成長）：guard 仍擋任何警戒，但**自動關擷取只在 `active`**——高但平的歷史滯留只告警、不誤殺正常長擷取。警戒解除改依斜率＋門檻（不再綁累計 growth，消除計時脆弱性）。alert 存證補 `video_abandoned_sessions` 辨識孤兒。
 - 測試＋10（單次 activate、錯誤路徑釋 sample、close 先 Shutdown、孤兒後解脫自釋、斜率觸發／滯留不動作、service 端 active gating），285 項雙版本全綠。
 
@@ -201,11 +201,11 @@
 
 - Video 分頁新增「格式」下拉（fourcc × 解析度 × fps，由 `/api/video/formats` 填entry、重複 media type 去重；MJPG 群組置頂＝直通零解碼，群組內高解析度／高 fps 優先），開啟時把選定值帶入 `fourcc/width/height/fps`（後端 API 本來就支援，先前只有 UI 無法選）；「自動（建議）」維持交後端 `pick_format`。串流中選單鎖定（換格式須先關閉再開啟）並顯示使用中格式。
 - 修正既有競態：`videoEnter`／「重新枚舉」平行載入 devices 與 formats，formats 拿到尚未填入的裝置索引而永遠顯示空清單；改 `.then()` 串行。
-- 修正 Video 分頁啟動當機：Mem-1.5 把 boot `route()` 移到 video 區之前，第一次進入頁面即觸碰 `let vidTimer` 的 TDZ 拋 `ReferenceError`，中斷整個頂層啟動（状态轮询、Video 面板全死）；`vidTimer` 宣告移到 routing 區之前（commit 9ceb7b0）。
+- 修正 Video 分頁啟動當機：Mem-1.5 把 boot `route()` 移到 video 區之前，第一次進入頁面即觸碰 `let vidTimer` 的 TDZ 拋 `ReferenceError`，中斷整個頂層啟動（狀態輪詢、Video 面板全死）；`vidTimer` 宣告移到 routing 區之前（commit 9ceb7b0）。
 
 ### Video：卡死可復原＋MJPEG 即時串流＋畫面縮放
 
-- **驅動卡死復原**（實機 UGREEN 確認：HDMI 源斷掉後 sync `ReadSample` 卡在内核永不返回，修前 close 卡 `closing` 只能重啟 daemon）：close 進入即把 session 設 `closing`（期間 `frame()` 快速失敗 `VIDEO_CLOSING`）；逾時先呼叫 `IMFMediaSource::Shutdown()`（新 `CaptureStream.shutdown()`，helper 執行緒執行避免 Shutdown 自身被拖住）。**vtable 槽教訓**：初版打槽 15——`IMFMediaSource` vtable 只有 14 槽（IUnknown 0–2 → IMFMediaEventGenerator 3–7 → `GetCharacteristics`=8、`CreatePresentationDescriptor`=9、`Start`=10、`Stop`=11、`Pause`=12、**`Shutdown`=13**；`BeginSequence`/`EndSequence` 在 Win8 獨立的 `IMFMediaSourceEx`，不是尾部追加），槽 15 是 vtable 末端之外的未定義記憶體，回 `hr=0x00000000` 純屬垃圾值；修正為槽 13 後實機回 `0x80004003`（E_POINTER，驅動拒絕關機）、ReadSample 仍不返回——此卡在源斷死後軟體層無解，**孤離釋放**（orphan）是最終解：close 回 `state=abandoned`＋診斷 hr，daemon 立即恢復可用、可重新 open（實機：拔手機→close abandoned→立即重開成功）；孤離判定條件為 grab 執行緒**或** Shutdown helper 任一還活著（後者卡在 COM 呼叫中時 Release 會 use-after-release 崩潰）；卡死執行緒留待源恢復後自行退出（既有 session 檢查保證不干擾新工作），並發 close 只做一次孤離計數。`status()` 新增 `abandoned_sessions`。長期解（非同步 `IMFSourceReaderCallback` 回呼模式）記錄於計畫 §15。
+- **驅動卡死復原**（實機 UGREEN 確認：HDMI 源斷掉後 sync `ReadSample` 卡在內核永不返回，修前 close 卡 `closing` 只能重啟 daemon）：close 進入即把 session 設 `closing`（期間 `frame()` 快速失敗 `VIDEO_CLOSING`）；逾時先呼叫 `IMFMediaSource::Shutdown()`（新 `CaptureStream.shutdown()`，helper 執行緒執行避免 Shutdown 自身被拖住）。**vtable 槽教訓**：初版打槽 15——`IMFMediaSource` vtable 只有 14 槽（IUnknown 0–2 → IMFMediaEventGenerator 3–7 → `GetCharacteristics`=8、`CreatePresentationDescriptor`=9、`Start`=10、`Stop`=11、`Pause`=12、**`Shutdown`=13**；`BeginSequence`/`EndSequence` 在 Win8 獨立的 `IMFMediaSourceEx`，不是尾部追加），槽 15 是 vtable 末端之外的未定義記憶體，回 `hr=0x00000000` 純屬垃圾值；修正為槽 13 後實機回 `0x80004003`（E_POINTER，驅動拒絕關機）、ReadSample 仍不返回——此卡在源斷死後軟體層無解，**孤離釋放**（orphan）是最終解：close 回 `state=abandoned`＋診斷 hr，daemon 立即恢復可用、可重新 open（實機：拔手機→close abandoned→立即重開成功）；孤離判定條件為 grab 執行緒**或** Shutdown helper 任一還活著（後者卡在 COM 呼叫中時 Release 會 use-after-release 崩潰）；卡死執行緒留待源恢復後自行退出（既有 session 檢查保證不干擾新工作），並發 close 只做一次孤離計數。`status()` 新增 `abandoned_sessions`。長期解（非同步 `IMFSourceReaderCallback` 回呼模式）記錄於計畫 §15。
 - **`GET /api/video/stream`（MJPEG 即時串流）**：`multipart/x-mixed-replace` 直接推送影格環形緩衝的完整 JPEG（零轉碼）；新 `VideoManager.wait_frame(after_seq, timeout)` 以條件變量等新影格（無影格靜態場景不忙等）；裝置關閉即斷流、`starting` 可掛住等新影格；Viewer 關分頁屬正常結束。Video 分頁預設以 `<img src=/api/video/stream>` 顯示（「即時串流」勾選，取消回退 1 秒輪詢），串流中斷自動重連；實機 60 fps 推送、瀏覽器連續顯示。
 - **畫面隨視窗縮放**：影格改放 `.tb-vid-box`（黑底置中、`width:100%; object-fit:contain`）並新增「全螢幕」按鈕（`:fullscreen` 下自動放滿）；原先 `max-width:100%` 寫在 inline style，被本工具的 CSP（`style-src 'self'`）擋掉而從未生效（1920 原生寬溢出裁切）——這是「畫面不隨視窗縮放」的真正原因，改入 tool.css 後如預期縮放。
 - **Video 分頁自動開啟**（測試台情境：開頁面就要看到畫面，不必手動按開啟）：裝置為 `closed` 時自動呼叫開啟（沿用畫面選的格式，失敗 5 秒後再試）；`lost`（源中斷／裝置被拔）每 8 秒自動 close＋重開，接回線即恢復；手動「開啟裝置」按鈕與自動路徑共用同一函式（防並發重複 open）。
@@ -215,9 +215,9 @@
 ### Mem-1.5（記憶專案＋匯出匯入，§12.10）
 
 - `core/memory.py` schema v2：新增 `projects` 表（id／name／platforms／note），八張記憶表與 `session_state` 一律帶 `project_id`（預設 `default`），內容表帶 `imported_from` 來源標記。v1 資料庫啟動時 `_migrate_to_v2`（PRAGMA 檢查＋ALTER，既有列由欄位 DEFAULT 落入 `default`，不重寫資料）；較新 schema 仍拒開。
-- 專案管理：`create_project`（id 限 `[A-Za-z0-9_-]{1,64}`）／`update_project`／`list_projects`（含各專案記憶數與 is_current）／`set_current_project`（存 meta）。八個記憶方法＋search 全部專案作用域：`project_id` 未给用當前專案，不存在的專案回 `PROJECT_NOT_FOUND`（404）；`search_memory(cross_projects=true)` 才跨專案；devices 以 device_key 為全域身分（轉接器不屬單一專案）。
+- 專案管理：`create_project`（id 限 `[A-Za-z0-9_-]{1,64}`）／`update_project`／`list_projects`（含各專案記憶數與 is_current）／`set_current_project`（存 meta）。八個記憶方法＋search 全部專案作用域：`project_id` 未給用當前專案，不存在的專案回 `PROJECT_NOT_FOUND`（404）；`search_memory(cross_projects=true)` 才跨專案；devices 以 device_key 為全域身分（轉接器不屬單一專案）。
 - 匯出匯入 `.bamem.zip`：`export_project`（manifest.json＋每檔 sha256＋memory/*.jsonl＋可選證據檔；預設不含 session_state，`procedures_only`／`verified_only` 可篩）；`import_package` 先驗格式／schema 代際／逐檔 sha256（損壞整包拒收、零殘留），單交易套用；衝突策略 keep-both（預設，重新發 id 並重映封包內引用）／overwrite／skip；冪等（同內容重複匯入全 skipped_same）；證據檔解包到 `memory/evidence/` 並改寫列 path；匯入的 active checkpoint 降為 paused（不搶本機任務）；列帶 `imported_from=import:<src>@<ts>`、source 改 `import:<src>`——外部驗證≠本機驗證，第一次重用仍須 §12.3 三段檢查（強制執行於 Mem-4）。
-- 權限邊界：MCP 新增 `get_current_project`／`list_projects`（41→43，唯讀）＋既有記憶工具加 `project_id`／`cross_projects` 參數；**切換／匯出／匯入刻意不做成 MCP 工具**——只开放給本機 Web UI 與 CLI，agent 不能靜默改寫寫入目標或灌入外部記憶。
+- 權限邊界：MCP 新增 `get_current_project`／`list_projects`（41→43，唯讀）＋既有記憶工具加 `project_id`／`cross_projects` 參數；**切換／匯出／匯入刻意不做成 MCP 工具**——只開放給本機 Web UI 與 CLI，agent 不能靜默改寫寫入目標或灌入外部記憶。
 - HTTP：`/api/memory/projects[/current|/update|/use]`、`GET /api/memory/export`（Download zip）、`POST /api/memory/import`（base64，先 `dry_run` 預覽）；`/api/memory/import` 的 body 上限單獨放寬至 24 MB（其餘仍 1 MB，web.py `BIG_BODY_PATHS`）。
 - CLI：`--out pkg.zip memory-export [...]`／`--in pkg.zip memory-import [on_conflict=… dry_run=true project=…]`（選項放命令名前以相容舊版 argparse）；`DaemonClient.download()`（64 MB 上限）。
 - Web UI「記憶」分頁：專案下拉＋切換／新建／匯出／匯入（匯入先 dry-run 顯示將新增與衝突數再確認）、搜尋命中帶「匯入·外部驗證」標記、狀態列顯示目前專案。
@@ -227,7 +227,7 @@
   - **severe**：匯入證據檔名可含 `..\` 逃離 `memory/evidence/`（Windows 把反斜線當分隔符）→ 檔名先正規化取 basename 再強制 `[A-Za-z0-9._-]` 白名單＋resolve 雙重檢查，並補惡意封包測試（上跳路徑限縮目錄內、非法字元整包拒絕、零逃逸）。
   - 匯出證據檔改**內容定址命名**（`evidence/<sha12>-<原名>`，manifest 帶 `orig`）：兩筆證據同名不同內容不再在 zip 內互相覆蓋（原本會無聲遺失一份）；匯入 repoint 改 sha256 優先、原名 fallback。
   - 同一封包匯入**不同專案**＝在目標專案建獨立複本（原本同 id 直接被跳過，「把經驗複製到另一專案」做不到）；keep-both 後重匯同一包以 origin＋內容去重，不再累積並存垃圾列；dry-run 也計算證據 repoint，預覽計數與實際結果一致。
-  - `set_current_project`／`update_project` 補 `MEMORY_UNAVAILABLE` 503 入口檢查（DB 降級時不再噴 500）；manifest 的 `schema_version`／`exported_utc_ms` 非數字回 `PACKAGE_INVALID`（不再 500）；封包列违反表限制（IntegrityError）改判 `PACKAGE_INVALID` 400。
+  - `set_current_project`／`update_project` 補 `MEMORY_UNAVAILABLE` 503 入口檢查（DB 降級時不再噴 500）；manifest 的 `schema_version`／`exported_utc_ms` 非數字回 `PACKAGE_INVALID`（不再 500）；封包列違反表限制（IntegrityError）改判 `PACKAGE_INVALID` 400。
   - zip 解壓大小上限（單檔 64 MB／總量 256 MB）：24 MB body 上限擋不住壓縮炸弹。
   - `invalidate_memory` 加專案作用域：A 專案不能再失效 B 專案的記憶（跨專案需明示 `project_id`，MCP／HTTP 同步透傳）；`on_conflict=overwrite` 同理只改目標專案的列——同 id 列住在別專案時改為並存複本，不跨專案改寫。
   - `status()` 計數改**目前專案**作用域（帶 `counts_scope` 標記），不再全域計數誤導 UI。
@@ -274,7 +274,7 @@
 
 - Reviewer 兩輪修正重點：`parent_alive` 缺 `SYNCHRONIZE` 權限使 Hub `--parent-pid` 啟動全滅（access mask 0x00101000＋argtypes）；events `tail`／游標 clamp；audit update 型別驗證；保留 dut_id `mcp` 不受註冊覆蓋；stop／連線失敗的狀態收尾。
 
-- 核心層：pyserial 3.5 封裝（穩定識別鍵、DTR/RTS 防護）、收集執行緒（rotation 1..4 GB、raw＋index.jsonl CRC32、gap 標記＋指數退避重連、DISK_FULL 處理）、DUT 管理（log_only／shared_uart／separate_uart 三拓撲）、查詢分析（token-safe tail／regex 搜尋游標分页／range／stats／compare／export＋sha256）。
+- 核心層：pyserial 3.5 封裝（穩定識別鍵、DTR/RTS 防護）、收集執行緒（rotation 1..4 GB、raw＋index.jsonl CRC32、gap 標記＋指數退避重連、DISK_FULL 處理）、DUT 管理（log_only／shared_uart／separate_uart 三拓撲）、查詢分析（token-safe tail／regex 搜尋游標分頁／range／stats／compare／export＋sha256）。
 - Core Service daemon（只綁 127.0.0.1）：READY 行＋listener.json、TOOL-SPEC 安全中介（Host／X-Toolbox-Request／Origin／CSP／1 MB／reject_constant）、非同步 TaskRunner、console TX 經權限強制（readonly／console_hid／power／flash）。
 - MCP server（stdio JSON-RPC 2.0）：27 工具、daemon 自動拉起（不隨 client 死）、每次呼叫寫入 Event Timeline 審計、無任何提權／關服務工具。設定文件見 `docs/mcp-setup.md`。
 - Web UI（ui-kit 3.4.0）：總覽／Log（tail 輪詢＋regex 搜尋高亮）／Console（TX 授權流程）／DUT 管理（埠表＋本機授權）／AI Activity Timeline。
