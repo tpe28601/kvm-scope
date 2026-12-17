@@ -36,6 +36,8 @@ body.tb-app { margin: 0; overflow: hidden; }
   border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent); background: var(--tb-accent-soft); }
 .ba-kvmbar.tb-hidden, .ba-kvm-note.tb-hidden { display: none; }
 .ba-kvm-note { margin: 0; }
+/* 相對滑鼠開關：開啟時用強調色填底（ui-kit 只有 seg/tab 有 pressed 樣式，按钮層自己補） */
+#kvm-rel[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg); border-color: var(--tb-accent); font-weight: 600; }
 .ba-split { flex: 1; min-height: 0; --tb-split-w: 460px; }
 
 /* 影像框：黑底不隨主題。符合視窗＝縮小放進框內但不放大（放大會糊）；1:1＝寬度由 app.js 依 naturalWidth÷devicePixelRatio 設定，超出就捲動 */

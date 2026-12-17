@@ -336,6 +336,20 @@ class PointerCoalescingTests(unittest.TestCase):
         self.assertEqual(last_abs[1], 0)  # buttons zeroed
         self.assertEqual(int.from_bytes(last_abs[2:4], "little"), 3000)  # not (0,0)
 
+    def _rel_payloads(self, since):
+        return [p for c, p in self.port.requests[since:] if c == CMD_MS_REL]
+
+    def test_relative_reports_stream_in_order(self):
+        """相對報告是路徑的一部分：不共態、依序送達、int8 原樣上線。"""
+        since = len(self.port.requests)
+        self.backend.send_mouse_rel(0, 100, -30)
+        self.backend.send_mouse_rel(0, 100, -30)
+        wait_until(lambda: len(self._rel_payloads(since)) >= 2, what="兩幀相對報告")
+        payload = self._rel_payloads(since)[0]
+        self.assertEqual(payload[0], 0x00)   # buttons
+        self.assertEqual(payload[1], 100)    # dx
+        self.assertEqual(payload[2], 0xE2)   # dy = -30
+
 
 class FramePacingTests(unittest.TestCase):
     """115200 後晶片被餵太快會回 0xE4（2026-12-17 實機掃測）。

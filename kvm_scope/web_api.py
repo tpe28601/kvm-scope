@@ -314,8 +314,11 @@ class Api:
                 x=body_int(body, "x", 0, 0, 4095) if x is not None else None,
                 y=body_int(body, "y", 0, 0, 4095) if y is not None else None,
                 button=body_opt_str(body, "button"),
-                action=body_str(body, "action", required=False, default="click") or "click",
-                wheel=body_int(body, "wheel", 0, -127, 127)))
+                action=body_opt_str(body, "action"),
+                wheel=body_int(body, "wheel", 0, -127, 127),
+                dx=body_int(body, "dx", 0, -2048, 2048) if body.get("dx") is not None else None,
+                dy=body_int(body, "dy", 0, -2048, 2048) if body.get("dy") is not None else None,
+                rel=bool(body.get("rel"))))
         # HID backend config (K2): local-only write to hid.json, live after restart.
         if method == "GET" and path == "/api/hid/config":
             return ok(self.service.hid_config_get())

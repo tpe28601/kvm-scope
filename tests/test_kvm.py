@@ -36,6 +36,11 @@ class HidEncodingTests(unittest.TestCase):
         rep = hid.mouse_abs_report(1, 5000, 0x123)
         self.assertEqual(rep, bytes([0x02, 0x01, 0xFF, 0x0F, 0x23, 0x01, 0x00]))
 
+    def test_mouse_rel_report_signed_clamps(self):
+        # BIOS Setup 只聽相對報告：[buttons, dx, dy, wheel]，int8 截斷
+        rep = hid.mouse_rel_report(1, 300, -300)
+        self.assertEqual(rep, bytes([0x01, 127, 0x81, 0x00]))  # -127 -> 0x81
+
     def test_parse_combo_aliases(self):
         self.assertEqual(hid.parse_combo("Ctrl+Alt+Del"), ["ControlLeft", "AltLeft", "Delete"])
         self.assertEqual(hid.parse_combo("f2"), ["F2"])
@@ -58,6 +63,22 @@ class HidStateTests(unittest.TestCase):
 
     def rows(self):
         return self.fake.receipts()["receipts"]
+
+    def test_nudge_splits_into_int8_steps(self):
+        self.st.mouse_nudge(300, -260)
+        rows = [r for r in self.rows() if r["kind"] == "mouse_rel"]
+        self.assertEqual([(r["dx"], r["dy"]) for r in rows],
+                         [(127, -127), (127, -127), (46, -6)])
+        self.assertFalse(self.st.mouse_nudge(0, 0))
+        self.assertEqual(sum(1 for r in self.rows() if r["kind"] == "mouse_rel"), 3)
+
+    def test_button_in_rel_mode_rides_the_relative_report(self):
+        # BIOS Setup 不收 0x04：相對模式下按下／放開必須掛在 0x05 的 buttons 欄
+        self.st.mouse_button(0, True, rel=True)
+        self.st.mouse_button(0, False, rel=True)
+        rows = [r for r in self.rows() if r["kind"] == "mouse_rel"]
+        self.assertEqual([r["buttons"] for r in rows], [0x01, 0x00])
+        self.assertTrue(all(r["dx"] == 0 and r["dy"] == 0 for r in rows))
 
     def test_combo_reports_and_autorepeat_ignored(self):
         self.st.key_down("ControlLeft")

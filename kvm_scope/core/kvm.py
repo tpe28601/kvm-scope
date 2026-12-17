@@ -120,11 +120,15 @@ class KvmManager:
                 elif t == "mm":
                     if self.state.mouse_move(_num(ev, "x"), _num(ev, "y")):
                         s["mouse"] += 1
+                elif t == "mr":
+                    if self.state.mouse_nudge(_num(ev, "dx"), _num(ev, "dy")):
+                        s["mouse"] += 1
                 elif t == "mb":
-                    if self.state.mouse_button(_num(ev, "b"), bool(ev.get("down"))):
+                    if self.state.mouse_button(_num(ev, "b"), bool(ev.get("down")),
+                                               rel=bool(ev.get("rel"))):
                         s["mouse"] += 1
                 elif t == "wh":
-                    if self.state.wheel(_num(ev, "d")):
+                    if self.state.wheel(_num(ev, "d"), rel=bool(ev.get("rel"))):
                         s["mouse"] += 1
                 elif t == "ra":
                     self.state.release_all()
@@ -187,27 +191,36 @@ class KvmManager:
         self._event(dut_id, "hid.type", {"chars": len(text)})  # length only, never content
         return {"typed": len(text)}
 
-    def mouse(self, dut_id, x=None, y=None, button=None, action="click", wheel=0):
+    def mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=0,
+              dx=None, dy=None, rel=False):
         self.permissions.require(dut_id, "console_hid")
         btn = {"left": 0, "middle": 1, "right": 2}.get(button or "left")
         if btn is None:
             raise ToolError("INVALID_REQUEST", "button 必須是 left／middle／right。")
+        if action is None:
+            # A bare nudge must never click: inside a Setup menu a stray click
+            # lands on whatever control the pointer last hovered.
+            action = "move" if (dx is not None or dy is not None) else "click"
         if action not in ("move", "click", "double", "down", "up", "wheel"):
             raise ToolError("INVALID_REQUEST", "action 必須是 move／click／double／down／up／wheel。")
+        rel = bool(rel) or (action != "move" and (dx is not None or dy is not None))
         with self._lock:
             self._ensure_free(dut_id)
             if x is not None and y is not None:
                 self.state.mouse_move(x, y)
+            if dx is not None or dy is not None:
+                # Relative nudge: the primitive that works inside BIOS Setup.
+                self.state.mouse_nudge(int(dx or 0), int(dy or 0))
             if action in ("click", "double"):
                 for _ in range(2 if action == "double" else 1):
-                    self.state.mouse_button(btn, True)
+                    self.state.mouse_button(btn, True, rel=rel)
                     time.sleep(0.05)
-                    self.state.mouse_button(btn, False)
+                    self.state.mouse_button(btn, False, rel=rel)
                     time.sleep(0.08)
             elif action in ("down", "up"):
-                self.state.mouse_button(btn, action == "down")
+                self.state.mouse_button(btn, action == "down", rel=rel)
             elif action == "wheel":
-                self.state.wheel(wheel)
+                self.state.wheel(wheel, rel=rel)
             pos = {"x": self.state.x, "y": self.state.y, "buttons": self.state.buttons}
         self._event(dut_id, "hid.mouse", {"action": action, "button": button or "left", **pos})
         return pos

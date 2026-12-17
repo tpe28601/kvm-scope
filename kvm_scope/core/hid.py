@@ -136,6 +136,17 @@ def mouse_abs_report(buttons, x, y, wheel=0):
     return bytes([0x02, buttons & 0x07, x & 0xFF, x >> 8, y & 0xFF, y >> 8, wheel & 0xFF])
 
 
+def mouse_rel_report(buttons, dx, dy, wheel=0):
+    """CH9329 relative mouse report (CMD 0x05): four signed bytes.
+
+    BIOS boot-stage pointer drivers speak relative reports only; the absolute
+    one above reaches a booted OS but is ignored inside Setup menus (measured
+    on a graphical Setup, 2026-12-17)."""
+    def s8(value):
+        return max(-127, min(127, int(value))) & 0xFF
+    return bytes([buttons & 0x07, s8(dx), s8(dy), wheel & 0xFF])
+
+
 # --------------------------------------------------------------------------- backends
 
 class FakeHid:
@@ -166,6 +177,12 @@ class FakeHid:
         rep = mouse_abs_report(buttons, x, y, wheel)
         self._record({"kind": "mouse", "buttons": buttons, "x": int(x), "y": int(y),
                       "wheel": wheel, "frame": ch9329_frame(0x04, rep).hex(" ")})
+
+    def send_mouse_rel(self, buttons, dx, dy, wheel=0):
+        rep = mouse_rel_report(buttons, dx, dy, wheel)
+        self._record({"kind": "mouse_rel", "buttons": buttons, "dx": int(dx),
+                      "dy": int(dy), "wheel": wheel,
+                      "frame": ch9329_frame(0x05, rep).hex(" ")})
 
     def receipts(self, after=0, limit=200):
         with self._lock:
@@ -243,7 +260,24 @@ class HidState:
             self.backend.send_mouse(self.buttons, x, y)
             return True
 
-    def mouse_button(self, button, down):
+    def mouse_nudge(self, dx, dy):
+        """Relative motion for BIOS Setup: split into int8 steps, stream them.
+
+        No absolute position is tracked -- on a target whose pointer position
+        the Setup does not expose, a nudge is the only honest primitive."""
+        dx, dy = int(dx), int(dy)
+        if not dx and not dy:
+            return False
+        with self._lock:
+            while dx or dy:
+                step_x = max(-127, min(127, dx))
+                step_y = max(-127, min(127, dy))
+                self.backend.send_mouse_rel(self.buttons, step_x, step_y)
+                dx -= step_x
+                dy -= step_y
+            return True
+
+    def mouse_button(self, button, down, rel=False):
         bit = {0: 0x01, 1: 0x04, 2: 0x02}.get(int(button))  # DOM: 0 left, 1 middle, 2 right
         if bit is None:
             return False
@@ -252,15 +286,23 @@ class HidState:
             if new == self.buttons:
                 return False
             self.buttons = new
-            self.backend.send_mouse(self.buttons, self.x, self.y)
+            # BIOS Setup 不收絕對報告：相對模式下按鍵必須掛在 0x05 上，
+            # 否則按下／放開對 BIOS 來說從未發生過。
+            if rel:
+                self.backend.send_mouse_rel(self.buttons, 0, 0)
+            else:
+                self.backend.send_mouse(self.buttons, self.x, self.y)
             return True
 
-    def wheel(self, steps):
+    def wheel(self, steps, rel=False):
         steps = max(-127, min(127, int(steps)))
         if not steps:
             return False
         with self._lock:
-            self.backend.send_mouse(self.buttons, self.x, self.y, steps & 0xFF)
+            if rel:
+                self.backend.send_mouse_rel(self.buttons, 0, 0, steps & 0xFF)
+            else:
+                self.backend.send_mouse(self.buttons, self.x, self.y, steps & 0xFF)
             return True
 
     def release_all(self):

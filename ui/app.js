@@ -1074,7 +1074,9 @@ tbMenu("#kvm-keys", [
 
 function kvmPush(ev) {
   if (!kvmActive) return;
-  if (ev.t === "mm" && kvmQueue.length && kvmQueue[kvmQueue.length - 1].t === "mm") kvmQueue[kvmQueue.length - 1] = ev;
+  const tail = kvmQueue[kvmQueue.length - 1];
+  if (ev.t === "mm" && kvmQueue.length && tail.t === "mm") kvmQueue[kvmQueue.length - 1] = ev;
+  else if (ev.t === "mr" && kvmQueue.length && tail.t === "mr") { tail.dx += ev.dx; tail.dy += ev.dy; }
   else kvmQueue.push(ev);
   kvmFlush();
 }
@@ -1163,19 +1165,132 @@ function kvmPos(e) {
   return { x: Math.round(fx * 4095), y: Math.round(fy * 4095) };
 }
 var kvmMoveRaf = 0, kvmMoveLast = null;
+/* 相對滑鼠（BIOS Setup）：BIOS 不收絕對報告，只認相對位移。實測 1 單位 ≈
+ * 1 影格像素，所以位移直接用影格座標換算。游標位置沒有回讀：漂移了就按
+ * 「回原點」把游標推到左上角重新對準（One-KVM 同款的相對模式代價）。 */
+var kvmRelMode = false, kvmRelLast = null, kvmRelPos = null;
+function kvmRelFrameSize() {
+  const node = $("vid-img");
+  const r = node.getBoundingClientRect();
+  const [nw, nh] = vidNaturalSize(node);
+  return [nw || r.width || 1920, nh || r.height || 1080];
+}
+function kvmRelSet(on) {
+  kvmRelMode = on;
+  try { localStorage.setItem("kvm-rel-mode", on ? "1" : "0"); } catch { /* 無 localStorage 就用預設 */ }
+  $("kvm-rel").setAttribute("aria-pressed", on ? "true" : "false");
+  $("kvm-rel").classList.toggle("tb-btn--on", on);
+  $("kvm-recenter").classList.toggle("tb-hidden", !on);
+  kvmRelLast = null; kvmRelPos = null;
+}
+try { kvmRelSet(localStorage.getItem("kvm-rel-mode") === "1"); } catch { kvmRelSet(false); }
+$("kvm-rel").addEventListener("click", () => {
+  kvmRelSet(!kvmRelMode);
+  toast(kvmRelMode ? "相對滑鼠：開——游標跟隨位移，對不準就按回原點" : "相對滑鼠：關——回到絕對座標（OS 裡用）");
+});
+/* 回原點＝自我驗證對位：釘左上角 → 退讓 60 → 兩張影格像素 diff 找到游標。
+ * BIOS 不肯回讀游標，但你動它再拍照，它自己會報位置：對上就設基準 (60,60)，
+ * 對不上以實測尖端的座標為準——BIOS 移動比若不是 1:1 也在這裡被校正掉。 */
+function kvmSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+function kvmQueueIdle() {
+  return new Promise((r) => {
+    (function chk() { if (!kvmQueue.length && !kvmSending) r(); else setTimeout(chk, 40); })();
+  });
+}
+async function kvmFrameBlob() {
+  const res = await fetch(`/api/video/frame?ts=${Date.now()}`, { headers: { "X-Toolbox-Request": "1" } });
+  if (!res.ok) throw new Error("抓影格失敗 " + res.status);
+  return await res.blob();
+}
+async function kvmCursorDiff(b1, b2) {
+  const [i1, i2] = await Promise.all([createImageBitmap(b1), createImageBitmap(b2)]);
+  const w = Math.min(i1.width, i2.width) >> 1, h = Math.min(i1.height, i2.height) >> 1;  // 半幅比對就夠
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(i1, 0, 0, w, h);
+  const d1 = g.getImageData(0, 0, w, h).data;
+  g.drawImage(i2, 0, 0, w, h);
+  const d2 = g.getImageData(0, 0, w, h).data;
+  let x1 = w, y1 = h, x2 = -1, y2 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (Math.abs(d1[i] - d2[i]) + Math.abs(d1[i + 1] - d2[i + 1]) + Math.abs(d1[i + 2] - d2[i + 2]) > 90) {
+        if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y;
+      }
+    }
+  }
+  if (x2 < 0) return null;
+  return { x1: x1 * 2, y1: y1 * 2, x2: (x2 + 1) * 2, y2: (y2 + 1) * 2 };  // 換回全解析度影格像素
+}
+$("kvm-recenter").addEventListener("click", async () => {
+  if (!kvmActive) { toast("先按開始操作"); return; }
+  const btn = $("kvm-recenter");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  kvmRelLast = null; kvmRelPos = null;
+  try {
+    kvmPush({ t: "mr", dx: -2400, dy: -2400 });   // 釘到左上角外（比任何邊緣都遠）
+    await kvmQueueIdle(); await kvmSleep(320);
+    const before = await kvmFrameBlob();
+    kvmPush({ t: "mr", dx: 60, dy: 60 });          // 退讓讓游標現身；分兩拍是必須的：相連 mr 會被佇列相加
+    await kvmQueueIdle(); await kvmSleep(380);
+    const bb = await kvmCursorDiff(before, await kvmFrameBlob());
+    if (!bb) { kvmRelPos = { x: 60, y: 60 }; toast("已對準左上角"); }
+    else {
+      const tip = { x: Math.max(0, bb.x2 - 26), y: Math.max(0, bb.y2 - 30) };  // blob 右下角是游標現況，尖端減 icon 尺寸
+      kvmRelPos = tip;
+      if (Math.abs(tip.x - 60) <= 24 && Math.abs(tip.y - 60) <= 24) toast("已對準左上角");
+      else toast(`游標實測在 (${tip.x},${tip.y})——基準已改用實測值`);
+    }
+  } catch (err) {
+    toast("對位失敗：" + err.message + "（影格裝置有開嗎？）");
+  } finally {
+    btn.disabled = false;
+  }
+});
+function kvmRelUnits(node, a, b) {
+  /* 位移從 0..4095 差值換成影格像素（實測 1 相對單位 ≈ 1 影格像素）；
+   * 縮放在此自動抵銷：_preview 位移 → 影格位移 → BIOS 位移_。 */
+  const [nw0, nh0] = vidNaturalSize(node);
+  const r = node.getBoundingClientRect();
+  const nw = nw0 || r.width, nh = nh0 || r.height;
+  return { dx: Math.round((b.x - a.x) * nw / 4095), dy: Math.round((b.y - a.y) * nh / 4095) };
+}
 for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousemove", (e) => {
     if (!kvmActive) return;
+    if (kvmRelMode) {
+      const p = kvmPos(e);
+      if (!p) { kvmRelLast = null; return; }
+      if (kvmRelLast) {
+        const u = kvmRelUnits(surface, kvmRelLast, p);
+        if (kvmRelPos) {
+          // 邊界記帳：虛擬游標撞牆後不再累積——超推的位移記在帳上，
+          // 往回走時就變成漂移，這是日常最大漂移源。
+          const [nw, nh] = kvmRelFrameSize();
+          const nx = Math.max(0, Math.min(nw, kvmRelPos.x + u.dx));
+          const ny = Math.max(0, Math.min(nh, kvmRelPos.y + u.dy));
+          u.dx = nx - kvmRelPos.x; u.dy = ny - kvmRelPos.y;
+          kvmRelPos = { x: nx, y: ny };
+        }
+        if (u.dx || u.dy) kvmPush({ t: "mr", dx: u.dx, dy: u.dy });
+      }
+      kvmRelLast = p;
+      return;
+    }
     kvmMoveLast = kvmPos(e);
     if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
   });
   surface.addEventListener("mousedown", (e) => {
     if (!kvmActive) return;
     e.preventDefault();
-    const p = kvmPos(e);
-    if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
+    if (!kvmRelMode) {
+      const p = kvmPos(e);
+      if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
+    }
     kvmButtons |= 1 << e.button;
-    kvmPush({ t: "mb", b: e.button, down: true });
+    kvmPush({ t: "mb", b: e.button, down: true, rel: kvmRelMode });
     kvmStartHb();
   });
   surface.addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
@@ -1184,13 +1299,13 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     if (!kvmActive) return;
     e.preventDefault();
     const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
-    kvmPush({ t: "wh", d: steps });
+    kvmPush({ t: "wh", d: steps, rel: kvmRelMode });
   }, { passive: false });
 }
 window.addEventListener("mouseup", (e) => {
   if (!kvmActive || !(kvmButtons & (1 << e.button))) return;
   kvmButtons &= ~(1 << e.button);
-  kvmPush({ t: "mb", b: e.button, down: false });
+  kvmPush({ t: "mb", b: e.button, down: false, rel: kvmRelMode });
 });
 window.addEventListener("blur", () => kvmReleaseAll());
 document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll(); });

@@ -40,7 +40,7 @@ from collections import deque
 
 from .errors import ToolError
 from .hid import (ABS_MAX, MODIFIERS, USAGE_NAME, ch9329_frame, keyboard_report,
-                  mouse_abs_report)
+                  mouse_abs_report, mouse_rel_report)
 from .storage import now_ms
 from .uart import PortConfig, open_port, resolve_device
 
@@ -232,6 +232,15 @@ class Ch9329:
             self._pos = (int(x), int(y))
             self._move_slot = None
         self._submit(frame, expect=False, detail=detail)
+
+    def send_mouse_rel(self, buttons, dx, dy, wheel=0):
+        frame = ch9329_frame(CMD_MS_REL, mouse_rel_report(buttons, dx, dy, wheel))
+        # Never coalesced: a relative delta is part of a path, dropping one
+        # teleports the pointer. The queue bound and MIN_FRAME_GAP_SEC keep a
+        # flood honest.
+        self._submit(frame, expect=False,
+                     detail={"kind": "mouse_rel", "buttons": buttons,
+                             "dx": int(dx), "dy": int(dy), "wheel": wheel})
 
     def _submit(self, frame, expect, detail):
         if self._stop.is_set():

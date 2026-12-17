@@ -168,10 +168,14 @@ TOOLS = {
         {"dut_id": ID, "text": {"type": "string", "minLength": 1, "maxLength": 1024},
          "interval_ms": integer(0, 1000)}, ["dut_id", "text"]),
     "hid_mouse": tool(
-        "Move / click the DUT mouse with absolute coordinates 0..4095 on both axes (0,0 = top "
-        "left of the DUT screen; map from a capture_frame pixel as x*4095/width). action: "
-        "move, click, double, down, up, wheel (wheel: +up / -down steps). Requires console_hid.",
+        "Move / click the DUT mouse. Absolute coordinates 0..4095 on both axes (0,0 = top left "
+        "of the DUT screen; map from a capture_frame pixel as x*4095/width) work in a booted OS "
+        "only -- BIOS Setup ignores absolute reports, there use dx/dy relative nudges (int8 steps "
+        "are sent automatically). action: move, click, double, down, up, wheel (wheel: +up / "
+        "-down steps). Requires console_hid.",
         {"dut_id": ID, "x": integer(0, 4095), "y": integer(0, 4095),
+         "dx": integer(-2048, 2048), "dy": integer(-2048, 2048),
+         "rel": {"type": "boolean"},
          "button": {"type": "string", "enum": ["left", "middle", "right"]},
          "action": {"type": "string", "enum": ["move", "click", "double", "down", "up", "wheel"]},
          "wheel": integer(-127, 127)}, ["dut_id"]),
@@ -821,12 +825,15 @@ class Server:
             body["interval_ms"] = interval_ms
         return self._post("/api/hid/type", body)
 
-    def tool_hid_mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=None):
+    def tool_hid_mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=None,
+                       dx=None, dy=None, rel=None):
         body = {"dut_id": dut_id}
         for key, value in (("x", x), ("y", y), ("button", button), ("action", action),
-                           ("wheel", wheel)):
+                           ("wheel", wheel), ("dx", dx), ("dy", dy)):
             if value is not None:
                 body[key] = value
+        if rel is not None:
+            body["rel"] = bool(rel)
         return self._post("/api/hid/mouse", body)
 
     def tool_hid_status(self):
