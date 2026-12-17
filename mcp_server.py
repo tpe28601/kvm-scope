@@ -164,9 +164,22 @@ TOOLS = {
     "hid_type": tool(
         "Type ASCII text on the DUT with a US keyboard layout (letters, digits, punctuation, "
         "\\n = Enter, \\t = Tab; max 1024 chars). Only the length is written to the timeline. "
-        "Requires console_hid.",
+        "Send a whole command line in one call, not letter by letter. speed: 'safe' (default, "
+        "for BIOS Setup and UEFI Shell) or 'fast' (a booted OS). Requires console_hid.",
         {"dut_id": ID, "text": {"type": "string", "minLength": 1, "maxLength": 1024},
+         "speed": {"type": "string", "enum": ["safe", "fast"]},
          "interval_ms": integer(0, 1000)}, ["dut_id", "text"]),
+    "hid_actions": tool(
+        "Run 1..32 inputs in order in ONE call, then optionally return the resulting screen. "
+        "Prefer this over separate hid_key / hid_type / capture_frame calls. Each item is one of: "
+        "{type:'text', text, speed?, interval_ms?}, {type:'key', keys, repeat?, interval_ms?}, "
+        "{type:'mouse', x?, y?, dx?, dy?, button?, action?, wheel?, rel?}, {type:'wait', ms (0..5000)}. "
+        "All items are checked before anything is sent; the whole batch may take at most 25 s. "
+        "It does not look at the screen between items, so never put a step that saves, deletes, "
+        "flashes or confirms after one whose result you have not seen. return_frame waits "
+        "settle_ms (default 300) and adds the newest frame. Requires console_hid.",
+        {"dut_id": ID, "actions": {"type": "array", "maxItems": 32, "items": {"type": "object"}},
+         "return_frame": boolean(), "settle_ms": integer(0, 5000)}, ["dut_id", "actions"]),
     "hid_mouse": tool(
         "Move / click the DUT mouse. Absolute coordinates 0..4095 on both axes (0,0 = top left "
         "of the DUT screen; map from a capture_frame pixel as x*4095/width) work in a booted OS "
@@ -819,8 +832,22 @@ class Server:
             body["interval_ms"] = interval_ms
         return self._post("/api/hid/key", body)
 
-    def tool_hid_type(self, dut_id, text, interval_ms=None):
+    def tool_hid_actions(self, dut_id, actions, return_frame=False, settle_ms=300):
+        result = self._post("/api/hid/actions", {"dut_id": dut_id, "actions": actions})
+        if not return_frame:
+            return result
+        time.sleep(settle_ms / 1000.0)
+        try:
+            frame = self.tool_capture_frame()
+        except DaemonError as exc:   # the input did go out: say so instead of failing the call
+            return {**result, "frame_error": f"{exc.code}: {exc}"}
+        frame.meta.update(result)
+        return frame
+
+    def tool_hid_type(self, dut_id, text, interval_ms=None, speed=None):
         body = {"dut_id": dut_id, "text": text}
+        if speed is not None:
+            body["speed"] = speed
         if interval_ms is not None:
             body["interval_ms"] = interval_ms
         return self._post("/api/hid/type", body)

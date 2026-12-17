@@ -271,6 +271,11 @@ class ApiFlowTests(WebCase):
         status, body = self.request("POST", "/api/hid/mouse",
                                     {"dut_id": "dut-a", "x": 10, "y": 20, "action": "move"})
         self.assertEqual(body["result"]["x"], 10)
+        status, body = self.request("POST", "/api/hid/actions", {"dut_id": "dut-a", "actions": [
+            {"type": "text", "text": "A"}, {"type": "key", "keys": "Enter"}]})
+        self.assertEqual((status, body["result"]), (200, {"done": 2}))
+        status, body = self.request("POST", "/api/hid/actions", {"dut_id": "dut-a", "actions": "x"})
+        self.assertEqual(status, 400)
         status, body = self.request("POST", "/api/kvm/stop", {})
         self.assertFalse(body["result"]["active"])
         types = [e["type"] for e in self.service.events("dut-a")["events"]]

@@ -353,6 +353,30 @@ class HidState:
         with self._lock:
             self.mods, self.keys, self.buttons, self._rel_bits = 0, [], 0, 0
 
+    def press_char(self, code, shift):
+        """One character down in a single report (Shift and key together).
+        Returns what this call pressed, for release_char()."""
+        with self._lock:
+            usage = USAGE[code]
+            if usage in self.keys:       # still down: without a release no second character
+                self.keys.remove(usage)
+                self._kbd()
+            elif len(self.keys) >= MAX_KEYS:
+                self.keys.pop(0)
+            added = MODIFIERS["ShiftLeft"] & ~self.mods if shift else 0
+            self.mods |= added
+            self.keys.append(usage)
+            self._kbd()
+            return usage, added
+
+    def release_char(self, pressed):
+        usage, added = pressed
+        with self._lock:
+            if usage in self.keys:
+                self.keys.remove(usage)
+            self.mods &= ~added
+            self._kbd()
+
     def tap_combo(self, codes, hold_ms=60):
         """Press codes in order, hold, release in reverse (Ctrl+Alt+Del)."""
         for code in codes:

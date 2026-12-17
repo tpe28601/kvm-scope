@@ -151,7 +151,7 @@ class McpProtocolTests(unittest.TestCase):
                          "get_session_state", "update_session_state", "search_memory", "memory_brief",
                          "get_device_profile", "get_ui_map", "save_observation",
                          "save_verified_procedure", "list_procedures", "invalidate_memory",
-                          "get_current_project", "list_projects"):
+                          "get_current_project", "list_projects", "hid_actions"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):
@@ -178,6 +178,10 @@ class McpProtocolTests(unittest.TestCase):
         self.assertEqual(payload["code"], "PORT_NOT_FOUND")
         # readonly DUT: console TX refused by the Core Service.
         is_err, payload = self.mcp.call("console_send", {"dut_id": "dut-m", "text": "ver"})
+        self.assertTrue(is_err)
+        self.assertEqual(payload["code"], "PERMISSION_DENIED")
+        is_err, payload = self.mcp.call("hid_actions", {
+            "dut_id": "dut-m", "actions": [{"type": "key", "keys": "Enter"}], "return_frame": True})
         self.assertTrue(is_err)
         self.assertEqual(payload["code"], "PERMISSION_DENIED")
 

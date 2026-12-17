@@ -307,7 +307,10 @@ class Api:
                                            interval_ms=body_int(body, "interval_ms", 100, 0, 5000)))
         if method == "POST" and path == "/api/hid/type":
             return ok(self.service.kvm.type_text(body_str(body, "dut_id"), body_str(body, "text"),
-                                                 interval_ms=body_int(body, "interval_ms", 20, 0, 1000)))
+                                                 interval_ms=body_int(body, "interval_ms", 0, 0, 1000),
+                                                 speed=body_opt_str(body, "speed") or "safe"))
+        if method == "POST" and path == "/api/hid/actions":
+            return ok(self.service.kvm.actions(body_str(body, "dut_id"), body.get("actions")))
         if method == "POST" and path == "/api/hid/mouse":
             x = body.get("x")
             y = body.get("y")

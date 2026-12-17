@@ -264,6 +264,69 @@ class KvmManagerTests(unittest.TestCase):
         self.assertEqual(r[-1]["keys"], [])
         self.assertTrue(self.mgr.state.held())
 
+    def test_shifted_character_is_two_reports(self):
+        self.mgr.type_text("dut1", "A", speed="fast")
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual([(x["mods"], x["keys"]) for x in r],
+                         [(["ShiftLeft"], ["KeyA"]), ([], [])])
+
+    def test_repeated_character_is_released_in_between(self):
+        self.mgr.type_text("dut1", "aa", speed="fast")
+        self.assertEqual([x["keys"] for x in self.mgr.receipts()["receipts"]],
+                         [["KeyA"], [], ["KeyA"], []])
+
+    def test_typing_keeps_reports_apart(self):
+        for speed, step in kvm.TYPE_STEP_MS.items():
+            t0 = time.monotonic()
+            self.mgr.type_text("dut1", "abcde", speed=speed)
+            # ten reports, nine gaps; sleep() never returns early
+            self.assertGreaterEqual(time.monotonic() - t0, 9 * step / 1000 * 0.95, speed)
+        with self.assertRaises(ToolError):
+            self.mgr.type_text("dut1", "a", speed="warp")
+
+    def test_paste_event_types_and_rejects_before_sending(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "tx", "text": "aB"}])
+        self.assertEqual(len(self.mgr.receipts()["receipts"]), 4)
+        for bad in ("", "x" * 33, "a中", 5):
+            with self.assertRaises(ToolError):
+                self.mgr.input([{"t": "tx", "text": bad}])
+        self.assertEqual(len(self.mgr.receipts()["receipts"]), 4)
+
+    def test_actions_run_in_order(self):
+        out = self.mgr.actions("dut1", [
+            {"type": "text", "text": "ls", "speed": "fast"}, {"type": "key", "keys": "Enter"},
+            {"type": "wait", "ms": 1}, {"type": "mouse", "x": 10, "y": 20}])
+        self.assertEqual(out, {"done": 4})
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual([x["keys"] for x in r if x["kind"] == "keyboard" and x["keys"]],
+                         [["KeyL"], ["KeyS"], ["Enter"]])
+        self.assertEqual((r[-1]["kind"], r[-1]["x"]), ("mouse", 10))
+
+    def test_actions_check_everything_before_sending(self):
+        good = {"type": "key", "keys": "Enter"}
+        for bad in ({"type": "text", "text": "中"}, {"type": "key", "keys": "Nope"},
+                    {"type": "key"}, {"type": "text"}, {"type": "wait"}, {"type": "wait", "ms": 9999},
+                    {"type": "mouse", "x": -1}, {"type": "mouse", "action": "hug"},
+                    {"type": "mouse", "rel": 1}, {"type": "key", "keys": "F2", "repeat": "3"},
+                    {"type": "key", "keys": "F2", "speed": "fast"}, {"type": "boom"}, "x"):
+            with self.assertRaises(ToolError, msg=str(bad)):
+                self.mgr.actions("dut1", [good, bad])
+        for batch in ([], "x", [good] * (kvm.MAX_ACTIONS + 1), [{"type": "wait", "ms": 5000}] * 6):
+            with self.assertRaises(ToolError):
+                self.mgr.actions("dut1", batch)
+        self.assertEqual(self.mgr.receipts()["receipts"], [])
+        self.perms.level = "readonly"
+        with self.assertRaises(ToolError):
+            self.mgr.actions("dut1", [good])
+
+    def test_actions_say_how_far_they_got(self):
+        with mock.patch.object(self.mgr, "key", side_effect=ToolError("HID_DISCONNECTED", "斷線", 503)):
+            with self.assertRaises(ToolError) as cm:
+                self.mgr.actions("dut1", [{"type": "text", "text": "a"}, {"type": "key", "keys": "Enter"}])
+        self.assertEqual(cm.exception.code, "HID_DISCONNECTED")
+        self.assertIn("前面 1 個已經送出", cm.exception.message)
+
 
 if __name__ == "__main__":
     unittest.main()

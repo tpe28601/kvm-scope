@@ -1057,6 +1057,7 @@ async function kvmRefresh() {
   try {
     const st = await get("/api/kvm/status");
     const fake = st.hid.backend === "fake";
+    kvmCanText = st.text_input === true;
     // usb_connected false with a real backend means the chip answers us but the
     // target has not enumerated it yet (usually the SUT is off), so keys go nowhere.
     const chip = st.hid.chip;
@@ -1160,9 +1161,10 @@ async function kvmTap(codes, holdMs) {
   await kvmQueueIdle();
 }
 
-/* 貼上文字：照美式鍵盤一個字一個字打。每個字都等服務收下才打下一個，
+/* 貼上文字：照美式鍵盤打，一次送幾個字，等服務打完才送下一段，
  * 所以隨時可以用「全部放開」停下來；切到別的視窗、斷線、結束操作也會停。 */
-var kvmCaps = false, kvmPasting = null;
+var kvmCaps = false, kvmPasting = null, kvmCanText = false;
+var KVM_PASTE_CHUNK = 8;
 var KVM_PLAIN = { "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ";": "Semicolon",
   "'": "Quote", "`": "Backquote", ",": "Comma", ".": "Period", "/": "Slash", " ": "Space", "\n": "Enter", "\t": "Tab" };
 var KVM_SHIFTED = { "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "-",
@@ -1182,12 +1184,13 @@ async function kvmPasteRun(text) {
   const t = tbToast("輸入中…", { kind: "load", ttl: 0 });
   let n = 0;
   try {
-    for (const ch of text) {
-      if (job.stop || !kvmActive || kvmAway || document.hidden) break;
-      await kvmTap(kvmCharCodes(ch), 15);
-      n++;
-      if (n % 10 === 0) t.update(`輸入中… ${n}／${text.length}（按「全部放開」可停止）`);
-      await kvmSleep(15);
+    while (n < text.length && !job.stop && kvmActive && !kvmAway && !document.hidden) {
+      const part = text.slice(n, n + KVM_PASTE_CHUNK);
+      kvmPush({ t: "tx", text: part });
+      await kvmQueueIdle();
+      if (!kvmActive || kvmAway) break;
+      n += part.length;
+      t.update(`輸入中… ${n}／${text.length}（按「全部放開」可停止）`);
     }
   } finally {
     kvmPasting = null;
@@ -1212,6 +1215,7 @@ const pasteDlg = tbDialog("#dlg-paste", {
 });
 $("kvm-paste").addEventListener("click", () => {
   if (kvmPasting) { toast("還在輸入上一段文字", "warn"); return; }
+  if (!kvmCanText) { toast("背景服務還是舊版：從 Hub 重開 KVM Scope 後再貼上", "warn", 6000); return; }
   kvmReleaseAll();
   $("paste-err").hidden = true;
   pasteDlg.open();

@@ -23,6 +23,14 @@ MAX_NUDGE = 4096
 # (closed tab, crashed browser, lost network). The page sends a heartbeat
 # every second while anything is held, so holding F2 through POST is fine.
 STALE_RELEASE_SEC = 3.0
+# Typing: time from one keyboard report to the next. The target must see each
+# report in its own poll, and firmware polls a keyboard more slowly than an OS
+# does. The serial line runs inside this time, so at 9600 baud (about 22 ms a
+# report) both speeds are the line's own.
+TYPE_STEP_MS = {"safe": 20, "fast": 8}
+MAX_TEXT = 1024
+MAX_ACTIONS = 32
+MAX_ACTIONS_MS = 25_000      # a batch must end well before an MCP client gives up
 SPECIAL_COMBOS = {
     "ctrl_alt_del": ["ControlLeft", "AltLeft", "Delete"],
     "win": ["MetaLeft"],
@@ -56,7 +64,7 @@ class KvmManager:
         with self._lock:
             s = self._session
             out = {"active": s is not None, "hid": self.backend.info(),
-                   "held": self.state.held()}
+                   "held": self.state.held(), "text_input": True}
             if self.config is not None:
                 out["config"] = self.config.as_dict()
             if s:
@@ -151,6 +159,12 @@ class KvmManager:
                 self.state.release_all()
             elif t == "sp":
                 self._special(s, str(ev.get("name", "")))
+            elif t == "tx":      # pasted text, a few characters per request so it can be stopped
+                text = ev.get("text")
+                if not isinstance(text, str) or not 0 < len(text) <= 32:
+                    raise ToolError("INVALID_REQUEST", "text 必須是 1..32 字元。")
+                self._type([hid.char_to_code(ch) for ch in text], TYPE_STEP_MS["safe"])
+                s["keys"] += len(text)
             elif t == "hb":
                 pass
             else:
@@ -195,22 +209,99 @@ class KvmManager:
         self._event(dut_id, "hid.key", {"keys": "+".join(codes), "repeat": repeat})
         return {"keys": codes, "repeat": repeat}
 
-    def type_text(self, dut_id, text, interval_ms=20):
+    def type_text(self, dut_id, text, interval_ms=0, speed="safe"):
+        """Type ``text``; ``interval_ms`` is an extra pause after each character."""
         self.permissions.require(dut_id, "console_hid")
-        if not isinstance(text, str) or not text or len(text) > 1024:
-            raise ToolError("INVALID_REQUEST", "text 必須是 1..1024 字元。")
-        plan = [hid.char_to_code(ch) for ch in text]  # validate before sending anything
+        plan, step = self._text_plan(text, speed)  # validate before sending anything
         with self._lock:
             self._ensure_free(dut_id)  # own keys only; see key()
-            for code, shift in plan:
-                self.state.tap_combo(["ShiftLeft", code] if shift else [code], hold_ms=15)
-                time.sleep(max(0, min(int(interval_ms or 0), 1000)) / 1000.0)
+            self._type(plan, step, max(0, min(int(interval_ms or 0), 1000)))
         self._event(dut_id, "hid.type", {"chars": len(text)})  # length only, never content
         return {"typed": len(text)}
 
-    def mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=0,
-              dx=None, dy=None, rel=False):
+    @staticmethod
+    def _text_plan(text, speed):
+        if not isinstance(text, str) or not text or len(text) > MAX_TEXT:
+            raise ToolError("INVALID_REQUEST", f"text 必須是 1..{MAX_TEXT} 字元。")
+        if speed not in TYPE_STEP_MS:
+            raise ToolError("INVALID_REQUEST", "speed 必須是 safe 或 fast。")
+        return [hid.char_to_code(ch) for ch in text], TYPE_STEP_MS[speed]
+
+    def _type(self, plan, step_ms, gap_ms=0):
+        step, due = step_ms / 1000.0, 0.0
+        for code, shift in plan:
+            due = _pace(due, step)
+            pressed = self.state.press_char(code, shift)
+            due = _pace(due, step)
+            self.state.release_char(pressed)
+            if gap_ms:
+                time.sleep(gap_ms / 1000.0)
+
+    def actions(self, dut_id, actions):
+        """Run up to MAX_ACTIONS inputs in order (hid_actions). Everything is
+        checked before the first one is sent; a failure half-way says how many
+        were done, because those have already reached the target."""
         self.permissions.require(dut_id, "console_hid")
+        if not isinstance(actions, list) or not 0 < len(actions) <= MAX_ACTIONS:
+            raise ToolError("INVALID_REQUEST", f"actions 必須是 1..{MAX_ACTIONS} 個動作。")
+        steps, total = [], 0
+        for i, act in enumerate(actions, 1):
+            try:
+                run, ms = self._plan_action(dut_id, act)
+            except ToolError as exc:
+                raise ToolError(exc.code, f"第 {i} 個動作有問題，全部都沒有送出：{exc.message}",
+                                exc.http) from exc
+            steps.append(run)
+            total += ms
+        if total > MAX_ACTIONS_MS:
+            raise ToolError("INVALID_REQUEST",
+                            f"整批約需 {total / 1000:.0f} 秒，上限 {MAX_ACTIONS_MS // 1000} 秒，請分批送。")
+        with self._lock:
+            self._ensure_free(dut_id)
+        for i, run in enumerate(steps):
+            try:
+                run()
+            except ToolError as exc:
+                raise ToolError(exc.code, f"第 {i + 1} 個動作失敗，前面 {i} 個已經送出，"
+                                          f"先看畫面再決定要不要重做：{exc.message}", exc.http) from exc
+        return {"done": len(steps)}
+
+    def _plan_action(self, dut_id, act):
+        """(callable, estimated ms) for one hid_actions entry."""
+        if not isinstance(act, dict):
+            raise ToolError("INVALID_REQUEST", "每個動作必須是物件。")
+        kind = act.get("type")
+        fields = ACTION_FIELDS.get(kind)
+        if fields is None:
+            raise ToolError("INVALID_REQUEST", "type 必須是 text／key／mouse／wait。")
+        extra = sorted(set(act) - {"type"} - set(fields))
+        if extra:
+            raise ToolError("INVALID_REQUEST", f"{kind} 沒有這個欄位：{'、'.join(map(str, extra))}")
+        args = {k: v for k, v in act.items() if k != "type"}
+        for name, value in args.items():
+            low_high = fields[name]
+            if low_high and (type(value) is not int or not low_high[0] <= value <= low_high[1]):
+                raise ToolError("INVALID_REQUEST",
+                                f"{name} 必須是 {low_high[0]}..{low_high[1]} 的整數。")
+        if kind == "text":
+            plan, step = self._text_plan(args.get("text"), args.get("speed", "safe"))
+            return (lambda: self.type_text(dut_id, **args)), len(plan) * 2 * max(step, 22)
+        if kind == "key":
+            hid.parse_combo(args.get("keys"))
+            repeat = args.get("repeat", 1)
+            return (lambda: self.key(dut_id, **args)), repeat * (110 + args.get("interval_ms", 100))
+        if kind == "mouse":
+            self._mouse_args(args.get("button"), args.get("action"),
+                             args.get("dx"), args.get("dy"))
+            if not isinstance(args.get("rel", False), bool):
+                raise ToolError("INVALID_REQUEST", "rel 必須是 true 或 false。")
+            return (lambda: self.mouse(dut_id, **args)), 300
+        if "ms" not in args:
+            raise ToolError("INVALID_REQUEST", "wait 需要 ms。")
+        return (lambda: time.sleep(args["ms"] / 1000.0)), args["ms"]
+
+    @staticmethod
+    def _mouse_args(button, action, dx, dy):
         btn = {"left": 0, "middle": 1, "right": 2}.get(button or "left")
         if btn is None:
             raise ToolError("INVALID_REQUEST", "button 必須是 left／middle／right。")
@@ -220,6 +311,12 @@ class KvmManager:
             action = "move" if (dx is not None or dy is not None) else "click"
         if action not in ("move", "click", "double", "down", "up", "wheel"):
             raise ToolError("INVALID_REQUEST", "action 必須是 move／click／double／down／up／wheel。")
+        return btn, action
+
+    def mouse(self, dut_id, x=None, y=None, button=None, action=None, wheel=0,
+              dx=None, dy=None, rel=False):
+        self.permissions.require(dut_id, "console_hid")
+        btn, action = self._mouse_args(button, action, dx, dy)
         rel = bool(rel) or (action != "move" and (dx is not None or dy is not None))
         with self._lock:
             self._ensure_free(dut_id)
@@ -231,9 +328,9 @@ class KvmManager:
             if action in ("click", "double"):
                 for _ in range(2 if action == "double" else 1):
                     self.state.mouse_button(btn, True, rel=rel)
-                    time.sleep(0.05)
+                    time.sleep(0.035)
                     self.state.mouse_button(btn, False, rel=rel)
-                    time.sleep(0.08)
+                    time.sleep(0.035)
             elif action in ("down", "up"):
                 self.state.mouse_button(btn, action == "down", rel=rel)
             elif action == "wheel":
@@ -275,6 +372,25 @@ class KvmManager:
         except Exception:  # noqa: BLE001
             pass
         self.backend.close()
+
+
+# hid_actions entries: allowed fields, with (min, max) where it is an integer.
+ACTION_FIELDS = {
+    "text": {"text": None, "speed": None, "interval_ms": (0, 1000)},
+    "key": {"keys": None, "repeat": (1, 50), "interval_ms": (0, 5000)},
+    "mouse": {"x": (0, 4095), "y": (0, 4095), "dx": (-2048, 2048), "dy": (-2048, 2048),
+              "button": None, "action": None, "wheel": (-127, 127), "rel": None},
+    "wait": {"ms": (0, 5000)},
+}
+
+
+def _pace(due, step):
+    """Wait until ``due``; return when the next report may start."""
+    now = time.monotonic()
+    if due > now:
+        time.sleep(due - now)
+        now = time.monotonic()
+    return now + step
 
 
 def _nudge(v):
