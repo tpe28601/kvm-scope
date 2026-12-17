@@ -409,6 +409,10 @@ class Api:
         # ----- operational memory (plan §12: data only, no permission surface) -----
         if method == "GET" and path == "/api/memory/status":
             return ok(self.service.memory_status())
+        if method == "GET" and path == "/api/knowledge":
+            return ok(self.service.knowledge.search(query.get("q", [""])[0], query.get("env", [""])[0]))
+        if method == "GET" and path == "/api/knowledge/page":
+            return ok(self.service.knowledge.read(query.get("id", [""])[0]))
         if method == "GET" and path == "/api/memory/brief":
             return ok(self.service.memory_brief(
                 project_id=query.get("project_id", [None])[0] or None))

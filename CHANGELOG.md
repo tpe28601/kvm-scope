@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 指令與工具的知識庫（2026-12-17）
+
+- 新增 MCP 工具 `find_howto`（只回標題、一行說明和風險）與 `read_howto`（打開一篇），HTTP 為 `GET /api/knowledge`、`GET /api/knowledge/page`。
+- 內建頁面在 `knowledge/`，一個工具一個檔案，格式見 `knowledge/_template.md`；每個指令都標「只讀／改設定／清資料」。
+- 不能公開的內部工具放在資料夾底下的 `knowledge/`，不進 repo，AI 一樣找得到（id 以 `local/` 開頭）。新增或修改後不必重開服務。
+
 ### 讀出畫面上的文字（OCR，2026-12-17）
 
 - 新增 MCP 工具 `read_screen_text`：回傳畫面上每段文字和位置，可只讀一塊（`region`）；`*` 標出底色和其他行不同的文字（通常是選到的那一列），`?` 標出沒把握的。

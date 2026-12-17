@@ -26,6 +26,7 @@ from .kvm import KvmManager
 from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
+from .knowledge import Knowledge
 from .ocr import OcrReader
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
@@ -115,6 +116,7 @@ class Service:
         self.video = VideoManager()
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root)
+        self.knowledge = Knowledge(self.storage.root)
         # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
         # it is configured (it waits for a missing or busy port by itself),
         # FakeHid otherwise. An unusable setting must not keep UART capture from
