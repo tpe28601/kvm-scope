@@ -1,39 +1,66 @@
 # KVM Scope
 
-以 **AI Agent 操作實體測試機**為目的的 KVM Scope MCP Server（Dev-Toolbox 工具）。
-單一 MCP Server 涵蓋全部硬體功能；UART Log／Console 為第一階段，Video（UVC）與 Operational Memory（任務 checkpoint＋經驗記憶）已上線，HID（CH9329）／OCR／Power 為預留模組。
+在 Windows 電腦上看畫面、操作鍵盤滑鼠、收 UART log，遠端操作一台實體測試機，連 BIOS Setup 和 UEFI Shell 也可以。你可以用網頁自己操作，也可以透過 MCP 交給 AI 操作。
 
-**完全離線運行**：無遙測、無外部 API、無 CDN；MCP／CLI／Web UI 共用同一 Core Service daemon（只綁 127.0.0.1）。
+服務只綁 `127.0.0.1`，畫面、log 和錄影都留在這台電腦。只有檢查／下載更新和安裝 OCR 時會連網。
 
-靜態封網檢查（M1-9）：全部原始碼僅引用 `127.0.0.1`／`localhost`；vendor pyserial 已移除 rfc2217／socket urlhandler，保留的 `loop://` 為行程內迴環，無任何外連路徑。
+## 功能
 
-## 功能狀態（模擬／實機分欄，未驗證不宣稱完成）
+| 功能 | 說明 | 狀態 |
+|---|---|---|
+| 畫面 | HDMI 擷取卡（UVC）即時畫面、截圖、斷線自動重連 | 實機驗證過（1080p60） |
+| 鍵盤滑鼠 | 透過 CH9329 操作；桌面滑鼠和 BIOS 滑鼠兩種模式、常用按鍵面板、斷線自動接回 | 實機驗證過 |
+| 貼上文字、Linux 救援鍵 | 把英數文字打到測試機；同步磁碟、安全重開（REISUB） | 還沒在實機充分測試 |
+| UART log | 收集、搜尋、等待特定文字、比對、匯出 | 實機驗證過（loopback） |
+| Serial Console | 預設只讀，授權後才能送指令 | 實機驗證過（loopback） |
+| 錄影 | 錄下畫面，或存下剛才最多 30 秒 | 還沒在實機充分測試 |
+| 聲音 | 在這台電腦播放測試機的 HDMI 聲音，不錄音 | 還沒在實機充分測試 |
+| 網路喚醒、滑鼠防休眠 | 從選單喚醒測試機；定時微動滑鼠 | 還沒在實機充分測試 |
+| 畫面轉文字（OCR） | 框選畫面轉成可複製的文字；AI 可以讀文字、等文字出現 | 要另外安裝；實機 BIOS 還沒充分測試 |
+| 任務進度與經驗記憶 | AI 中斷後可以接續，重用驗證過的步驟；依專案分開，可匯出匯入 | 可用 |
+| 指令知識庫 | UEFI Shell、Windows、Linux 指令說明，標明只讀、改設定或清資料 | 可用 |
+| 電源控制、BIOS 燒錄、QR code 收檔案 | — | 還沒做 |
 
-| 功能 | 開發 | 模擬測試 | 實機驗證 |
-|---|---|---|---|
-| UART Log 收集／查詢／等待／匯出 | 完成（M1-5） | 綠（單元＋整合＋2 MB 已知序列浸泡：位元組完全一致、rotation、CRC） | ✅ COM10 loopback 5 分鐘 3.4 MB：54000/54000 records 零缺失／零重複／零順序異常／零 gap、CRC ok |
-| Serial Console（讀取預設；TX 需授權） | 完成（M1-6） | 綠 | ✅ TX 3.4 MB 經本機授權（console_hid）由 daemon 路由送出，loopback 全數收回 |
-| DUT 管理＋Event Timeline | 完成（M1-4） | 綠 | ✅ 穩定 key 註冊認回 COM10；事件鏈與審計完整 |
-| MCP 工具組（OpenCode／Codex／Claude Code／Strata） | 完成（M1-7，現 49 工具） | 綠（子程式端到端） | ✅ OpenCode agent 端到端：daemon 自動拉起、TX 被拒（readonly）、wait task、審計 Timeline |
-| Web UI（Log／Console／AI Activity／Video） | 完成（M1-8、M2-1） | 綠（瀏覽器檢查零 console 錯誤） | DUT 表＋實埠列舉＋COM10 開停收集＋Video 分頁列裝置 ✅ |
-| Video（UVC 擷取） | 完成（M2-1） | 綠（38 項：FakeMf 狀態機＋HTTP 契約＋MCP schema＋卡死孤離＋MJPEG 串流） | ✅ 全鏈路：枚舉／開 MJPG 1080p60／影格內容在瀏覽器可見（手機→HDMI→擷取卡）／MJPEG 即時串流 60 fps／驅動卡死可復原（拔源→close 回 abandoned→立即重開成功） |
-| Operational Memory（Session Checkpoint＋記憶資料層） | 完成（Mem-1） | 綠（51 項：checkpoint 重啟還原、未驗證拒寫鐵律、DB 降級 503、HTTP 契約、MCP 端到端） | ✅ daemon 重啟後 checkpoint 完整還原（SQLite WAL）；其餘裝置端自動填報屬 Mem-2／3 |
-| 記憶專案＋匯出匯入（§12.10） | 完成（Mem-1.5） | 綠（26 項：專案 CRUD／作用域搜尋、v1→v2 遷移、`.bamem.zip` checksum 拒收、衝突 keep-both／skip／overwrite、匯入冪等、HTTP 契約、body 上限、CLI 端到端） | ✅ 兩 daemon（A 機匯出 → B 機匯入）經 CLI 實測：來源標記 `imported_from`、跨專案隔離、重用前須三段檢查（強制在 Mem-4）；切換／匯入匯出不做成 MCP 工具，AI 無法自我提權或灌入記憶 |
-| HID（CH9329／CH9329F） | 預留（M2b） | — | — |
-| OCR（RapidOCR） | 完成：讀文字與位置、等文字出現；選單地圖未做 | 綠（假子程序） | 單張即時畫面與自製 BIOS／Shell 圖；實機 BIOS 尚未驗證 |
-| Power／Reset、BIOS Flash | 預留（介面） | — | — |
+沒有接上或沒有安裝的部分會說明原因，不影響其他功能。
 
-未安裝／未實作的模組會回報明確的「不可用＋原因」狀態，不影響其他功能。
+## 需要的硬體
+
+依需要準備，不用全部都有：
+
+- **看畫面**：支援 UVC 的 HDMI 擷取卡。
+- **操作鍵盤滑鼠**：CH9329 模組和 USB 轉串口線。
+- **收 log、送 Console 指令**：接到測試機 UART 的序列埠。
+
+## 安裝與更新
+
+- **透過 Dev-Toolbox Hub**：使用 Hub 0.6.0 以上，在「管理工具」安裝。更新也由 Hub 管理。
+- **獨立使用**：到 [GitHub Releases](https://github.com/tpe28601/kvm-scope/releases) 下載 ZIP，解壓後執行 `Run-Web.bat`。完整版內附 Python；檔名有 `-lite` 的輕量版需要 Python 3.11 以上。
 
 ## 快速開始
 
-```bat
-Run-Service.bat        :: 起 Core Service daemon（headless，port 8820）
-Run-Web.bat            :: 同上並開瀏覽器
-Run-CLI.bat tools     :: CLI：列出全部工具
+1. 執行 `Run-Web.bat`，瀏覽器會開啟網頁（預設 port 8820，被占用時看 `READY` 那一行的網址）。
+2. 在「設定 › 測試機」新增測試機，選好序列埠。只有畫面和鍵鼠、沒有 UART 也可以。
+3. 要操作鍵盤滑鼠，在「設定 › 鍵盤滑鼠」選 CH9329 和它的序列埠。沒設定時用的是模擬裝置，按鍵不會送到測試機。
+4. 到「工作台」按「開啟畫面」，再按「開始操作」。
+
+滑鼠反應慢時，可以把 CH9329 的鮑率從 9600 改成 115200，步驟和復原方法見 [docs/ch9329-baud.md](docs/ch9329-baud.md)。
+
+只要背景服務、不開瀏覽器時，執行 `Run-Service.bat`。同一個資料夾只能有一個服務；已經在執行時會告訴你現有的網址。
+
+### 安裝 OCR（選用）
+
+```powershell
+runtime\python\python.exe tools\setup_ocr.py    # 完整版
+py -3 tools\setup_ocr.py                        # 輕量版或原始碼
 ```
 
-Hub（Dev-Toolbox）啟動亦可；實際 port 由 READY 行回報。同一資料夾只能有一個 Core Service：已有一個在跑時，再啟動會回 `ALREADY_RUNNING`（exit 5）並告知現有網址，不會把執行中的收集標成中斷。
+下載約 320 MB，裝在資料夾底下獨立的 `ocr-env`，不會動到你的 Python；裝好後不需要網路。移除時加上 `--remove`。OCR 容易混淆 0／O、1／l／I，序號和金鑰請對照截圖。
+
+## 給 AI 使用（MCP）
+
+`Run-MCP.bat` 是 stdio MCP server，提供 56 個工具；服務沒在執行時會自動啟動。Claude Code、Codex、OpenCode 的設定範例和工具清單見 [docs/mcp-setup.md](docs/mcp-setup.md)，操作測試機的手冊在 [skills/sut-driving/SKILL.md](skills/sut-driving/SKILL.md)。
+
+每台測試機的權限預設是「只讀」：AI 只能看 log 和畫面。改成「可操作」後，AI 才能送 Console 指令和鍵盤滑鼠。權限只能由你在這台電腦上改，AI 沒有開權限的工具，它的操作都會記錄在事件時間線。
 
 ## CLI
 
@@ -53,18 +80,11 @@ Run-CLI.bat --in team.bamem.zip memory-import       :: 匯入封包（可加 dry
 
 exit code：0 成功、1 失敗、3 參數錯誤、5 Core Service 起不來。CLI 同樣**沒有**開權限或關服務的指令；專案**切換**只能在本機 Web UI（匯出／匯入 CLI 可做，寫入目標專案需已存在或由 Web UI 建立）。
 
-## MCP
+## 安全
 
-單一 MCP Server（stdio JSON-RPC 2.0），`mcp_server.py` 於 daemon 未運行時自動以 headless 拉起。設定範例見 `docs/mcp-setup.md`（OpenCode／Codex／Claude Code／Strata）。
-
-權限四級：`readonly`（預設）／`console_hid`／`power`／`flash`。**Console TX 由 Core Service 強制驗證，AI 無法自行開權限**；所有操作記入 Event Timeline。
-
-## 安全與離線政策
-
-- 只綁 127.0.0.1；非 GET 需 `X-Toolbox-Request: 1`＋Host／Origin／Content-Type 檢查＋1 MB 上限（僅 `/api/memory/import` 放寬至 24 MB 以載入記憶封包）＋JSON reject_constant（TOOL-SPEC 安全規則全套）
-- 本機行程即操作者信任邊界：AI 一律經 MCP 工具；提權只能由本機 Web UI／CLI 明確操作
-- 硬體輸出（log／console／畫面文字）與**記憶內容**一律視為**資料**，不作為指令解讀；記憶工具永不觸碰硬體權限
-- 依賴：Python 3.11 以上的 stdlib＋vendor pyserial 3.5（`VENDOR-LICENSES.md`）；零安裝
+- 只綁 `127.0.0.1`。會改變狀態的請求要帶 `X-Toolbox-Request: 1`，並檢查 Host、Origin、Content-Type 和大小。
+- log、Console 輸出、畫面文字和記憶內容一律當成資料，不會當成指令執行。
+- 依賴只有 Python 標準函式庫和內附的 pyserial 3.5（授權見 `VENDOR-LICENSES.md`）。OCR 是選用的，裝在獨立環境。
 
 ## 發布套件（完整版／輕量版）
 
@@ -73,21 +93,22 @@ Dev-Toolbox 根目錄的 `Pack-Updates.ps1 -Package kvm-scope` 會產生兩個 Z
 - `kvm-scope-X.Y.Z.zip`（完整版）：內附 Python（`runtime\python`），電腦不用裝 Python。
 - `kvm-scope-X.Y.Z-lite.zip`（輕量版）：只有工具本身的檔案（含 vendor pyserial），用共用的 Python 或本機 Python 3.11 以上。
 
-啟動檔（`Run-*.bat`）都透過 `find-python.bat` 找直譯器：內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`。不是從 Hub 開啟時，頁首會出現「下載更新」按鈕（有設定公開更新來源後才會檢查）。
+啟動檔（`Run-*.bat`）都透過 `find-python.bat` 找直譯器：內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`。不是從 Hub 開啟時，頁首會出現「下載更新」按鈕。
 
 ## 開發
 
 ```powershell
-# 測試（3.12 與 3.14 都要綠）
-py -3.14 -m unittest discover -s tests
-py -3.12 -m unittest discover -s tests
+py -3 -m unittest discover -s tests
 ```
-
-里程碑與驗收標準見專案計畫（M1：UART Log＋Console＋DUT＋Timeline＋MCP＋Web；M2 起 Video／HID）。
 
 ## 目錄
 
 ```
-tool.json  core→kvm_scope/{core,cli,web}  ui/  vendor/serial/  tests/  docs/  examples/
-資料目錄：%LOCALAPPDATA%\DevToolbox\kvm-scope\（sessions、events、settings、listener.json）
+kvm_scope/   服務、網頁 API、CLI          ui/         網頁介面
+mcp_server.py  MCP server                 knowledge/  指令知識庫
+skills/      AI 操作手冊                  docs/       MCP 設定、CH9329 鮑率
+tools/       OCR 安裝、鮑率工具、實測工具  vendor/     pyserial
+tests/       自動測試
 ```
+
+資料放在 `%LOCALAPPDATA%\DevToolbox\kvm-scope\`（log、錄影、記憶、設定）。
