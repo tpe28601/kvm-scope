@@ -1,14 +1,24 @@
 """K2 CH9329 後端：封包、回應解析、共態規則、卡鍵釋放（假埠，不需硬體）。"""
 
+import importlib.util
+import json
+import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# tools/ch9329_baud.py is a standalone script; load it the same way an operator runs it.
+_spec = importlib.util.spec_from_file_location("ch9329_baud", ROOT / "tools" / "ch9329_baud.py")
+ch9329_baud = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ch9329_baud)
 
 from bios_automation.core import ch9329, hid, kvm  # noqa: E402
 from bios_automation.core.ch9329 import (CMD_GET_INFO, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
@@ -373,6 +383,105 @@ class KvmIntegrationTests(unittest.TestCase):
         self.manager.stop()
         wait_until(lambda: [p for c, p in self.port.requests[since:] if c == CMD_KB][-1]
                    == bytes(8), what="全部釋放")
+
+
+class ReadOnlyChip:
+    """A CH9329 that answers only at the listed rates, with a fixed parameter block."""
+
+    def __init__(self, device, baud, table):
+        self.device, self.baud, self.table = device, int(baud), table
+
+    def open(self):
+        return self
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def info(self, wait=0.8):
+        if self.baud not in self.table:
+            raise ToolError("CH9329_NO_REPLY", "無回應")
+        return ch9329_baud.ChipInfo(bytes([0x34, 0x01, 0x00]))
+
+    def read_params(self):
+        if self.baud not in self.table:
+            raise ToolError("CH9329_NO_REPLY", "無回應")
+        return self.table[self.baud]
+
+
+class BaudToolCase(unittest.TestCase):
+    """鮑率工具的純邏輯，基準是 2026-12-17 從實機（韌體 V3.4）讀到的 50 bytes。"""
+
+    REAL = bytes([0x80, 0x80, 0x00, 0x00, 0x00, 0x25, 0x80, 0x08, 0x00, 0x00, 0x03,
+                  0x86, 0x1A, 0x29, 0xE1, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0D]) + bytes(29)
+
+    def test_decodes_the_block_our_chip_returns(self):
+        info = ch9329_baud.decode_params(self.REAL)
+        self.assertEqual(info["baud"], 9600)              # 0x2580, big endian
+        self.assertEqual(info["vendor_id"], 0x1A86)       # WCH, little endian at 11
+        self.assertEqual(info["product_id"], 0xE129)
+        self.assertEqual((info["work_mode"], info["serial_mode"]), (0x80, 0x80))
+
+    def test_patch_baud_touches_only_the_baud_bytes(self):
+        for rate, changed in ((9600, []), (19200, [5, 6]), (115200, [4, 5, 6])):
+            patched = ch9329_baud.patch_baud(self.REAL, rate, expect_baud=9600)
+            self.assertEqual(len(patched), ch9329_baud.PARAM_LEN)
+            self.assertEqual(ch9329_baud.decode_params(patched)["baud"], rate)
+            self.assertEqual([offset for offset, _b, _a in ch9329_baud.byte_diff(self.REAL,
+                                                                                 patched)],
+                             changed, f"{rate} 不該動到其他欄位")
+
+    def test_patch_baud_refuses_unknown_rates_and_surprises(self):
+        with self.assertRaises(ToolError):                       # not on the safe list
+            ch9329_baud.patch_baud(self.REAL, 100_000)
+        with self.assertRaises(ToolError):                       # the chip moved already
+            ch9329_baud.patch_baud(self.REAL, 115200, expect_baud=115200)
+
+    def test_decode_rejects_anything_that_is_not_a_parameter_block(self):
+        with self.assertRaises(ToolError):
+            ch9329_baud.decode_params(self.REAL[:49])
+        bogus = bytearray(self.REAL)
+        bogus[0] = 0xEE                                          # not a work mode
+        with self.assertRaises(ToolError):
+            ch9329_baud.decode_params(bytes(bogus))
+
+    def test_write_frame_is_well_formed(self):
+        frame = hid.ch9329_frame(ch9329_baud.CMD_SET_PARA_CFG,
+                                 ch9329_baud.patch_baud(self.REAL, 115200))
+        self.assertEqual(frame[:4], bytes([0x57, 0xAB, 0x00, 0x09]))
+        self.assertEqual(frame[4], ch9329_baud.PARAM_LEN)        # one length byte
+        self.assertEqual(len(frame), ch9329_baud.PARAM_LEN + 6)
+        self.assertEqual(frame[-1], sum(frame[:-1]) & 0xFF)
+
+    def test_saved_block_round_trips_through_the_revert_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"BIOS_AUTOMATION_DATA": tmp}):
+                path = ch9329_baud.save_block("COM10", self.REAL, "測試存檔")
+                record = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(bytes(int(token, 16) for token in record["block_hex"].split()),
+                             self.REAL)
+            self.assertEqual(record["baud"], 9600)
+            self.assertEqual(record["device"], "COM10")
+
+    def test_replies_are_judged_by_the_error_flag_only(self):
+        chip = ch9329_baud.Chip("COM10", 9600)      # no open() needed to judge a reply
+        info = chip._checked(CMD_GET_INFO, 0x81, bytes([0x34, 0x01, 0x00, 0, 0, 0, 0, 0]))
+        self.assertEqual(info[0], 0x34)             # V3.4 是資料，不是錯誤碼
+        with self.assertRaises(ToolError):          # 0xC9：SET_PARA_CFG 被拒
+            chip._checked(ch9329_baud.CMD_SET_PARA_CFG, 0xC9, bytes([0xE5]))
+
+    def test_verify_accepts_only_a_block_that_says_the_new_rate(self):
+        block = ch9329_baud.patch_baud(self.REAL, 115200)
+        table = {115200: block}
+        with mock.patch.object(ch9329_baud, "Chip",
+                              lambda device, baud: ReadOnlyChip(device, baud, table)):
+            self.assertTrue(ch9329_baud.verify_at("COM10", 115200, attempts=1))
+            self.assertFalse(ch9329_baud.verify_at("COM10", 9600, attempts=1))
 
 
 if __name__ == "__main__":
