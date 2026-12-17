@@ -40,6 +40,8 @@ SPECIAL_COMBOS = {
     "esc": ["Escape"],
     "prtsc": ["PrintScreen"],
     "ctrl_esc": ["ControlLeft", "Escape"],
+    # Linux magic SysRq: Alt first, then SysRq (PrintScreen), then the command.
+    **{"sysrq_" + c: ["AltLeft", "PrintScreen", "Key" + c.upper()] for c in "reisub"},
 }
 
 

@@ -187,6 +187,14 @@ class KvmManagerTests(unittest.TestCase):
         self.assertEqual(r[2]["keys"], ["Delete"])
         self.assertFalse(self.mgr.state.held())
 
+    def test_sysrq_holds_alt_then_sysrq_before_the_command(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "sp", "name": "sysrq_s"}])
+        pressed = [(r["mods"], r["keys"]) for r in self.mgr.receipts()["receipts"] if r.get("keys")]
+        self.assertEqual(pressed[:2], [(["AltLeft"], ["PrintScreen"]),
+                                       (["AltLeft"], ["PrintScreen", "KeyS"])])
+        self.assertFalse(self.mgr.state.held())
+
     def test_permission_revoked_mid_session_stops(self):
         self.mgr.start("dut1")
         self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])

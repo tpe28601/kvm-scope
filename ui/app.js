@@ -1127,7 +1127,7 @@ function kvmSetUi(active) {
   kvmShowBars();
   kvmShowState("操作中", "");
   if (active) $("kvm-note").classList.add("tb-hidden");
-  else kvmPasteStop();
+  else { kvmSysrqRun += 1; kvmPasteStop(); }
 }
 async function kvmStart() {
   const d = curSut();
@@ -1154,7 +1154,7 @@ async function kvmStop(reason) {
 }
 $("kvm-start").addEventListener("click", kvmStart);
 $("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已結束操作，按鍵全部放開"); });
-for (const id of ["kvm-release", "fs-release"]) $(id).addEventListener("click", () => { kvmPasteStop(); kvmReleaseAll(); });
+for (const id of ["kvm-release", "fs-release"]) $(id).addEventListener("click", () => { kvmSysrqRun += 1; kvmPasteStop(); kvmReleaseAll(); });
 
 /* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
 for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => kvmShowKeys($("kvm-keypanel").classList.contains("tb-hidden")));
@@ -1163,7 +1163,26 @@ $("kvm-keypanel").addEventListener("click", (e) => {
   if (!b) return;
   if (b.dataset.special) kvmPush({ t: "sp", name: b.dataset.special });
   else if (b.dataset.key) kvmTap([b.dataset.key], 60);
+  else if (b.dataset.sysrq) kvmSysrq(b.dataset.sysrq);
 });
+
+/* Linux 當掉時的重開。REISUB 每一步要留時間給系統收尾；「全部放開」或結束操作會停在目前這步。 */
+var kvmSysrqRun = 0;
+var KVM_SYSRQ_WAIT = { r: 1000, e: 5000, i: 2000, s: 3000, u: 2000, b: 0 };
+async function kvmSysrq(steps) {
+  const safe = steps.length > 1;
+  const ok = await tbConfirm({ title: safe ? "安全重開 Linux？" : "立即重開 Linux？", danger: true, accept: "重開",
+    message: safe ? "會先關掉測試機上所有程式、寫入磁碟，再重開，約 13 秒。途中按「全部放開」可以停下來。"
+      : "不會存檔，也不會寫入磁碟，測試機會馬上重開。" });
+  if (!ok || !kvmActive) return;
+  const run = ++kvmSysrqRun;
+  for (const c of steps) {
+    if (run !== kvmSysrqRun || !kvmActive || kvmAway) { toast("已停止，沒有重開", "warn"); return; }
+    kvmPush({ t: "sp", name: "sysrq_" + c });
+    await kvmSleep(KVM_SYSRQ_WAIT[c]);
+  }
+  toast("重開指令已送出。沒有反應的話，可能是測試機沒開放 SysRq", "", 6000);
+}
 async function kvmTap(codes, holdMs) {
   for (const code of codes) kvmPush({ t: "kd", code });
   await kvmQueueIdle(); await kvmSleep(holdMs);
