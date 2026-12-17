@@ -47,6 +47,9 @@ class WebCase(unittest.TestCase):
         zipped = {"X-Toolbox-Request": "1", "Content-Type": "application/zip"}
         status, body = self.request("POST", "/api/ocr/upload", body=b"abc", headers=dict(zipped))[:2]
         self.assertEqual((status, body["error"]["code"]), (422, "OCR_WRONG_PACKAGE"))
+        status, body = self.request("POST", "/api/ocr/upload", body=b"abc",      # curl asks first
+                                    headers={**zipped, "Expect": "100-continue"})[:2]
+        self.assertEqual((status, body["error"]["code"]), (422, "OCR_WRONG_PACKAGE"))
         status, body = self.request("POST", "/api/ocr/upload", body=b"abc",
                                     headers={"Content-Type": "application/zip"})[:2]
         self.assertEqual((status, body["error"]["code"]), (403, "MISSING_TOOLBOX_HEADER"))

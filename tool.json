@@ -3,7 +3,7 @@
   "kind": "tool",
   "id": "kvm-scope",
   "name": "KVM Scope",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "UART Log/Console、DUT 管理、Video UVC、Operational Memory（專案作用域＋匯出匯入）、MCP 服務；HID（CH9329）、OCR（RapidOCR，另外安裝）",
   "runtime": {
     "kind": "python",

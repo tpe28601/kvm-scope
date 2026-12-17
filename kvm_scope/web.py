@@ -111,8 +111,11 @@ class Handler(BaseHTTPRequestHandler):
             self.validate_host()
             if self.command not in ("POST", "DELETE"):
                 raise HttpError(417, "EXPECTATION_FAILED", "此方法不接受 Expect: 100-continue。")
-            self.validate_write()
-            self.validate_size(self.body_size())
+            if self.command == "POST" and self.path.partition("?")[0] in UPLOAD_PATHS:
+                self.validate_write("application/zip")       # api.upload checks the size
+            else:
+                self.validate_write()
+                self.validate_size(self.body_size())
             return super().handle_expect_100()
         except HttpError as exc:
             self.close_connection = True
