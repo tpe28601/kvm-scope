@@ -10,9 +10,11 @@ AI 操作實體測試機的標準流程。原語在 MCP 工具（`capture_frame`
 ## 0. 開工檢查（每次）
 
 1. `get_dut`：拓撲與權限。`effective_permission` 不含 `console_hid` → 停，請操作者授權（授權只能由人給）。
-2. `hid_status`：後端、`errors`、`last_error`。errors 非 0 先處理再動。
-3. 人機互斥：`_ensure_free()` 會擋「注入到別人正在操作的另一台 SUT」；同一台人机共存時，**人類按住 modifier 期間不要打字**（報告是疊加值，會變組合鍵）。
-4. 影格沒開 → `open_video_device`（该机參數看 device profile，見 §8）。
+2. `hid_status`：`ready` 要是 `true`，`backend` 要是 `ch9329`。`ready:false` 看 `reason`；模組接回或測試機上電後會自動恢復，不用重啟服務。`backend:"fake"` 代表按鍵不會送到測試機，停下來回報。
+3. 人機互斥：`_ensure_free()` 會擋「注入到別人正在操作的另一台 SUT」；同一台人機共存時，**人類按住 modifier 期間不要打字**（報告是疊加值，會變組合鍵）。
+4. 影格沒開 → `open_video_device`（該機參數看 device profile，見 §8）。
+
+不確定畫面是什麼環境、該按什麼鍵、該打什麼指令：讀 [environments.md](environments.md)（POST、BIOS Setup、UEFI Shell、Windows、Linux 速查）。
 
 ## 1. 核心迴圈：observe → act → verify
 
@@ -22,7 +24,7 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 ```
 
 - **一動一驗證**。連續注入不看結果是事故主要來源。
-- 等待分級：Setup 菜單切換 150～500 ms；選單弹出另算；POST 是幾十秒級，別用截圖硬等。
+- 等待分級：Setup 菜單切換 150～500 ms；選單彈出另算；POST 是幾十秒級，別用截圖硬等。
 - 驗證失敗：原路退一個地標重試一次；再失敗就**停下來回報**，不要盲試。
 
 ## 2. 座標換算與滑鼠（只在真的要點滑鼠時）
@@ -50,12 +52,14 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 |---|---|---|
 | `capture_frame` 逾時、frames=0 | SUT 重啟中／睡眠／線鬆 | 等 30～60 s 再抓；仍無訊號 → console/log 判斷，別猛按鍵 |
 | 有訊號但全黑 | 螢幕休眠／S3 | 一條 `Esc` 或移動一條再抓 |
-| 影格裝置沒開 | daemon 重啟過／別人關了 | `open_video_device` 重開（參數見 §8） |
+| 影格裝置沒開（`closed`） | daemon 重啟過／別人關了 | `open_video_device` 重開（參數見 §8） |
+| `reconnecting` 或 `lost` | 擷取卡斷線 | 服務會自動重連，等幾秒再抓；不要反覆開關 |
+| `running` 但 `measured_fps` 是 0 | 測試機關機、睡眠或重開中 | 這時截到的是舊畫面，不能拿來驗證動作 |
 | 訊號斷斷續續 | HDMI 線／轉接頭 | 回報操作者檢查接線，這是物理問題 |
 
 ## 6. 建圖與照圖走
 
-**先找廠商捷徑再逐頁爬**：圖形化 Setup（focus traversal 型：方向鍵在控件間移焦點、視口跟隨）常內建「全部設定」總覽——例如 `↓` 走過左選單末項繞到右上 `VIEW ALL`，Enter 開「BIOS Settings at a Glance」整棵树一幀到位（關閉：`Tab` 聚焦 ✕ → Enter，`Esc` 無效）。總覽頁先拿到骨架，逐頁只補「現值與可選值」。
+**先找廠商捷徑再逐頁爬**：圖形化 Setup（focus traversal 型：方向鍵在控件間移焦點、視口跟隨）常內建「全部設定」總覽——例如 `↓` 走過左選單末項繞到右上 `VIEW ALL`，Enter 開「BIOS Settings at a Glance」整棵樹一幀到位（關閉：`Tab` 聚焦 ✕ → Enter，`Esc` 無效）。總覽頁先拿到骨架，逐頁只補「現值與可選值」。
 
 **第一次（每個韌體版本一次，約 2～5 分鐘）**：
 1. 進 Setup 後先在 Main 頁讀 BIOS 版本字串。

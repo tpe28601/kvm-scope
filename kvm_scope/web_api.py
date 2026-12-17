@@ -169,9 +169,11 @@ class Api:
             while time.monotonic() < deadline:
                 out = self.service.video_wait_frame(after_seq=last_seq, timeout=2.0)
                 if out is None:
-                    if self.service.video_status()["state"] in ("closed", "lost", "closing"):
+                    st = self.service.video_status()
+                    if (st["state"] in ("closed", "lost", "closing")
+                            and not st.get("auto_reconnect")):
                         break  # capture ended: close so <img> can show the failure state
-                    continue   # starting / static scene frame-skip: keep waiting
+                    continue   # starting / reopening / no signal: keep waiting
                 meta, jpeg = out
                 last_seq = meta["seq"]
                 now = time.monotonic()

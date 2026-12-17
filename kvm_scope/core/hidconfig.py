@@ -1,22 +1,21 @@
 """Which HID backend the daemon drives (K2): ``<data root>/hid.json``.
 
-The backend is fixed at daemon start. Swapping it while a Web KVM session is
-open would pull the port out from under whoever is holding keys, so changing
-the setting writes through and reports ``restart_required`` instead of
-hot-swapping.
+Saving applies at once: the service ends any running session, closes the old
+port and builds the new backend (``Service.hid_config_save``).
 
     { "backend": "ch9329", "port": "vid:1a86-pid:7523-sn:...", "baud": 9600 }
 
 ``port`` takes a COM name or, better, a stable ``uart.device_key`` so a re-plug
 that changes the COM number still resolves (same rule as DUT port bindings).
+``save()`` turns a COM name into that key when the adapter has a serial number.
 
 Environment overrides win over the file, which keeps a one-off bench run or a
 test possible without touching persisted state: ``BIOS_AUTOMATION_HID``,
 ``BIOS_AUTOMATION_HID_PORT``, ``BIOS_AUTOMATION_HID_BAUD``.
 
-Opening real hardware is allowed to fail: a missing or busy port falls back to
-``FakeHid`` with a note, so the daemon still starts and UART capture keeps
-working. The reason surfaces in ``hid_status``.
+Opening real hardware is allowed to fail: ``Ch9329`` then reports why and keeps
+retrying, so the daemon still starts and plugging the module in later is enough.
+Only a setting that cannot be used at all falls back to ``FakeHid`` with a note.
 """
 
 from __future__ import annotations
@@ -29,11 +28,23 @@ from . import ch9329 as ch9329_mod
 from . import hid
 from .errors import ToolError
 from .storage import _atomic_write
+from .uart import list_ports_info
 
 BACKENDS = ("fake", "ch9329")
 ENV_BACKEND = "BIOS_AUTOMATION_HID"
 ENV_PORT = "BIOS_AUTOMATION_HID_PORT"
 ENV_BAUD = "BIOS_AUTOMATION_HID_BAUD"
+
+
+def _stable_port(port):
+    """COM name -> device key when the adapter has a serial number. Without one
+    the key depends on the USB socket, and the COM name is no worse."""
+    if not port:
+        return port
+    for row in list_ports_info():
+        if row["device"].upper() == port.upper() and "-sn:" in row["key"]:
+            return row["key"]
+    return port
 
 
 class HidConfig:
@@ -84,7 +95,7 @@ class HidConfig:
 
     # ------------------------------------------------------------------ saving
     def save(self, backend=None, port=None, baud=None):
-        """Persist a change. Returns the new config plus ``restart_required``."""
+        """Persist a change and return the new config."""
         current = self.load()
         merged = self._validated({"backend": backend or current["backend"],
                                   "port": port if port is not None else current["port"],
@@ -93,10 +104,10 @@ class HidConfig:
             raise ToolError("HID_PORT_REQUIRED", "使用 ch9329 必須指定序列埠（COM 名稱或裝置鍵）。")
         if self.path is None:
             raise ToolError("HID_CONFIG_NOWRITE", "目前沒有資料根目錄，無法儲存 HID 設定。", 500)
+        merged["port"] = _stable_port(merged["port"])
         _atomic_write(self.path, merged, self._lock)
         self.requested = merged
-        return {"config": merged, "restart_required": True,
-                "note": "設定已儲存，重新啟動服務後生效（換後端會釋放埠，不能熱切換）。"}
+        return {"config": merged}
 
     # ------------------------------------------------------------------ building
     def build(self):

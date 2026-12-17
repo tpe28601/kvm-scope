@@ -16,6 +16,9 @@ from .errors import ToolError
 from .storage import now_ms
 
 MAX_BATCH = 200
+# One relative event may cross any real screen a few times over, no more: each
+# 127 units is a separate report, so an unbounded value would hold the queue.
+MAX_NUDGE = 4096
 # Keys/buttons held with no input or heartbeat for this long are released
 # (closed tab, crashed browser, lost network). The page sends a heartbeat
 # every second while anything is held, so holding F2 through POST is fine.
@@ -38,9 +41,7 @@ class KvmManager:
         self._event = append_event
         self.backend = backend or hid.FakeHid()
         # HidConfig: which backend was asked for, and why a different one is in
-        # use. Read-only here; changing it is a local operator action plus a
-        # restart, because swapping a live backend would pull the port out from
-        # under whoever is holding keys.
+        # use. Read-only here; a change arrives through swap_backend().
         self.config = config
         self.state = hid.HidState(self.backend)
         self._lock = threading.RLock()
@@ -62,6 +63,19 @@ class KvmManager:
                 out.update({"dut_id": s["dut_id"], "started_utc_ms": s["started"],
                             "keys": s["keys"], "mouse": s["mouse"], "specials": s["specials"]})
             return out
+
+    def swap_backend(self, build):
+        """Replace the backend after a settings change. The running session is
+        ended and everything released first; the old port closes before
+        ``build()`` runs because both may be the same COM port."""
+        with self._lock:
+            if self._session:
+                self.stop("hid_config_changed")
+            else:
+                self.state.release_all()
+            self.backend.close()
+            self.backend = build()
+            self.state = hid.HidState(self.backend)
 
     # ------------------------------------------------------------------ session
     def start(self, dut_id):
@@ -107,39 +121,42 @@ class KvmManager:
         with self._lock:
             s = self._require_session()
             self._last_input = time.monotonic()
-            applied = 0
-            for ev in events:
-                if not isinstance(ev, dict):
-                    raise ToolError("INVALID_REQUEST", "每個 event 必須是物件。")
-                t = ev.get("t")
-                if t == "kd":
-                    if self.state.key_down(str(ev.get("code", ""))):
-                        s["keys"] += 1
-                elif t == "ku":
-                    self.state.key_up(str(ev.get("code", "")))
-                elif t == "mm":
-                    if self.state.mouse_move(_num(ev, "x"), _num(ev, "y")):
-                        s["mouse"] += 1
-                elif t == "mr":
-                    if self.state.mouse_nudge(_num(ev, "dx"), _num(ev, "dy")):
-                        s["mouse"] += 1
-                elif t == "mb":
-                    if self.state.mouse_button(_num(ev, "b"), bool(ev.get("down")),
-                                               rel=bool(ev.get("rel"))):
-                        s["mouse"] += 1
-                elif t == "wh":
-                    if self.state.wheel(_num(ev, "d"), rel=bool(ev.get("rel"))):
-                        s["mouse"] += 1
-                elif t == "ra":
-                    self.state.release_all()
-                elif t == "sp":
-                    self._special(s, str(ev.get("name", "")))
-                elif t == "hb":
-                    pass
-                else:
-                    raise ToolError("INVALID_REQUEST", f"未知的 event 類型：{t!r}")
-                applied += 1
-            return {"applied": applied, "held": self.state.held()}
+            return self._apply(s, events)
+
+    def _apply(self, s, events):
+        applied = 0
+        for ev in events:
+            if not isinstance(ev, dict):
+                raise ToolError("INVALID_REQUEST", "每個 event 必須是物件。")
+            t = ev.get("t")
+            if t == "kd":
+                if self.state.key_down(str(ev.get("code", ""))):
+                    s["keys"] += 1
+            elif t == "ku":
+                self.state.key_up(str(ev.get("code", "")))
+            elif t == "mm":
+                if self.state.mouse_move(_num(ev, "x"), _num(ev, "y")):
+                    s["mouse"] += 1
+            elif t == "mr":
+                if self.state.mouse_nudge(_nudge(_num(ev, "dx")), _nudge(_num(ev, "dy"))):
+                    s["mouse"] += 1
+            elif t == "mb":
+                if self.state.mouse_button(_num(ev, "b"), bool(ev.get("down")),
+                                           rel=bool(ev.get("rel"))):
+                    s["mouse"] += 1
+            elif t == "wh":
+                if self.state.wheel(_num(ev, "d"), rel=bool(ev.get("rel"))):
+                    s["mouse"] += 1
+            elif t == "ra":
+                self.state.release_all()
+            elif t == "sp":
+                self._special(s, str(ev.get("name", "")))
+            elif t == "hb":
+                pass
+            else:
+                raise ToolError("INVALID_REQUEST", f"未知的 event 類型：{t!r}")
+            applied += 1
+        return {"applied": applied, "held": self.state.held()}
 
     def _special(self, s, name):
         combo = SPECIAL_COMBOS.get(name)
@@ -210,7 +227,7 @@ class KvmManager:
                 self.state.mouse_move(x, y)
             if dx is not None or dy is not None:
                 # Relative nudge: the primitive that works inside BIOS Setup.
-                self.state.mouse_nudge(int(dx or 0), int(dy or 0))
+                self.state.mouse_nudge(_nudge(dx or 0), _nudge(dy or 0))
             if action in ("click", "double"):
                 for _ in range(2 if action == "double" else 1):
                     self.state.mouse_button(btn, True, rel=rel)
@@ -258,6 +275,10 @@ class KvmManager:
         except Exception:  # noqa: BLE001
             pass
         self.backend.close()
+
+
+def _nudge(v):
+    return max(-MAX_NUDGE, min(MAX_NUDGE, int(v)))
 
 
 def _num(ev, key):

@@ -56,6 +56,39 @@ class HidEncodingTests(unittest.TestCase):
             hid.char_to_code("中")
 
 
+class ReleaseModeTests(unittest.TestCase):
+    """按下用哪種滑鼠報告，放開就要用同一種；目標把兩種當成兩隻滑鼠。"""
+
+    def setUp(self):
+        self.backend = hid.FakeHid()
+        self.state = hid.HidState(self.backend)
+
+    def mouse_rows(self):
+        return [(r["kind"], r["buttons"]) for r in self.backend.receipts()["receipts"]]
+
+    def test_release_all_after_a_relative_press(self):
+        self.state.mouse_button(0, True, rel=True)
+        self.state.release_all()
+        self.assertEqual(self.mouse_rows(), [("mouse_rel", 1), ("mouse_rel", 0)])
+
+    def test_release_all_after_an_absolute_press(self):
+        self.state.mouse_button(0, True)
+        self.state.release_all()
+        self.assertEqual(self.mouse_rows(), [("mouse", 1), ("mouse", 0)])
+
+    def test_switching_mode_while_holding(self):
+        self.state.mouse_button(0, True, rel=True)
+        self.state.mouse_button(0, False, rel=False)
+        self.assertEqual(self.mouse_rows(), [("mouse_rel", 1), ("mouse_rel", 0)])
+
+    def test_nudge_is_bounded(self):
+        manager = kvm.KvmManager(FakePerms(), lambda *a: None, backend=self.backend)
+        self.addCleanup(manager.close)
+        manager.start("d")
+        manager.input([{"t": "mr", "dx": 10 ** 9, "dy": 0}])
+        self.assertLessEqual(len(self.mouse_rows()), 33)
+
+
 class HidStateTests(unittest.TestCase):
     def setUp(self):
         self.fake = hid.FakeHid()

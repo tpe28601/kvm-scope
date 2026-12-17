@@ -218,7 +218,7 @@
                 </select>
               </div>
               <div class="tb-field tb-hidden" id="hid-port-field"><label class="tb-field__label" for="hid-port">序列埠</label>
-                <input class="tb-input tb-input--mono" id="hid-port" list="port-dl" placeholder="COM10 或識別碼">
+                <input class="tb-input tb-input--mono" id="hid-port" list="port-dl" placeholder="COM10 或識別碼" title="填 COM 名稱即可；儲存時會記成這條線的識別碼，之後換 USB 孔、COM 號碼變了也認得">
               </div>
               <div class="tb-field tb-hidden" id="hid-baud-field"><label class="tb-field__label" for="hid-baud">鮑率</label>
                 <select class="tb-select" id="hid-baud">
@@ -229,7 +229,7 @@
                   <option value="115200">115200（指標較跟手，要先改過晶片）</option>
                 </select>
               </div>
-              <div class="tb-callout tb-hidden" id="hid-restart"><i data-tb-icon="info"></i><div id="hid-restart-text">設定已儲存，<b>重新啟動服務後生效</b>；換後端會釋放序列埠，不能熱切換。</div></div>
+              <div class="tb-callout tb-hidden" id="hid-restart"><i data-tb-icon="info"></i><div id="hid-restart-text">設定檔和使用中的設定不同；按「儲存設定」會立即套用。</div></div>
               <div class="tb-callout tb-hidden" id="hid-note-callout"><i data-tb-icon="info"></i><div id="hid-note-text"></div></div>
               <div class="tb-row"><button class="tb-btn tb-btn--primary" id="hid-save" type="button"><i data-tb-icon="check"></i>儲存設定</button></div>
               <div class="tb-field__error" id="hid-err" hidden></div>

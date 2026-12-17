@@ -8,6 +8,10 @@ back), which is what both the Web UI and the MCP capture_frame tool serve.
 
 All Media Foundation access goes through core.mf; tests replace that module
 with a fake, so every state machine path here is testable without hardware.
+
+Opened means "keep it open": until close() is called a keeper thread reopens the
+same device after a failure (cable, card or worker died) and, with the capture in
+a child process, also when a live device has sent nothing for STALL_SEC.
 """
 
 from __future__ import annotations
@@ -127,6 +131,12 @@ class VideoManager:
     # 1080p60) makes the driver stack up stream buffers - several GB of process
     # commit per cycle. Give the driver this much quiet time before a re-open.
     TEARDOWN_GRACE_SEC = 1.5
+    KEEPER_TICK_SEC = 0.5
+    RETRY_SEC = (1.0, 2.0, 5.0, 10.0)        # after a failure; the last one repeats
+    # No frames at all is also what a powered-off target looks like, so these
+    # grow: a card that resumes by itself is never disturbed for long.
+    STALL_SEC = (10.0, 20.0, 40.0, 60.0)
+    FPS_SILENT_SEC = 1.5     # measured_fps reads 0 once frames stop for this long
 
     def __init__(self, ring_frames=60, ring_bytes=32 * 1024 * 1024):
         self._cond = threading.Condition(threading.RLock())
@@ -143,6 +153,13 @@ class VideoManager:
         # memdiag alert): shown while closed so the UI can explain it instead
         # of silently re-opening (manual-open model, 2026-12-12).
         self._last_stop = None
+        self._open_lock = threading.Lock()   # one open at a time (user or keeper)
+        self._want = None        # what to keep open: {"args", "link", "name"}; None = closed
+        self._seq = 0            # frame numbers go on across reopens: live viewers stay attached
+        self._reopens = 0
+        self._last_error = ""
+        self._keeper = None
+        self._keeper_wake = threading.Event()
         self.ring_frames = max(1, int(ring_frames))
         self.ring_bytes = max(1024, int(ring_bytes))
 
@@ -156,6 +173,11 @@ class VideoManager:
                 out["last_stop"] = dict(self._last_stop)
             if self._session:
                 out.update(self._session_public())
+            elif self._want:
+                out.update({"state": "reconnecting", "device_name": self._want["name"],
+                            "last_error": self._last_error})
+            out["auto_reconnect"] = self._want is not None
+            out["reopens"] = self._reopens
             return out
 
     def devices(self):
@@ -228,6 +250,89 @@ class VideoManager:
 
     # ------------------------------------------------------------------
     def open(self, index=None, name=None, fourcc="MJPG", width=0, height=0, fps=0, quality=0):
+        args = {"fourcc": fourcc, "width": width, "height": height, "fps": fps,
+                "quality": quality}
+        with self._open_lock:
+            with self._cond:
+                lost = self._session is not None and self._session["state"] == "lost"
+                if lost or self._session is None:
+                    self._want = None    # the operator's choice replaces what we were retrying
+            if lost:
+                self._close_session()
+            out = self._open(index=index, name=name, **args)
+            with self._cond:
+                session = self._session
+                if session is not None and self._want is None:
+                    self._want = {"args": args, "link": session["device_link"],
+                                  "name": session["device_name"]}
+                if self._keeper is None and self._want is not None:
+                    self._keeper = threading.Thread(target=self._keep_open, daemon=True,
+                                                    name="video-keeper")
+                    self._keeper.start()
+            return dict(out, auto_reconnect=True)
+
+    # ------------------------------------------------------------------ keeper
+    def _keep_open(self):
+        attempt, stalls, retry_at = 0, 0, 0.0
+        while True:
+            self._keeper_wake.wait(self.KEEPER_TICK_SEC)
+            self._keeper_wake.clear()
+            with self._cond:
+                want, session = self._want, self._session
+                if want is None:
+                    self._keeper = None      # open() starts a new one
+                    return
+                now = time.monotonic()
+                why = None
+                if session is None or session["state"] == "lost":
+                    if session is not None:
+                        self._last_error = session["last_error"]
+                    why = self._last_error or "擷取中斷"
+                elif session["state"] in ("starting", "running"):
+                    quiet = now - (session["last_mono"] or session["opened_mono"])
+                    if session["frames"] and quiet < self.FPS_SILENT_SEC:
+                        attempt = stalls = 0
+                    limit = self.STALL_SEC[min(stalls, len(self.STALL_SEC) - 1)]
+                    if session.get("worker") and quiet >= limit:
+                        why = f"{int(quiet)} 秒沒有收到畫面"
+                        stalls += 1
+                        retry_at = now
+                if why is None or now < retry_at:
+                    continue
+            with self._open_lock:
+                with self._cond:
+                    if self._want is not want or self._session is not session:
+                        continue             # the operator acted in between
+                    self._last_error = why
+                if session is not None:
+                    self._close_session()
+                try:
+                    self._reopen(want)
+                    with self._cond:
+                        self._reopens += 1
+                except Exception as exc:  # noqa: BLE001 - keep trying, whatever it was
+                    with self._cond:
+                        self._last_error = getattr(exc, "message", None) or str(exc)
+                    with self._cond:
+                        stale = self._want is not want
+                else:
+                    with self._cond:
+                        stale = self._want is not want
+                    if stale:
+                        self._close_session()   # closed while we were reopening
+            retry_at = time.monotonic() + self.RETRY_SEC[min(attempt, len(self.RETRY_SEC) - 1)]
+            attempt += 1
+
+    def _reopen(self, want):
+        """Same card, wherever Windows lists it now: indexes shift on a re-plug."""
+        rows = self.devices()
+        hits = ([r for r in rows if want["link"] and r.get("link") == want["link"]]
+                or [r for r in rows if r["name"] == want["name"]])
+        if not hits:
+            raise ToolError("VIDEO_NO_DEVICE", f"找不到 {want['name']}（可能已拔出）。", 404)
+        self._open(index=hits[0]["index"], **want["args"])
+
+    def _open(self, index=None, name=None, fourcc="MJPG", width=0, height=0, fps=0, quality=0):
         if not mf.available():
             raise ToolError("VIDEO_UNSUPPORTED",
                             f"此電腦無法使用 Media Foundation：{mf.unavailable_reason()}", 503)
@@ -305,6 +410,8 @@ class VideoManager:
             "frames": 0,
             "bytes": 0,
             "stamps": deque(maxlen=120),
+            "opened_mono": time.monotonic(),
+            "last_mono": None,
             "opened_utc_ms": now_ms(),
             "first_frame_utc_ms": None,
             "last_frame_utc_ms": None,
@@ -365,13 +472,22 @@ class VideoManager:
 
     def close(self, reason=None):
         """reason=None is the operator's own close; anything else (e.g. the
-        memdiag alert) is remembered and reported by status() while closed."""
+        memdiag alert) is remembered and reported by status() while closed.
+        Either way it stays closed: the keeper stops too."""
+        with self._cond:
+            wanted, self._want = self._want, None
+            if wanted or self._session:
+                self._last_stop = ({"reason": str(reason), "utc_ms": now_ms()}
+                                   if reason else None)
+            self._last_error = ""
+            self._keeper_wake.set()
+        return self._close_session()
+
+    def _close_session(self):
         with self._cond:
             session = self._session
             if session is None:
                 return {"state": "closed"}
-            self._last_stop = ({"reason": str(reason), "utc_ms": now_ms()}
-                               if reason else None)
             session["stop"].set()
             self._last_close_mono = time.monotonic()
             # closing 讓 frame()/stream 在整個關閉期間快速失敗，不再供舊影格
@@ -447,6 +563,9 @@ class VideoManager:
         with self._cond:
             while True:
                 session = self._session
+                if session is None and self._want:
+                    raise ToolError("VIDEO_DEVICE_LOST",
+                                    f"擷取裝置已中斷，自動重連中：{self._last_error}", 409)
                 if session is None:
                     raise ToolError("VIDEO_NOT_OPEN", "尚未開啟擷取裝置。", 409)
                 if session["state"] == "closing":
@@ -521,7 +640,8 @@ class VideoManager:
                 with self._cond:
                     if session is not self._session:  # closed while we were reading
                         return
-                    session["seq"] += 1
+                    self._seq += 1
+                    session["seq"] = self._seq
                     utc_ms = now_ms()
                     frame = {"seq": session["seq"], "utc_ms": utc_ms, "data": data}
                     session["latest"] = frame
@@ -533,7 +653,8 @@ class VideoManager:
                         session["ring_bytes"] -= len(old["data"])
                     session["frames"] += 1
                     session["bytes"] += len(data)
-                    session["stamps"].append(time.monotonic())
+                    session["last_mono"] = time.monotonic()
+                    session["stamps"].append(session["last_mono"])
                     if session["first_frame_utc_ms"] is None:
                         session["first_frame_utc_ms"] = utc_ms
                     session["last_frame_utc_ms"] = utc_ms
@@ -562,7 +683,7 @@ class VideoManager:
     @staticmethod
     def _measured_fps(session):
         stamps = session["stamps"]
-        if len(stamps) < 2:
+        if len(stamps) < 2 or time.monotonic() - stamps[-1] > VideoManager.FPS_SILENT_SEC:
             return 0.0
         span = stamps[-1] - stamps[0]
         return round((len(stamps) - 1) / span, 2) if span > 0 else 0.0

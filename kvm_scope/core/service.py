@@ -112,9 +112,10 @@ class Service:
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
         # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
-        # it is configured and reachable, FakeHid otherwise. A missing or busy
-        # port must not keep UART capture from starting, so build() falls back
-        # and says why; the note rides along in hid_status.
+        # it is configured (it waits for a missing or busy port by itself),
+        # FakeHid otherwise. An unusable setting must not keep UART capture from
+        # starting, so build() falls back and says why; the note rides along in
+        # hid_status.
         self.hid_config = HidConfig(self.storage.root)
         hid_backend, hid_note = self.hid_config.build()
         self.kvm = KvmManager(self.permissions, self.storage.append_event,
@@ -123,9 +124,9 @@ class Service:
             self.storage.append_event("mcp", "hid.fallback",
                                       {"note": hid_note,
                                        "requested": self.hid_config.requested})
-        # What build() actually opened with. hid.json may hold newer values
-        # that only take effect at the next start; the settings page shows
-        # the gap instead of pretending a save is live.
+        # What build() actually opened with. A hid.json edited by hand only
+        # takes effect at the next start or save; the settings page shows the gap.
+        self._hid_save_lock = threading.Lock()
         self._hid_applied = dict(self.hid_config.requested)
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
@@ -263,20 +264,22 @@ class Service:
             requested, error = dict(self._hid_applied), exc.message
         return {"requested": requested, "applied": dict(self._hid_applied),
                 "effective": {"backend": info.get("backend"), "port": info.get("port"),
-                              "baud": info.get("baud")},
+                              "baud": info.get("baud"), "reason": info.get("reason")},
                 "restart_required": requested != self._hid_applied,
                 "note": self.hid_config.note, "error": error,
                 "backends": list(BACKENDS)}
 
     def hid_config_save(self, backend, port=None, baud=None):
-        result = self.hid_config.save(backend=backend, port=port, baud=baud)
-        cfg = result["config"]
+        with self._hid_save_lock:
+            result = self.hid_config.save(backend=backend, port=port, baud=baud)
+            cfg = result["config"]
+            if cfg != self._hid_applied:
+                self.kvm.swap_backend(lambda: self.hid_config.build()[0])
+                self._hid_applied = dict(self.hid_config.requested)
         self.storage.append_event("mcp", "hid.config",
                                   {"backend": cfg["backend"], "port": cfg["port"],
                                    "baud": cfg["baud"]})
-        # Only a save that actually differs from what the running backend was
-        # opened with is pending a restart; saving the same value again must not
-        # nag "restart to apply" when a restart would change nothing. Same test
+        # Still true when an environment override outranks the file. Same test
         # hid_config_get uses, so GET and POST never disagree.
         result["restart_required"] = cfg != self._hid_applied
         return result

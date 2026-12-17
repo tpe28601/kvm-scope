@@ -403,6 +403,128 @@ class FramePacingTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - t0, 0.1)
 
 
+class HotPlugTests(unittest.TestCase):
+    """拔線、晚插、晶片沒電、鮑率不符：後端都要自己恢復，期間輸入要明確被拒。"""
+
+    class Cable:
+        """opener：插著就給一個新的 EchoPort，拔掉就找不到埠。"""
+
+        def __init__(self, plugged=True, chip_baud=115200):
+            self.plugged, self.chip_baud, self.ports = plugged, chip_baud, []
+
+        def __call__(self, baud):
+            if not self.plugged:
+                raise ToolError("PORT_NOT_FOUND", "找不到埠", 404)
+            port = HotPlugTests.PluggedPort(self, baud)
+            self.ports.append(port)
+            return port
+
+    class PluggedPort(EchoPort):
+        def __init__(self, cable, baud):
+            super().__init__()
+            self.cable, self.baudrate = cable, baud
+
+        def _check(self):
+            if not self.cable.plugged:
+                raise OSError("device disconnected")
+
+        def write(self, data):
+            self._check()
+            if self.baudrate != self.cable.chip_baud:
+                return len(data)        # the chip only sees garbage
+            return super().write(data)
+
+        @property
+        def in_waiting(self):
+            self._check()
+            return len(self._out)
+
+    def setUp(self):
+        for name, value in (("PING_SEC", 0.05), ("RETRY_SEC", 0.02),
+                            ("RESPONSE_TIMEOUT_SEC", 0.03)):
+            patcher = mock.patch.object(ch9329, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def backend(self, cable, baud=115200):
+        backend = Ch9329("COM9", baud=baud, opener=cable)
+        self.addCleanup(backend.close)
+        return backend
+
+    def test_plugged_in_after_start(self):
+        cable = self.Cable(plugged=False)
+        with mock.patch.object(ch9329, "FIRST_PROBE_WAIT_SEC", 0.05):
+            backend = self.backend(cable)
+        self.assertFalse(backend.info()["ready"])
+        self.assertIn("找不到埠", backend.info()["reason"])
+        with self.assertRaises(ToolError) as ctx:
+            backend.send_keyboard(0, [0x04])
+        self.assertEqual(ctx.exception.code, "HID_DISCONNECTED")
+        cable.plugged = True
+        wait_until(lambda: backend.responding, what="晚插也要連上")
+        backend.send_keyboard(0, [0x04])
+
+    def test_unplug_while_idle_is_noticed_and_replug_recovers(self):
+        cable = self.Cable()
+        backend = self.backend(cable)
+        self.assertTrue(backend.responding)
+        cable.plugged = False
+        wait_until(lambda: not backend.connected, what="閒置時也要發現拔線")
+        self.assertTrue(cable.ports[0].closed)
+        with self.assertRaises(ToolError):
+            backend.send_mouse(0, 5, 5)     # 指標也不能默默丟掉
+        cable.plugged = True
+        wait_until(lambda: backend.responding, what="接回後自動恢復")
+        self.assertEqual(cable.ports[-1].requests[1], (CMD_KB, bytes(8)))  # 先全部放開
+        backend.send_keyboard(0, [0x04])
+
+    def test_silent_chip_refuses_input_and_explains(self):
+        cable = self.Cable(chip_baud=1)     # 沒電：哪個鮑率都不回
+        backend = self.backend(cable)
+        wait_until(lambda: backend.responding is False, what="判定沒有回應")
+        self.assertTrue(backend.connected)
+        self.assertFalse(backend.info()["ready"])
+        with self.assertRaises(ToolError) as ctx:
+            backend.send_mouse(0, 5, 5)
+        self.assertEqual(ctx.exception.code, "HID_NO_RESPONSE")
+        cable.chip_baud = 115200            # 測試機上電
+        wait_until(lambda: backend.responding, what="上電後自動恢復")
+
+    def test_finds_a_chip_at_the_other_usual_rate(self):
+        backend = self.backend(self.Cable(chip_baud=9600), baud=115200)
+        wait_until(lambda: backend.responding, what="改用 9600 連上")
+        self.assertEqual(backend.info()["baud"], 9600)
+        self.assertEqual(backend.info()["configured_baud"], 115200)
+
+    def test_one_lost_answer_is_not_an_outage(self):
+        cable = self.Cable()
+        backend = self.backend(cable)
+        port = cable.ports[0]
+        port.answers = False
+        with self.assertRaises(ToolError):
+            backend.send_keyboard(0, [0x04])
+        port.answers = True
+        since = len(port.requests)
+        wait_until(lambda: (CMD_KB, bytes(8)) in port.requests[since:],
+                   what="漏掉回應後要重新全部放開")
+        self.assertEqual(backend.info()["baud"], 115200)
+
+    def test_held_keys_are_forgotten_and_the_session_can_stop(self):
+        cable = self.Cable()
+        manager = kvm.KvmManager(KvmIntegrationTests.FakePerms(), lambda *a: None,
+                                 backend=self.backend(cable))
+        self.addCleanup(manager.close)
+        manager.start("dut-1")
+        manager.input([{"t": "kd", "code": "ShiftLeft"}])
+        cable.plugged = False
+        wait_until(lambda: not manager.backend.connected, what="發現拔線")
+        with self.assertRaises(ToolError):
+            manager.input([{"t": "kd", "code": "KeyA"}])
+        self.assertFalse(manager.status()["held"])
+        self.assertTrue(manager.status()["active"])   # 操作不結束，等接回
+        self.assertFalse(manager.stop()["active"])
+
+
 class KvmIntegrationTests(unittest.TestCase):
     """KvmManager driven by the real backend: the whole path, no hardware."""
 

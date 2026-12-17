@@ -498,17 +498,22 @@ function vidIndex() {
   return Number.isNaN(n) ? null : n;
 }
 function vidButtons(state) {
-  const live = state && state !== "closed" && state !== "lost";
+  const live = state && state !== "closed" && (state !== "lost" || (vidLast && vidLast.auto_reconnect));
   $("vid-open").classList.toggle("tb-hidden", !!live);
   $("vid-close").classList.toggle("tb-hidden", !state || state === "closed");
 }
+const vidReconnecting = (st) => st.state === "reconnecting" || (st.state === "lost" && !!st.auto_reconnect);
+const vidSilent = (st) => st.state === "running" && !!st.last_frame_utc_ms && Date.now() - st.last_frame_utc_ms > 2000;
 function vidShowStatus(st) {
   vidLast = st;
   const f = st.format || {};
   const dot = $("vid-chip-dot"), text = $("vid-chip-text");
   const chip = $("vid-chip");
   const full = [];
-  if (st.state === "running") {
+  if (vidSilent(st)) {
+    dot.className = "tb-dot tb-dot--warn"; text.textContent = "沒有新畫面";
+    full.push("擷取卡開著，但沒有送來新畫面：測試機可能關機、睡眠或正在重開。恢復後會自動接上。");
+  } else if (st.state === "running") {
     dot.className = "tb-dot tb-dot--ok";
     const p = f.height ? `${f.height}p` : "開啟中";
     text.replaceChildren(document.createTextNode(p),
@@ -516,6 +521,8 @@ function vidShowStatus(st) {
     full.push(`${st.device_name}`, `${f.fourcc} ${f.width}×${f.height} @ ${Math.round((f.fps || 0) * 100) / 100}`, `實際 ${st.measured_fps} fps`);
     if (f.jpeg) full.push(`這台電腦壓 JPEG，品質 ${f.quality}`);
     if (st.encoder && st.encoder.encode_ms) full.push(`每張壓縮 ${st.encoder.encode_ms} ms`);
+  } else if (vidReconnecting(st)) {
+    dot.className = "tb-dot tb-dot--busy"; text.textContent = "重連中…";
   } else if (st.state === "lost") {
     dot.className = "tb-dot tb-dot--danger"; text.textContent = "訊號中斷";
   } else if (st.state === "closed") {
@@ -528,7 +535,7 @@ function vidShowStatus(st) {
   chip.title = full.join("\n");
   // 設定 › 擷取卡
   const kv = $("vid-kv");
-  const rows = [["狀態", { running: "開啟中", closed: "關閉", lost: "訊號中斷", opening: "開啟中…", closing: "關閉中…" }[st.state] || st.state]];
+  const rows = [["狀態", { running: "開啟中", closed: "關閉", lost: "訊號中斷", reconnecting: "重連中…", opening: "開啟中…", closing: "關閉中…" }[st.state] || st.state]];
   if (st.device_name) rows.push(["裝置", st.device_name]);
   if (st.state === "running") {
     rows.push(["影像格式", `${f.fourcc} · ${f.width}×${f.height} · ${Math.round((f.fps || 0) * 100) / 100} fps`]);
@@ -819,6 +826,7 @@ function vidPainter(p) {
       bmp.close();
       p.drawn++;
       p.badRun = 0;                                 // 畫得出來，之前的小錯不算
+      p.sentMs = shot.sent;
       p.ageMs = shot.sent ? Date.now() - shot.sent : null;
       frame();
     }).catch(() => frame());                        // 解不了的影格丟掉，不要停
@@ -830,7 +838,8 @@ function vidPlayerStart() {
   if (vidPlayer) return true;
   if (!vidCanStream()) return false;
   const p = { abort: new AbortController(), stopped: false, buf: new Uint8Array(0), part: null,
-              latest: null, drawn: 0, badRun: 0, resyncs: 0, ageMs: null,
+              latest: null, drawn: 0, badRun: 0, resyncs: 0, ageMs: null, sentMs: null,
+              seenDrawn: 0, stuck: 0,
               statDrawn: 0, statAt: performance.now() };
   vidPlayer = p;
   if (vidImgStream) { $("vid-img").removeAttribute("src"); vidImgStream = false; }
@@ -840,6 +849,26 @@ function vidPlayerStart() {
   vidPainter(p);
   return true;
 }
+
+/* 擷取端一直有新畫面，這一頁卻沒跟上（沒畫新的，或畫的是積在連線裡的舊畫面）：
+   換一條新連線，從最新一張開始。頁面被凍結、電腦剛喚醒、解碼卡住都會走到這裡。
+   畫布留著最後一張，重接時不會閃黑。 */
+const VID_STUCK_TICKS = 3, VID_LATE_MS = 1500;
+function vidRestartPlayer() {
+  if (!vidPlayer) return;
+  vidPlayerStop();
+  vidPlayerStart();
+}
+function vidCheckStuck(st) {
+  const p = vidPlayer;
+  if (!p) return;
+  const moved = p.drawn !== p.seenDrawn;
+  p.seenDrawn = p.drawn;
+  if (document.hidden || vidSilent(st)) { p.stuck = 0; return; }
+  p.stuck = !moved || (p.ageMs !== null && p.ageMs > VID_LATE_MS) ? p.stuck + 1 : 0;
+  if (p.stuck >= VID_STUCK_TICKS) vidRestartPlayer();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) vidRestartPlayer(); });
 
 /* 延遲報成數字：這是「影格到瀏覽器」加「瀏覽器自己畫出來」的時間，
    擷取卡本身從 HDMI 進到 USB 出的延遲不在裡面（那一段量不到）。 */
@@ -851,7 +880,10 @@ function vidShowDelay() {
   const fps = span > 0 ? Math.round((p.drawn - p.statDrawn) * 10000 / span) / 10 : null;
   p.statDrawn = p.drawn; p.statAt = now;
   const age = p.ageMs === null ? "—" : Math.round(p.ageMs);
-  $("vid-delay-text").textContent = `延遲 ${age} ms · 顯示 ${fps === null ? "—" : fps.toFixed(1)} fps`;
+  // 這一秒一張都沒畫：「延遲」是上一張當時的數字，不能拿來當現況，改報畫面停了多久。
+  $("vid-delay-text").textContent = !fps && p.sentMs
+    ? `畫面停在 ${Math.max(1, Math.round((Date.now() - p.sentMs) / 1000))} 秒前`
+    : `延遲 ${age} ms · 顯示 ${fps === null ? "—" : fps.toFixed(1)} fps`;
   chip.classList.remove("tb-hidden");
 }
 
@@ -862,6 +894,7 @@ async function vidTick() {
   vidShowStatus(st);
   vidButtons(st.state);
   if (curPage !== "bench") return;
+  kvmRefresh();
   const img = $("vid-img");
   const showEmpty = (title, hint) => {
     vidPlayerStop();
@@ -872,6 +905,7 @@ async function vidTick() {
   if (st.state !== "running") {
     if (st.available === false) showEmpty("看不到擷取畫面", "這台電腦無法使用 Media Foundation。");
     else if (st.state === "closed") showEmpty("畫面未開啟", st.last_stop ? `${st.last_stop.reason}。確認後按「開啟畫面」。` : "按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。");
+    else if (vidReconnecting(st)) showEmpty("畫面中斷，自動重連中…", `${st.last_error || ""} 接回訊號源或擷取卡後會自己恢復；不想等就按「關閉」。`);
     else if (st.state === "lost") showEmpty("訊號中斷", `${st.last_error || ""} 接回訊號源或擷取卡後，按「開啟畫面」。`);
     else if (st.state === "closing") showEmpty("關閉中…", "");
     else showEmpty("等待畫面…", "已開啟，等第一張畫面（HDMI 可能沒有訊號源）。");
@@ -889,6 +923,7 @@ async function vidTick() {
       vidShowSurface("img");
       if (!vidImgStream) { img.src = "/api/video/stream"; vidImgStream = true; }
     }
+    vidCheckStuck(st);
   } else {
     vidPlayerStop();
     vidShowSurface("img");
@@ -1011,6 +1046,8 @@ var kvmRcptTimer = null;
 var kvmRcptSeq = 0;
 var kvmRcptRows = [];
 var kvmLocked = false;
+var kvmAway = false;   // 鍵鼠模組暫時不在：輸入直接丟掉，不排隊補送
+var kvmErr = "";       // 上一次操作為什麼結束
 var kvmSynthMods = new Set();
 var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
 
@@ -1021,16 +1058,26 @@ async function kvmRefresh() {
     // usb_connected false with a real backend means the chip answers us but the
     // target has not enumerated it yet (usually the SUT is off), so keys go nowhere.
     const chip = st.hid.chip;
-    const ready = !fake && !(chip && chip.usb_connected === false);
+    const away = !fake && st.hid.ready === false;   // 拔線或晶片沒回應，服務會自己重連
+    const ready = !fake && !away && !(chip && chip.usb_connected === false);
     $("kvm-backend").classList.toggle("tb-hidden", !fake);
-    $("mod-hid").textContent = fake ? "模擬" : ready ? "已連接" : "待列舉";
+    $("mod-hid").textContent = fake ? "模擬" : away ? "未連上" : ready ? "已連接" : "待列舉";
     $("mod-hid").className = "tb-badge " + (ready ? "tb-badge--ok" : "tb-badge--warn");
     $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）"
+      : away ? st.hid.reason
       : chip && chip.usb_connected === false ? "CH9329 有連上電腦，但測試機尚未列舉（測試機可能關機），按鍵不會生效"
       : `介面：${st.hid.backend}${chip && chip.version ? ` ${chip.version}` : ""}`;
     const note = $("kvm-note");
     if (st.active && !kvmActive) { note.textContent = `${st.dut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
-    else if (!kvmActive) note.classList.add("tb-hidden");
+    else if (kvmActive) {
+      kvmAway = away;
+      const why = away ? `鍵鼠送不出去：${st.hid.reason}（恢復後可以直接繼續操作）`
+        : fake ? "目前是模擬裝置，按鍵不會送到測試機。到 設定 › 鍵盤滑鼠 選 CH9329。"
+        : chip && chip.usb_connected === false ? "鍵鼠模組沒有被測試機認到：測試機可能關機，或模組的 USB 沒插在測試機上。" : "";
+      note.textContent = why;
+      note.classList.toggle("tb-hidden", !why);
+    } else if (kvmErr) { note.textContent = kvmErr; note.classList.remove("tb-hidden"); }
+    else note.classList.add("tb-hidden");
   } catch { /* 下次再試 */ }
 }
 function kvmSetUi(active) {
@@ -1047,7 +1094,9 @@ async function kvmStart() {
   if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › 測試機 改成「可操作」`, "warn", 5000); return; }
   try { await post("/api/kvm/start", { dut_id: d.dut_id }); } catch (err) { fail(err); return; }
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
+  kvmAway = false; kvmErr = "";
   kvmSetUi(true);
+  kvmRefresh();
   kvmRcptPoll();
   if (!kvmRcptTimer) kvmRcptTimer = setInterval(kvmRcptPoll, 500);
   kvmLockKeyboard();
@@ -1073,7 +1122,7 @@ tbMenu("#kvm-keys", [
 ], { onSelect: (it) => kvmPush({ t: "sp", name: it.name }) });
 
 function kvmPush(ev) {
-  if (!kvmActive) return;
+  if (!kvmActive || kvmAway) return;
   const tail = kvmQueue[kvmQueue.length - 1];
   if (ev.t === "mm" && kvmQueue.length && tail.t === "mm") kvmQueue[kvmQueue.length - 1] = ev;
   else if (ev.t === "mr" && kvmQueue.length && tail.t === "mr") { tail.dx += ev.dx; tail.dy += ev.dy; }
@@ -1089,10 +1138,16 @@ async function kvmFlush() {
   } catch (err) {
     kvmSending = false;
     const msg = err.message;
+    if (/^HID_(DISCONNECTED|NO_RESPONSE|QUEUE_FULL)/.test(msg)) {
+      // 模組暫時不在：不結束操作，kvmRefresh 每秒看它回來了沒
+      kvmAway = true; kvmQueue = []; kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
+      kvmStopHb();
+      kvmRefresh();
+      return;
+    }
+    kvmErr = msg.startsWith("KVM_NOT_ACTIVE") ? "操作已在服務端結束（權限被收回、服務重開，或其他分頁結束了操作）。" : "操作已結束：" + msg;
     await kvmStop("error");
-    const note = $("kvm-note");
-    note.textContent = msg.startsWith("KVM_NOT_ACTIVE") ? "操作已在服務端結束（權限被收回、服務重開，或其他分頁結束了操作）。" : "操作已結束：" + msg;
-    note.classList.remove("tb-hidden");
+    kvmRefresh();
     return;
   }
   kvmSending = false;
@@ -1169,8 +1224,9 @@ var kvmMoveRaf = 0, kvmMoveLast = null;
  * 1 影格像素，所以位移直接用影格座標換算。游標位置沒有回讀：漂移了就按
  * 「回原點」把游標推到左上角重新對準（One-KVM 同款的相對模式代價）。 */
 var kvmRelMode = false, kvmRelLast = null, kvmRelPos = null;
+var kvmRelRem = { x: 0, y: 0 };   // 不足 1 單位的位移留給下一次，不然慢慢移會越差越多
 function kvmRelFrameSize() {
-  const node = $("vid-img");
+  const node = $("vid-canvas").classList.contains("tb-hidden") ? $("vid-img") : $("vid-canvas");
   const r = node.getBoundingClientRect();
   const [nw, nh] = vidNaturalSize(node);
   return [nw || r.width || 1920, nh || r.height || 1080];
@@ -1236,7 +1292,9 @@ $("kvm-recenter").addEventListener("click", async () => {
     kvmPush({ t: "mr", dx: 60, dy: 60 });          // 退讓讓游標現身；分兩拍是必須的：相連 mr 會被佇列相加
     await kvmQueueIdle(); await kvmSleep(380);
     const bb = await kvmCursorDiff(before, await kvmFrameBlob());
-    if (!bb) { kvmRelPos = { x: 60, y: 60 }; toast("已對準左上角"); }
+    // 兩張都一樣＝沒看到游標；差太大一塊＝畫面自己在變。兩種都不知道游標在哪，不能當成對準。
+    if (!bb) toast("沒有對準：畫面上找不到游標。確認測試機在 BIOS Setup 且鍵鼠有連上，再按一次。", "warn", 6000);
+    else if (bb.x2 - bb.x1 > 200 || bb.y2 - bb.y1 > 200) toast("沒有對準：畫面正在變動，等它停下來再按一次。", "warn", 6000);
     else {
       const tip = { x: Math.max(0, bb.x2 - 26), y: Math.max(0, bb.y2 - 30) };  // blob 右下角是游標現況，尖端減 icon 尺寸
       kvmRelPos = tip;
@@ -1255,7 +1313,10 @@ function kvmRelUnits(node, a, b) {
   const [nw0, nh0] = vidNaturalSize(node);
   const r = node.getBoundingClientRect();
   const nw = nw0 || r.width, nh = nh0 || r.height;
-  return { dx: Math.round((b.x - a.x) * nw / 4095), dy: Math.round((b.y - a.y) * nh / 4095) };
+  const x = (b.x - a.x) * nw / 4095 + kvmRelRem.x, y = (b.y - a.y) * nh / 4095 + kvmRelRem.y;
+  const dx = Math.trunc(x), dy = Math.trunc(y);
+  kvmRelRem = { x: x - dx, y: y - dy };
+  return { dx, dy };
 }
 for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousemove", (e) => {
@@ -1839,7 +1900,7 @@ $("port-refresh").addEventListener("click", refreshPorts);
 
 /* =====================================================================
  * HID 後端設定（K2）：fake／CH9329、USB-TTL 埠與晶片鮑率。
- * 儲存只寫 hid.json，重新啟動服務才生效（換後端會動到實體埠）。
+ * 儲存立即生效：服務會結束進行中的操作、關舊埠、開新後端。
  * ===================================================================== */
 const HID_LABEL = { fake: "模擬裝置", ch9329: "CH9329" };
 async function refreshHid() {
@@ -1859,7 +1920,8 @@ function hidRender(cfg) {
   $("hid-baud").value = String(want.baud || 9600);
   hidToggleFields();
   const rows = [["使用中", hidDesc(cfg.effective || {})]];
-  if (cfg.restart_required) rows.push(["已儲存（待重啟生效）", hidDesc(want)]);
+  if (cfg.effective && cfg.effective.reason) rows.push(["狀態", cfg.effective.reason]);
+  if (cfg.restart_required) rows.push(["設定檔", hidDesc(want)]);
   $("hid-kv").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", k), el("dd", "", v)]));
   $("hid-restart").classList.toggle("tb-hidden", !cfg.restart_required);
   const note = cfg.error || cfg.note || "";
@@ -1885,7 +1947,8 @@ $("hid-save").addEventListener("click", async () => {
   try {
     const r = await post("/api/hid/config", body);
     await refreshHid();
-    toast(r.restart_required ? "已儲存，重新啟動服務後生效" : "已儲存", "ok", 5000);
+    kvmRefresh();
+    toast(r.restart_required ? "已儲存，但環境變數指定了別的設定" : "已儲存並套用", "ok", 5000);
   } catch (e) { err.textContent = e.message; err.hidden = false; }
 });
 

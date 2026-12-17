@@ -118,9 +118,18 @@ class EnvironmentOverrideTests(ConfigBase):
 
 
 class SaveTests(ConfigBase):
-    def test_save_persists_and_asks_for_a_restart(self):
+    def test_a_com_name_is_stored_as_the_adapter_identity(self):
+        rows = [{"device": "COM5", "key": "vid:0403-pid:6001-sn:A1"},
+                {"device": "COM6", "key": "vid:1a86-pid:7523-loc:1-3"}]
+        with mock.patch.object(hidconfig, "list_ports_info", lambda: rows):
+            out = self.cfg().save(backend="ch9329", port="com5", baud=9600)
+            self.assertEqual(out["config"]["port"], "vid:0403-pid:6001-sn:A1")
+            # no serial number: the key follows the USB socket, keep the name
+            out = self.cfg().save(backend="ch9329", port="COM6", baud=9600)
+            self.assertEqual(out["config"]["port"], "COM6")
+
+    def test_save_persists(self):
         out = self.cfg().save(backend="ch9329", port="COM8", baud=9600)
-        self.assertTrue(out["restart_required"])
         self.assertEqual(out["config"]["port"], "COM8")
         self.assertIn('"ch9329"', (self.root / "hid.json").read_text(encoding="utf-8"))
 

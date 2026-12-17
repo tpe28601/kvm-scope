@@ -523,6 +523,89 @@ class OpenCloseFrameTests(ManagerCase):
         self.assertEqual(stream.shutdown_calls, 1)
 
 
+class KeepOpenTests(ManagerCase):
+    """「開著」就要一直開著：斷了自己接回來，只有按關閉才停（2026-12-17 使用者回報）。"""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("KEEPER_TICK_SEC", 0.02), ("RETRY_SEC", (0.02,)),
+                            ("STALL_SEC", (0.3,))):
+            p = mock.patch.object(video.VideoManager, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.mgr = video.VideoManager()
+        self.addCleanup(self.mgr.close)
+
+    def dies_once(self, index, fmt):
+        return FakeStream(fmt, frames_payload(6), fail_after=None if self.fake.streams else 4)
+
+    def test_lost_capture_comes_back_and_numbers_go_on(self):
+        self.fake.stream_factory = self.dies_once
+        self.mgr.open(index=0)
+        self.assertTrue(self.wait_for(lambda: self.mgr.status()["reopens"] == 1))
+        self.assertTrue(self.wait_for(lambda: self.mgr.status()["state"] == "running"))
+        self.assertTrue(self.fake.streams[0].closed)
+        out = self.mgr.wait_frame(after_seq=1, timeout=2.0)   # 舊觀眾手上的編號仍然有效
+        self.assertGreater(out[0]["seq"], 1)
+
+    def test_replugged_card_is_found_at_its_new_index(self):
+        self.fake.stream_factory = self.dies_once
+        rows = [dict(d) for d in DEVICES]
+        with mock.patch.object(self.fake, "list_capture_devices", lambda: [dict(r) for r in rows]):
+            self.mgr.open(index=0)
+            rows[:] = []                                       # 拔掉
+            self.assertTrue(self.wait_for(lambda: self.mgr.status()["state"] == "reconnecting"))
+            with self.assertRaises(ToolError) as ctx:
+                self.mgr.frame()
+            self.assertEqual(ctx.exception.code, "VIDEO_DEVICE_LOST")
+            rows[:] = [dict(DEVICES[1], index=0), dict(DEVICES[0], index=1)]
+            with mock.patch.object(self.fake, "list_native_formats",
+                                   lambda index: [dict(t) for t in FORMATS_0]):
+                self.assertTrue(self.wait_for(lambda: self.mgr.status()["state"] == "running"))
+            self.assertEqual(self.mgr.status()["device_index"], 1)
+
+    def test_close_ends_the_retrying(self):
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, fail_after=0)
+        self.mgr.open(index=0)
+        self.assertTrue(self.wait_for(lambda: len(self.fake.open_calls) >= 3))
+        self.mgr.close()
+        self.assertEqual(self.mgr.status()["state"], "closed")
+        self.assertTrue(self.wait_for(lambda: self.mgr._keeper is None))
+        opened = len(self.fake.open_calls)
+        time.sleep(0.2)
+        self.assertEqual(len(self.fake.open_calls), opened)
+
+    def test_memory_guard_close_is_final_too(self):
+        self.mgr.open(index=0)
+        self.mgr.close(reason="記憶體保護")
+        time.sleep(0.2)
+        self.assertEqual(self.mgr.status()["state"], "closed")
+        self.assertEqual(self.mgr.status()["last_stop"]["reason"], "記憶體保護")
+
+    def test_silent_device_is_reopened_only_with_a_worker(self):
+        self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(6))
+        self.mgr.open(index=0)
+        time.sleep(0.6)
+        self.assertEqual(len(self.fake.open_calls), 1)         # 同行程：不碰驅動
+        self.mgr.close()
+        with mock.patch.object(video, "use_worker", lambda: True), \
+                mock.patch.object(video.video_worker, "open_capture",
+                                  lambda index, **kw: self.fake.open_capture(
+                                      index, picker=lambda native: native[3])):
+            self.mgr.open(index=0)
+            self.assertTrue(self.wait_for(lambda: self.mgr.status()["reopens"] >= 1))
+            self.mgr.close()
+
+    def test_measured_fps_drops_to_zero_when_frames_stop(self):
+        with mock.patch.object(video.VideoManager, "FPS_SILENT_SEC", 0.3):
+            self.mgr.open(index=0)
+            for _ in range(12):
+                self.fake.streams[0].push(b"\xff\xd8abc")
+                time.sleep(0.03)
+            self.assertGreater(self.mgr.status()["measured_fps"], 0)
+            self.assertTrue(self.wait_for(lambda: self.mgr.status()["measured_fps"] == 0))
+
+
 class WorkerModeTests(ManagerCase):
     """V2：串流走子程序時，VideoManager 用 video_worker 開、關時先結束子程序。"""
 
@@ -677,6 +760,9 @@ class RouteCase(unittest.TestCase):
 
         def wait_frame(self, after_seq=0, timeout=1.0):
             if self.state["state"] != "running" or after_seq >= 7:
+                # Really wait, like the manager does: returning at once made each
+                # stream left open by a test spin a core and starve later tests.
+                time.sleep(min(timeout, 0.1))
                 return None
             return self.frame(0)
 

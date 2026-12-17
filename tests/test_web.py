@@ -371,19 +371,23 @@ class HidConfigApiTests(WebCase):
         self.assertFalse(res["restart_required"])
         self.assertIn("ch9329", res["backends"])
 
-    def test_post_persists_and_requires_restart(self):
+    def test_post_persists_and_applies_at_once(self):
         status, body = self.request("POST", "/api/hid/config",
                                     {"backend": "ch9329", "port": "COM9", "baud": 115200})
         self.assertEqual(status, 200)
-        self.assertTrue(body["result"]["restart_required"])
+        self.assertFalse(body["result"]["restart_required"])
         self.assertEqual(self.saved_config(),
                          {"backend": "ch9329", "port": "COM9", "baud": 115200})
-        # The running backend is untouched until restart: still fake, now diverging.
+        # 2026-12-17: the operator saved COM5, pressed "start" and typed into the
+        # fake backend for ten minutes. The save has to swap the live backend,
+        # and an absent port must read as "not connected", never as fake.
         _, body = self.request("GET", "/api/hid/config")
         res = body["result"]
-        self.assertEqual(res["effective"]["backend"], "fake")
-        self.assertEqual(res["requested"]["backend"], "ch9329")
-        self.assertTrue(res["restart_required"])
+        self.assertEqual(res["effective"]["backend"], "ch9329")
+        self.assertFalse(res["restart_required"])
+        _, body = self.request("GET", "/api/kvm/status")
+        self.assertFalse(body["result"]["hid"]["ready"])
+        self.assertTrue(body["result"]["hid"]["reason"])
 
     def test_post_rejects_bad_values(self):
         status, body = self.request("POST", "/api/hid/config", {"backend": "vnc"})

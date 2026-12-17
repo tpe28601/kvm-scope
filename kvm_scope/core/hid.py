@@ -198,6 +198,10 @@ class FakeHid:
         pass
 
 
+# Backend errors that mean the port or chip is away; it may come back by itself.
+OFFLINE_CODES = ("HID_DISCONNECTED", "HID_NO_RESPONSE")
+
+
 # --------------------------------------------------------------------------- state
 
 class HidState:
@@ -209,6 +213,7 @@ class HidState:
         self.mods = 0
         self.keys = []      # usage codes, press order
         self.buttons = 0
+        self._rel_bits = 0  # buttons that went down on a relative report
         self.x = ABS_MAX // 2
         self.y = ABS_MAX // 2
 
@@ -216,8 +221,18 @@ class HidState:
         with self._lock:
             return bool(self.mods or self.keys or self.buttons)
 
+    def _send(self, report, *args):
+        try:
+            report(*args)
+        except ToolError as exc:
+            if exc.code in OFFLINE_CODES:
+                # The backend zeroes every report when the module answers again,
+                # so what we thought was held will not be.
+                self.forget()
+            raise
+
     def _kbd(self):
-        self.backend.send_keyboard(self.mods, self.keys)
+        self._send(self.backend.send_keyboard, self.mods, self.keys)
 
     def key_down(self, code):
         with self._lock:
@@ -257,7 +272,7 @@ class HidState:
             if (x, y) == (self.x, self.y):
                 return False
             self.x, self.y = x, y
-            self.backend.send_mouse(self.buttons, x, y)
+            self._send(self.backend.send_mouse, self.buttons, x, y)
             return True
 
     def mouse_nudge(self, dx, dy):
@@ -272,7 +287,7 @@ class HidState:
             while dx or dy:
                 step_x = max(-127, min(127, dx))
                 step_y = max(-127, min(127, dy))
-                self.backend.send_mouse_rel(self.buttons, step_x, step_y)
+                self._send(self.backend.send_mouse_rel, self.buttons, step_x, step_y)
                 dx -= step_x
                 dy -= step_y
             return True
@@ -286,12 +301,20 @@ class HidState:
             if new == self.buttons:
                 return False
             self.buttons = new
+            # A button is let go on the kind of report that pressed it: the
+            # target tracks the two as separate mice, so switching modes while
+            # holding would leave it down on the other one.
+            if down:
+                self._rel_bits = (self._rel_bits | bit) if rel else (self._rel_bits & ~bit)
+            else:
+                rel = bool(self._rel_bits & bit)
+                self._rel_bits &= ~bit
             # BIOS Setup 不收絕對報告：相對模式下按鍵必須掛在 0x05 上，
             # 否則按下／放開對 BIOS 來說從未發生過。
             if rel:
-                self.backend.send_mouse_rel(self.buttons, 0, 0)
+                self._send(self.backend.send_mouse_rel, self.buttons, 0, 0)
             else:
-                self.backend.send_mouse(self.buttons, self.x, self.y)
+                self._send(self.backend.send_mouse, self.buttons, self.x, self.y)
             return True
 
     def wheel(self, steps, rel=False):
@@ -300,23 +323,35 @@ class HidState:
             return False
         with self._lock:
             if rel:
-                self.backend.send_mouse_rel(self.buttons, 0, 0, steps & 0xFF)
+                self._send(self.backend.send_mouse_rel, self.buttons, 0, 0, steps & 0xFF)
             else:
-                self.backend.send_mouse(self.buttons, self.x, self.y, steps & 0xFF)
+                self._send(self.backend.send_mouse, self.buttons, self.x, self.y, steps & 0xFF)
             return True
 
     def release_all(self):
+        """Let go of everything. Never raises: stopping a session has to work
+        while the module is unplugged, and the backend zeroes all reports by
+        itself when it comes back."""
         with self._lock:
-            changed = False
+            sends = []
             if self.mods or self.keys:
-                self.mods, self.keys = 0, []
-                self._kbd()
-                changed = True
-            if self.buttons:
-                self.buttons = 0
-                self.backend.send_mouse(0, self.x, self.y)
-                changed = True
-            return changed
+                sends.append(lambda: self._send(self.backend.send_keyboard, 0, []))
+            if self.buttons & self._rel_bits:
+                sends.append(lambda: self._send(self.backend.send_mouse_rel, 0, 0, 0))
+            if self.buttons & ~self._rel_bits:
+                sends.append(lambda: self._send(self.backend.send_mouse, 0, self.x, self.y))
+            self.forget()
+            for send in sends:
+                try:
+                    send()
+                except ToolError:
+                    pass  # counted and reported by the backend
+            return bool(sends)
+
+    def forget(self):
+        """Drop the held state without sending (the target was already reset)."""
+        with self._lock:
+            self.mods, self.keys, self.buttons, self._rel_bits = 0, [], 0, 0
 
     def tap_combo(self, codes, hold_ms=60):
         """Press codes in order, hold, release in reverse (Ctrl+Alt+Del)."""
