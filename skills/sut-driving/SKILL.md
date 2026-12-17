@@ -1,0 +1,74 @@
+---
+name: sut-driving
+description: 用 KVM-Scope 的 MCP 工具操作 BIOS 測試機（SUT）：讀截圖、注入鍵鼠、動作後驗證、BIOS Setup 導航與建圖。要「操作 SUT、進 Setup、改 BIOS 設定、看 POST、讀畫面、掃菜單」時使用。
+---
+
+# SUT 駕駛手冊（KVM-Scope）
+
+AI 操作實體測試機的標準流程。原語在 MCP 工具（`capture_frame`、`hid_key`、`hid_type`、`hid_mouse`、`wait_for_log`、`get_ui_map`、`save_observation`…），這裡管「怎麼開這台車」。
+
+## 0. 開工檢查（每次）
+
+1. `get_dut`：拓撲與權限。`effective_permission` 不含 `console_hid` → 停，請操作者授權（授權只能由人給）。
+2. `hid_status`：後端、`errors`、`last_error`。errors 非 0 先處理再動。
+3. 人機互斥：`_ensure_free()` 會擋「注入到別人正在操作的另一台 SUT」；同一台人机共存時，**人類按住 modifier 期間不要打字**（報告是疊加值，會變組合鍵）。
+4. 影格沒開 → `open_video_device`（该机參數看 device profile，見 §8）。
+
+## 1. 核心迴圈：observe → act → verify
+
+```
+capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame 驗證
+                                        ↑ 有串口/AMT 時改 wait_for_log
+```
+
+- **一動一驗證**。連續注入不看結果是事故主要來源。
+- 等待分級：Setup 菜單切換 150～500 ms；選單弹出另算；POST 是幾十秒級，別用截圖硬等。
+- 驗證失敗：原路退一個地標重試一次；再失敗就**停下來回報**，不要盲試。
+
+## 2. 座標換算（只在真的要點滑鼠時）
+
+- `hid_mouse` 是絕對座標 **0..4095**（CH9329 絕對模式原生）。
+- 像素→指令：`x_cmd = pixel_x * 4095 / frame_width`（`frame_width` 取 `capture_frame` 的寬）。
+- **BIOS Setup 一律鍵盤優先**——高亮項就是游標；滑鼠留給 OS／桌面場景。
+
+## 3. 鍵盤優先
+
+- Setup 導航：`←→` 切 tab、`↑↓` 移選項、`Enter` 開子頁/清單、`Esc` 退回、`F10` 儲存離開（只在被要求時）、`+/-` 改值。
+- 列舉值清單：`Enter` 開 → 截圖記值 → **`Esc` 關**（不選）。建圖模式全程唯讀。
+- `hid_type`：US 鍵盤 ASCII；不支援中文、剪貼簿、任意 Unicode。中文環境先請人把輸入法切英文。
+- 按鍵節律：一個鍵、一次截圖。不要靠連發模擬「按住」——CH9329 每條報告都是獨立的。
+
+## 4. 節拍與速率
+
+- 晶片吞吐上限 ≈ **400 條/秒**（寫入端有 2.5 ms 節拍保護）；人手操作碰不到，但腳本洪水會被 newest-wins 槽丟掉——「丟了」不是錯，是設計。
+- 真正的節律是 **UI 反應時間**，不是線路速度：見 §1 的等待分級。
+
+## 5. 黑畫面／無訊號判讀
+
+| 現象 | 判斷 | 下一步 |
+|---|---|---|
+| `capture_frame` 逾時、frames=0 | SUT 重啟中／睡眠／線鬆 | 等 30～60 s 再抓；仍無訊號 → console/log 判斷，別猛按鍵 |
+| 有訊號但全黑 | 螢幕休眠／S3 | 一條 `Esc` 或移動一條再抓 |
+| 影格裝置沒開 | daemon 重啟過／別人關了 | `open_video_device` 重開（參數見 §8） |
+| 訊號斷斷續續 | HDMI 線／轉接頭 | 回報操作者檢查接線，這是物理問題 |
+
+## 6. 建圖與照圖走
+
+**第一次（每個韌體版本一次，約 2～5 分鐘）**：
+1. 進 Setup 後先在 Main 頁讀 BIOS 版本字串。
+2. `get_ui_map(platform=..., bios_version=...)`；無圖才掃：tab 用 `←→`、項用 `↑↓`，**按 `↓` 後畫面沒動＝到底**；逐項截圖記「名稱、現值、（唯讀打開的）可選值、按鍵路徑」。
+3. 寫回記憶層：`save_observation(kind="ui", ...)`。
+
+**之後**：查圖拿路徑 → 按鍵過去 → 落點驗證（高亮＝目標項，外加 2～3 個地標抽查）→ 才動作。落點驗證過不了＝圖過期，退地標重定位或局部重掃並更新。
+
+## 7. 安全邊界（硬規定）
+
+- 掃描／建圖**永不**按 Enter 確認或 Save；離開用 Discard／`Esc`。
+- 改設定三步：截圖記「前值」→ 動作 → 截圖記「後值」，兩張都是 evidence。
+- `F10`／Save & Exit 只在任務明確要求時按。
+- 電源：有 `power` 工具前不要假裝能重開機；有之後，**發脈衝 ≠ 已開機**，用 `wait_for_log` 或訊號回復證明。
+- 結束必收工：`kvm_release`＋`kvm_stop`（斷線 3 秒自動釋放是最後一道，不是常規）。
+
+## 8. 機型專屬知識在記憶層
+
+每台機的 `open_video_device` 參數（index／format）、Setup 進入鍵（F2／Del／F1）、特殊癖好 → device profile／observation。**動任何機之前先 `search_memory`**，別把上台的參數硬套。

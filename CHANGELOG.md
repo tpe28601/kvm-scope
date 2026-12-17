@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-### 更名為 KVM Scope（2026-12-18）
+### K2 CH9329 自我迴圈驗證＋駕駛手冊（2026-12-17）
+
+- CH9329 無測試機的 1:1 驗證（把 USB 裝置線插回 KVM 主機，鍵鼠直接打本機）：**絕對座標 0..4095 → 3440×1440 桌面逐點零誤差**、四角頂到邊（教訓：測邊界要用真 0/4095，留 60 的邊距在寬螢幕上是 50 px 的「假沒到角」）；鍵盤小寫 26／數字 10／符號 21（靠 Shift）／Shift 大寫組合／Enter／Backspace 全部正確、無錯位無遺漏。全程 115200＋2.5 ms 節拍約 320 條報告 **0 錯誤**。「CH9329→電腦」這條路自此有實測背書，接上測試機後只剩「目標機 BIOS 行為」一個變數。
+- 新增 `skills/sut-driving/SKILL.md`：SUT 駕駛手冊——observe→act→verify 迴圈、像素→0..4095 座標換算、鍵盤優先、節拍上限與真實節律（UI 反應時間）、黑畫面判讀表、Setup 建圖（Down 不動＝到底、Enter 開清單 Esc 關＝唯讀）與照圖走＋落點驗證、安全邊界（掃描永不 Save、改值前後截圖為 evidence）、機型參數歸記憶層。建圖試飛待測試機上線後進行。
+
+### 更名為 KVM Scope（2026-12-17）
 
 - 工具從「BIOS Automation」更名為 **KVM Scope**，連底全改：Python 套件 `bios_automation` → `kvm_scope`；`tool.json` id `bios-automation` → `kvm-scope`（hub 入口網址變成 `/tool-kvm-scope`）；MCP server 名稱同步為 `kvm-scope`（OpenCode 註冊在 `~/.config/opencode/opencode.json` 要一起改）；工具資料夾 `tools/Bios-Automation` → `tools/KVM-Scope`；資料目錄 `%LOCALAPPDATA%\DevToolbox\bios-automation` → `%LOCALAPPDATA%\DevToolbox\kvm-scope`（hid.json、SUT 註冊表、session 記錄與 ch9329-params 原值存檔整批搬移）。HTTP server 標頭 `Server: KvmScope`。
 - Dev-Toolbox 宿主同步：`Pack-Updates.ps1` 打包條目、`spec/TOOL-SPEC.md` 埠表、`ui-kit/Sync-UiKit.ps1` 與 `ui-kit`/`tools/SWB-List` 兩份 `Standalone-Update.ps1` 的獨立更新名單。
