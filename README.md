@@ -20,7 +20,7 @@
 | Operational Memory（Session Checkpoint＋記憶資料層） | 完成（Mem-1） | 綠（51 項：checkpoint 重啟還原、未驗證拒寫鐵律、DB 降級 503、HTTP 契約、MCP 端到端） | ✅ daemon 重啟後 checkpoint 完整還原（SQLite WAL）；其餘裝置端自動填報屬 Mem-2／3 |
 | 記憶專案＋匯出匯入（§12.10） | 完成（Mem-1.5） | 綠（26 項：專案 CRUD／作用域搜尋、v1→v2 遷移、`.bamem.zip` checksum 拒收、衝突 keep-both／skip／overwrite、匯入冪等、HTTP 契約、body 上限、CLI 端到端） | ✅ 兩 daemon（A 機匯出 → B 機匯入）經 CLI 實測：來源標記 `imported_from`、跨專案隔離、重用前須三段檢查（強制在 Mem-4）；切換／匯入匯出不做成 MCP 工具，AI 無法自我提權或灌入記憶 |
 | HID（CH9329／CH9329F） | 預留（M2b） | — | — |
-| OCR | 預留（M3） | — | — |
+| OCR（RapidOCR） | 完成：讀文字與位置、等文字出現；選單地圖未做 | 綠（假子程序） | 單張即時畫面與自製 BIOS／Shell 圖；實機 BIOS 尚未驗證 |
 | Power／Reset、BIOS Flash | 預留（介面） | — | — |
 
 未安裝／未實作的模組會回報明確的「不可用＋原因」狀態，不影響其他功能。

@@ -26,6 +26,7 @@ from .kvm import KvmManager
 from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
+from .ocr import OcrReader
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
 
@@ -113,6 +114,7 @@ class Service:
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
         self.framediff = FrameDiff()
+        self.ocr = OcrReader(self.storage.root)
         # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
         # it is configured (it waits for a missing or busy port by itself),
         # FakeHid otherwise. An unusable setting must not keep UART capture from
@@ -324,6 +326,15 @@ class Service:
         """(meta, jpeg, diff): the newest frame and how it differs from frame `since`."""
         meta, jpeg = self.video.frame(wait_ms)
         return meta, jpeg, self.framediff.check(meta["seq"], jpeg, since or None, ignore)
+
+    def video_text(self, region=None):
+        meta, jpeg = self.video.frame()
+        out = self.ocr.read(jpeg, region)
+        self.framediff.check(meta["seq"], jpeg)      # so `since` also works after reading text
+        return {"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"], **out}
+
+    def video_wait_text(self, text, gone=False, region=None, timeout_ms=10_000):
+        return self.ocr.wait(self.video.frame, text, gone, region, timeout_ms)
 
     def video_wait_frame(self, after_seq=0, timeout=1.0):
         return self.video.wait_frame(after_seq, timeout)

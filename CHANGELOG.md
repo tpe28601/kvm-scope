@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 讀出畫面上的文字（OCR，2026-12-17）
+
+- 新增 MCP 工具 `read_screen_text`：回傳畫面上每段文字和位置，可只讀一塊（`region`）；`*` 標出底色和其他行不同的文字（通常是選到的那一列），`?` 標出沒把握的。
+- 新增 MCP 工具 `wait_for_text`：等某段文字出現或消失，最多 25 秒；畫面沒變就不重讀。
+- HTTP：`POST /api/video/text`、`POST /api/video/wait_text`。
+- 使用 RapidOCR（Apache-2.0），裝在資料夾底下獨立的 `ocr-env`，不動你的 Python。第一次使用前執行 `py -3 tools/setup_ocr.py`（約 320 MB）；模型包在套件裡，之後不需要網路。移除用 `--remove`。
+- 限制：容易混淆 0/O、1/l/I，可能漏空格；序號、金鑰和改值前後仍要看截圖。
+
 ### 畫面沒變就不傳圖（2026-12-17）
 
 - `capture_frame` 和 `hid_actions` 新增 `since`（上一張收到的 `seq`）：畫面看起來一樣時只回 `changed: false`，不附圖；有變才附圖，並用 `changed_boxes` 指出哪幾塊變了。

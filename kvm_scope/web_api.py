@@ -103,6 +103,16 @@ def qs_int(query, field, default):
         raise HttpError(400, "INVALID_REQUEST", f"查詢參數 {field} 必須是整數。")
 
 
+def parse_region(value):
+    """[x, y, w, h] in frame pixels, or None for the whole screen."""
+    if value is None:
+        return None
+    if not (isinstance(value, list) and len(value) == 4
+            and all(type(n) is int and 0 <= n <= 10000 for n in value) and min(value[2:]) >= 4):
+        raise HttpError(400, "INVALID_REQUEST", "region 必須是 [x, y, 寬, 高]，寬高至少 4 像素。")
+    return value
+
+
 def parse_rects(text):
     """"x,y,w,h;x,y,w,h" in frame pixels -> list of 4-tuples (at most 16)."""
     if not text:
@@ -368,6 +378,13 @@ class Api:
                                                       qs_int(query, "quality", 0)))
         if method == "POST" and path == "/api/video/close":
             return ok(self.service.video_close())
+        if method == "POST" and path == "/api/video/text":
+            return ok(self.service.video_text(parse_region(body.get("region"))))
+        if method == "POST" and path == "/api/video/wait_text":
+            return ok(self.service.video_wait_text(
+                body_str(body, "text"), gone=body.get("gone") is True,
+                region=parse_region(body.get("region")),
+                timeout_ms=body_int(body, "timeout_ms", 10_000, 0, 25_000)))
         if method == "GET" and path == "/api/video/frame":
             # since=N (0 = only remember this one): compare with a frame the client already has.
             since = qs_int(query, "since", None)

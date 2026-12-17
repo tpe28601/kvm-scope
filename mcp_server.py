@@ -38,6 +38,9 @@ PROJ = {"type": "string", "minLength": 1, "maxLength": 64, "pattern": r"[A-Za-z0
 RECTS = {"type": "array", "maxItems": 16, "items": {
     "type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0}}}
 
+REGION = {"type": "array", "minItems": 4, "maxItems": 4,
+          "items": {"type": "integer", "minimum": 0}}
+
 
 def integer(minimum, maximum):
     return {"type": "integer", "minimum": minimum, "maximum": maximum}
@@ -161,6 +164,22 @@ TOOLS = {
         "changed_boxes [[x,y,w,h]] in screen pixels. ignore lists rectangles to leave out of the "
         "comparison, such as a clock; a change inside them is not reported.",
         {"wait_ms": integer(0, 15000), "since": integer(1, 2 ** 53), "ignore": RECTS}),
+    "read_screen_text": tool(
+        "Read the text on the captured screen (OCR on this computer). Much cheaper than "
+        "capture_frame: use it to check where you are, read a value or find what to click. Each "
+        "line is 'x,y,w,h text' in screen pixels; '*' marks a line whose background differs from "
+        "the rest (usually the selected row), '?' a doubtful reading. OCR confuses look-alikes "
+        "(0/O, 1/l/I) and may drop spaces or icons: take a capture_frame before changing or "
+        "saving a setting, for serial numbers and keys, and whenever the text makes no sense. "
+        "region [x,y,w,h] reads one part only, which is faster.",
+        {"region": REGION}),
+    "wait_for_text": tool(
+        "Wait until text is on the captured screen (gone=true: until it is no longer there), up "
+        "to timeout_ms (default 10000, at most 25000; call again to wait longer). Upper/lower "
+        "case and spaces are ignored. Use it instead of repeated screenshots after a reboot or a "
+        "long command. matched=false means it timed out and returns the text now on the screen.",
+        {"text": {"type": "string", "minLength": 1, "maxLength": 200}, "gone": boolean(),
+         "region": REGION, "timeout_ms": integer(0, 25000)}, ["text"]),
     # ----- HID injection (K1 Web KVM; same console_hid gate as console_send) --
     "hid_key": tool(
         "Press a key or key combo on the DUT through the HID injector, e.g. 'F2', 'Enter', "
@@ -368,7 +387,8 @@ def validate_arguments(name, arguments):
                 py = {"string": str, "integer": int, "number": (int, float),
                       "object": dict}.get(rules["items"].get("type"))
                 valid = py is None or all(type(v) is py or isinstance(v, py) for v in value)
-                if rules is RECTS:
+                valid = valid and len(value) >= rules.get("minItems", 0)
+                if valid and rules is RECTS:
                     valid = all(isinstance(r, list) and len(r) == 4
                                 and all(type(n) is int and n >= 0 for n in r) for r in value)
         else:
@@ -382,6 +402,11 @@ def result_payload(value, is_error=False):
     if is_error:
         result["isError"] = True
     return result
+
+
+def text_line(line):
+    mark = ("*" if line.get("highlight") else "") + ("?" if line["score"] < 0.8 else "")
+    return f"{line['x']},{line['y']},{line['w']},{line['h']}{mark} {line['text']}"
 
 
 class FrameResult:
@@ -844,6 +869,22 @@ class Server:
             if diff["reason"]:
                 meta["compare_note"] = diff["reason"]
         return FrameResult(meta, data, mime)
+
+    def tool_read_screen_text(self, region=None):
+        out = self._post("/api/video/text", {"region": region} if region else {})
+        return {"seq": out["seq"], "width": out["width"], "height": out["height"],
+                "lines": [text_line(n) for n in out["lines"]]}
+
+    def tool_wait_for_text(self, text, gone=False, region=None, timeout_ms=None):
+        body = {"text": text, "gone": gone}
+        if region:
+            body["region"] = region
+        if timeout_ms is not None:
+            body["timeout_ms"] = timeout_ms
+        out = self._post("/api/video/wait_text", body)
+        if "lines" in out:
+            out["lines"] = [text_line(n) for n in out["lines"]]
+        return out
 
     def tool_diag_memory(self):
         return self._get("/api/diag/memory")
