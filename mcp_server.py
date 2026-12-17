@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import time
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -362,6 +363,27 @@ TOOLS = {
 GLOBAL_DUT_ID = "mcp"
 
 
+class _Connection(http.client.HTTPConnection):
+    """Leaves out the "Connection: close" that urllib always adds.
+
+    With it the server closes first, and on some Windows PCs that close reaches
+    us as a reset that discards the answer (about one request in six). Without
+    it this side closes, after reading the whole answer.
+    """
+
+    def putheader(self, header, *values):
+        if header.lower() != "connection":
+            super().putheader(header, *values)
+
+
+class _Handler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Connection, req)
+
+
+OPENER = urllib.request.build_opener(_Handler)
+
+
 class RpcError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
@@ -475,7 +497,7 @@ class DaemonClient:
 
     def _health(self, base_url):
         try:
-            with urllib.request.urlopen(base_url + "/api/health", timeout=2) as resp:
+            with OPENER.open(base_url + "/api/health", timeout=2) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             return bool(body.get("ok"))
         except (urllib.error.URLError, OSError, ValueError):
@@ -536,7 +558,7 @@ class DaemonClient:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with OPENER.open(req, timeout=120) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             try:
@@ -560,7 +582,7 @@ class DaemonClient:
             url += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers={"X-Toolbox-Request": "1"}, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with OPENER.open(req, timeout=30) as resp:
                 data = resp.read(MAX_FRAME_BYTES + 1)
                 ctype = (resp.headers.get("Content-Type") or "application/octet-stream")
                 headers = {k.lower(): v for k, v in resp.headers.items()}
@@ -587,7 +609,7 @@ class DaemonClient:
             url += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers={"X-Toolbox-Request": "1"}, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with OPENER.open(req, timeout=120) as resp:
                 match = re.search(r'filename="([^"]+)"',
                                   resp.headers.get("Content-Disposition") or "")
                 filename = match.group(1) if match else ""
