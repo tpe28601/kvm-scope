@@ -34,10 +34,14 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-vstat { font-family: var(--tb-mono); font-size: var(--tb-fs-xs); }
 .ba-kvmbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--tb-space-2); padding: 6px 10px; border-radius: var(--tb-radius-lg);
   border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent); background: var(--tb-accent-soft); }
-.ba-kvmbar.tb-hidden, .ba-kvm-note.tb-hidden { display: none; }
+.ba-kvmbar.tb-hidden, .ba-kvm-note.tb-hidden, .ba-bench-bar.tb-hidden, .ba-keypanel.tb-hidden { display: none; }
+.ba-kvmbar.is-warn { border-color: color-mix(in srgb, var(--tb-warn) 60%, transparent); background: var(--tb-warn-soft); }
+.ba-kvmbar.is-away :is(#kvm-mouse, #kvm-recenter, #kvm-keys, #kvm-paste, #kvm-release, #kvm-delay) { display: none; }
+.ba-kvm-sut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
+.ba-kvm-why:empty { display: none; }
 .ba-kvm-note { margin: 0; }
-/* 相對滑鼠開關：開啟時用強調色填底（ui-kit 只有 seg/tab 有 pressed 樣式，按钮層自己補） */
-#kvm-rel[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg); border-color: var(--tb-accent); font-weight: 600; }
+.ba-keypanel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
+.ba-keypanel .tb-muted:not(:first-child) { margin-left: 8px; }
 .ba-split { flex: 1; min-height: 0; --tb-split-w: 460px; }
 
 /* 影像框：黑底不隨主題。符合視窗＝縮小放進框內但不放大（放大會糊）；1:1＝寬度由 app.js 依 naturalWidth÷devicePixelRatio 設定，超出就捲動 */
@@ -50,6 +54,15 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-video.is-kvm .ba-video__img { cursor: crosshair; }
 .ba-video:fullscreen { background: #000; display: flex; overflow: auto; }
 .ba-video:fullscreen .ba-video__img { margin: auto; flex: none; max-width: none; max-height: none; }
+/* 全螢幕控制列：平常收在畫面外，滑鼠停在最上緣（is-open）或鍵鼠有問題（is-pinned）才出現 */
+.ba-fsbar { display: none; }
+.ba-video:fullscreen .ba-fsbar { display: grid; justify-items: center; gap: 6px; position: fixed; z-index: 5; top: 0; left: 50%; max-width: 96vw; transform: translate(-50%, -110%); visibility: hidden;
+  transition: transform .16s ease, visibility .16s; color: var(--tb-text); cursor: default; }
+.ba-video:fullscreen .ba-fsbar:is(.is-open, .is-pinned) { transform: translate(-50%, 0); visibility: visible; }
+.ba-fsbar__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--tb-border); border-top: 0; border-radius: 0 0 var(--tb-radius-lg) var(--tb-radius-lg); background: var(--tb-surface-solid, var(--tb-surface)); }
+.ba-fsbar .ba-keypanel { background: var(--tb-surface-solid, var(--tb-surface)); }
+.ba-video:not(.is-kvm) .ba-fs-op, .ba-fsbar.is-away .ba-fs-op { display: none; }
+@media (prefers-reduced-motion: reduce) { .ba-video:fullscreen .ba-fsbar { transition: none; } }
 .ba-video__empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; padding: 16px; text-align: center; color: #a9adb7; font-size: var(--tb-fs-sm); }
 .ba-video__empty strong { color: #e6e8ed; font-size: var(--tb-fs-lg); }
 

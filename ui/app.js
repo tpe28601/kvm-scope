@@ -874,16 +874,16 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) vidR
    擷取卡本身從 HDMI 進到 USB 出的延遲不在裡面（那一段量不到）。 */
 function vidShowDelay() {
   const chip = $("vid-delay");
-  if (!vidPlayer) { chip.classList.add("tb-hidden"); return; }
+  if (!vidPlayer) { chip.classList.add("tb-hidden"); kvmShowDelay(""); return; }
   const now = performance.now();
   const p = vidPlayer, span = now - p.statAt;
   const fps = span > 0 ? Math.round((p.drawn - p.statDrawn) * 10000 / span) / 10 : null;
   p.statDrawn = p.drawn; p.statAt = now;
   const age = p.ageMs === null ? "—" : Math.round(p.ageMs);
   // 這一秒一張都沒畫：「延遲」是上一張當時的數字，不能拿來當現況，改報畫面停了多久。
-  $("vid-delay-text").textContent = !fps && p.sentMs
-    ? `畫面停在 ${Math.max(1, Math.round((Date.now() - p.sentMs) / 1000))} 秒前`
-    : `延遲 ${age} ms · 顯示 ${fps === null ? "—" : fps.toFixed(1)} fps`;
+  const stopped = !fps && p.sentMs ? `畫面停在 ${Math.max(1, Math.round((Date.now() - p.sentMs) / 1000))} 秒前` : "";
+  $("vid-delay-text").textContent = stopped || `延遲 ${age} ms · 顯示 ${fps === null ? "—" : fps.toFixed(1)} fps`;
+  kvmShowDelay(stopped || `${fps === null ? "—" : Math.round(fps)} fps · ${age} ms`);
   chip.classList.remove("tb-hidden");
 }
 
@@ -893,6 +893,7 @@ async function vidTick() {
   catch (err) { vidShowStatus({ state: "closed", last_error: err.message }); return; }
   vidShowStatus(st);
   vidButtons(st.state);
+  kvmShowBars();
   if (curPage !== "bench") return;
   kvmRefresh();
   const img = $("vid-img");
@@ -995,10 +996,11 @@ $("vid-save").addEventListener("click", () => {
   a.download = `${sutId || "frame"}_${fmtLogTime(Date.now()).replace(/[:.]/g, "")}.jpg`;
   a.click();
 });
-$("vid-fs").addEventListener("click", () => {
+function toggleFullscreen() {
   if (document.fullscreenElement) { document.exitFullscreen(); return; }
   $("vid-box").requestFullscreen().catch(() => toast("瀏覽器不讓這頁全螢幕", "warn"));
-});
+}
+for (const id of ["vid-fs", "kvm-fs", "fs-exit"]) $(id).addEventListener("click", toggleFullscreen);
 $("vid-live").addEventListener("change", () => {
   vidPlayerStop();
   $("vid-img").removeAttribute("src");
@@ -1060,7 +1062,6 @@ async function kvmRefresh() {
     const chip = st.hid.chip;
     const away = !fake && st.hid.ready === false;   // 拔線或晶片沒回應，服務會自己重連
     const ready = !fake && !away && !(chip && chip.usb_connected === false);
-    $("kvm-backend").classList.toggle("tb-hidden", !fake);
     $("mod-hid").textContent = fake ? "模擬" : away ? "未連上" : ready ? "已連接" : "待列舉";
     $("mod-hid").className = "tb-badge " + (ready ? "tb-badge--ok" : "tb-badge--warn");
     $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）"
@@ -1071,22 +1072,51 @@ async function kvmRefresh() {
     if (st.active && !kvmActive) { note.textContent = `${st.dut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
     else if (kvmActive) {
       kvmAway = away;
-      const why = away ? `鍵鼠送不出去：${st.hid.reason}（恢復後可以直接繼續操作）`
-        : fake ? "目前是模擬裝置，按鍵不會送到測試機。到 設定 › 鍵盤滑鼠 選 CH9329。"
-        : chip && chip.usb_connected === false ? "鍵鼠模組沒有被測試機認到：測試機可能關機，或模組的 USB 沒插在測試機上。" : "";
-      note.textContent = why;
-      note.classList.toggle("tb-hidden", !why);
+      note.classList.add("tb-hidden");
+      kvmCaps = !!(chip && chip.caps_lock);
+      if (away) kvmShowState("鍵鼠未連上，自動重連中", st.hid.reason);
+      else if (fake) kvmShowState("操作中（模擬）", "按鍵不會送到測試機。到 設定 › 鍵盤滑鼠 選 CH9329。");
+      else if (chip && chip.usb_connected === false) kvmShowState("測試機沒有認到鍵鼠", "測試機可能關機，或模組的 USB 沒插在測試機上。");
+      else kvmShowState("操作中", "");
     } else if (kvmErr) { note.textContent = kvmErr; note.classList.remove("tb-hidden"); }
     else note.classList.add("tb-hidden");
   } catch { /* 下次再試 */ }
 }
+/* 操作中只留一排：控制列取代工具列。畫面沒開（關閉、中斷）時兩排都在，才按得到「開啟畫面」。 */
+function kvmShowBars() {
+  const videoOn = !!vidLast && ["running", "opening", "reconnecting"].includes(vidLast.state);
+  $("kvm-bar").classList.toggle("tb-hidden", !kvmActive);
+  $("bench-bar").classList.toggle("tb-hidden", kvmActive && videoOn);
+}
+/* 操作狀態寫在控制列上；有問題時全螢幕的控制列會自己出現。 */
+function kvmShowState(title, why) {
+  const bad = !!why;
+  $("kvm-title").textContent = title;
+  $("kvm-why").textContent = why;
+  $("fs-why").textContent = why ? `${title}：${why}` : "";
+  for (const id of ["kvm-dot", "fs-dot"]) $(id).className = "tb-dot " + (bad ? "tb-dot--warn" : "tb-dot--ok");
+  $("kvm-bar").classList.toggle("is-warn", bad);
+  $("kvm-bar").classList.toggle("is-away", kvmAway);
+  $("fs-bar").classList.toggle("is-away", kvmAway);
+  $("fs-bar").classList.toggle("is-pinned", bad);
+  if (kvmAway) kvmShowKeys(false);
+}
+function kvmShowDelay(text) { $("kvm-delay").textContent = text; $("fs-delay").textContent = text; }
+function kvmShowKeys(on) {
+  $("kvm-keypanel").classList.toggle("tb-hidden", !on);
+  for (const id of ["kvm-keys", "fs-keys"]) $(id).setAttribute("aria-expanded", on ? "true" : "false");
+}
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", active);
-  $("kvm-bar").classList.toggle("tb-hidden", !active);
   $("kvm-start").classList.toggle("tb-hidden", active);
-  $("kvm-state").textContent = active ? `鍵盤和滑鼠會送到 ${sutName(curSut())}；切到別的視窗會自動放開按鍵` : "";
+  $("kvm-state").textContent = active ? sutName(curSut()) : "";
+  $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台測試機；切到別的視窗會自動放開按鍵" : "";
+  kvmShowKeys(false);
+  kvmShowBars();
+  kvmShowState("操作中", "");
   if (active) $("kvm-note").classList.add("tb-hidden");
+  else kvmPasteStop();
 }
 async function kvmStart() {
   const d = curSut();
@@ -1113,13 +1143,102 @@ async function kvmStop(reason) {
 }
 $("kvm-start").addEventListener("click", kvmStart);
 $("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已結束操作，按鍵全部放開"); });
-$("kvm-release").addEventListener("click", () => kvmReleaseAll("button"));
-tbMenu("#kvm-keys", [
-  { group: "瀏覽器會攔下來的鍵" },
-  { label: "Ctrl + Alt + Del", kbd: "重開機", name: "ctrl_alt_del" }, { label: "Win", name: "win" },
-  { label: "Alt + Tab", name: "alt_tab" }, { label: "Alt + F4", name: "alt_f4" }, "-",
-  { label: "F11", name: "f11" }, { label: "Esc", name: "esc" }, { label: "PrtSc", name: "prtsc" },
-], { onSelect: (it) => kvmPush({ t: "sp", name: it.name }) });
+for (const id of ["kvm-release", "fs-release"]) $(id).addEventListener("click", () => { kvmPasteStop(); kvmReleaseAll(); });
+
+/* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
+for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => kvmShowKeys($("kvm-keypanel").classList.contains("tb-hidden")));
+$("kvm-keypanel").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.special) kvmPush({ t: "sp", name: b.dataset.special });
+  else if (b.dataset.key) kvmTap([b.dataset.key], 60);
+});
+async function kvmTap(codes, holdMs) {
+  for (const code of codes) kvmPush({ t: "kd", code });
+  await kvmQueueIdle(); await kvmSleep(holdMs);
+  for (const code of [...codes].reverse()) kvmPush({ t: "ku", code });
+  await kvmQueueIdle();
+}
+
+/* 貼上文字：照美式鍵盤一個字一個字打。每個字都等服務收下才打下一個，
+ * 所以隨時可以用「全部放開」停下來；切到別的視窗、斷線、結束操作也會停。 */
+var kvmCaps = false, kvmPasting = null;
+var KVM_PLAIN = { "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ";": "Semicolon",
+  "'": "Quote", "`": "Backquote", ",": "Comma", ".": "Period", "/": "Slash", " ": "Space", "\n": "Enter", "\t": "Tab" };
+var KVM_SHIFTED = { "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "-",
+  "+": "=", "{": "[", "}": "]", "|": "\\", ":": ";", '"': "'", "~": "`", "<": ",", ">": ".", "?": "/" };
+function kvmCharCodes(ch) {
+  if (/[a-z]/.test(ch)) return ["Key" + ch.toUpperCase()];
+  if (/[A-Z]/.test(ch)) return ["ShiftLeft", "Key" + ch];
+  if (/[0-9]/.test(ch)) return ["Digit" + ch];
+  if (KVM_PLAIN[ch]) return [KVM_PLAIN[ch]];
+  if (KVM_SHIFTED[ch]) return ["ShiftLeft", ...kvmCharCodes(KVM_SHIFTED[ch])];
+  return null;
+}
+function kvmPasteStop() { if (kvmPasting) kvmPasting.stop = true; }
+async function kvmPasteRun(text) {
+  if (kvmPasting) return;
+  const job = kvmPasting = { stop: false };
+  const t = tbToast("輸入中…", { kind: "load", ttl: 0 });
+  let n = 0;
+  try {
+    for (const ch of text) {
+      if (job.stop || !kvmActive || kvmAway || document.hidden) break;
+      await kvmTap(kvmCharCodes(ch), 15);
+      n++;
+      if (n % 10 === 0) t.update(`輸入中… ${n}／${text.length}（按「全部放開」可停止）`);
+      await kvmSleep(15);
+    }
+  } finally {
+    kvmPasting = null;
+    if (n === text.length && !kvmAway) t.update(`已輸入 ${n} 個字`, { kind: "ok", ttl: 2500 });
+    else t.update(`已停止，大約輸入了 ${n}／${text.length} 個字`, { kind: "warn", ttl: 6000 });
+  }
+}
+const pasteDlg = tbDialog("#dlg-paste", {
+  onAccept: () => {
+    const text = $("paste-text").value.replace(/\r\n?/g, "\n");
+    const bad = [...new Set([...text].filter((ch) => !kvmCharCodes(ch)))];
+    const err = !text ? "先輸入文字。"
+      : bad.length ? `這些字打不出來：${bad.slice(0, 8).join(" ")}`
+      : kvmCaps ? "測試機的 Caps Lock 開著，大小寫會相反。先關掉再輸入。" : "";
+    $("paste-err").textContent = err; $("paste-err").hidden = !err;
+    if (err) return false;
+    $("paste-text").value = "";          // 可能是密碼，不留在頁面上
+    kvmPasteRun(text);
+    return true;
+  },
+  beforeClose: () => { $("paste-text").value = ""; return true; },
+});
+$("kvm-paste").addEventListener("click", () => {
+  if (kvmPasting) { toast("還在輸入上一段文字", "warn"); return; }
+  kvmReleaseAll();
+  $("paste-err").hidden = true;
+  pasteDlg.open();
+});
+
+/* 全螢幕控制列：滑鼠停在最上緣一下才滑出，拖曳中不出現；離開控制列就收回。 */
+var fsPeekTimer = null;
+function fsPeek(on) {
+  clearTimeout(fsPeekTimer); fsPeekTimer = null;
+  $("fs-bar").classList.toggle("is-open", on);
+  if (!on && document.fullscreenElement) kvmShowKeys(false);
+}
+$("vid-box").addEventListener("mousemove", (e) => {
+  if (document.fullscreenElement !== $("vid-box")) return;
+  const bar = $("fs-bar");
+  if (bar.classList.contains("is-open")) {
+    if (!bar.contains(e.target) && e.clientY > bar.getBoundingClientRect().bottom + 12) fsPeek(false);
+  } else if (e.clientY <= 3 && !kvmButtons) {
+    if (!fsPeekTimer) fsPeekTimer = setTimeout(() => fsPeek(true), 200);
+  } else if (fsPeekTimer) { clearTimeout(fsPeekTimer); fsPeekTimer = null; }
+});
+document.addEventListener("fullscreenchange", () => {
+  fsPeek(false); kvmShowKeys(false);
+  // 全螢幕只看得到影像框裡的東西，按鍵面板跟著搬進去
+  if (document.fullscreenElement === $("vid-box")) $("fs-bar").append($("kvm-keypanel"));
+  else $("kvm-bar").after($("kvm-keypanel"));
+});
 
 function kvmPush(ev) {
   if (!kvmActive || kvmAway) return;
@@ -1222,7 +1341,7 @@ function kvmPos(e) {
 var kvmMoveRaf = 0, kvmMoveLast = null;
 /* 相對滑鼠（BIOS Setup）：BIOS 不收絕對報告，只認相對位移。實測 1 單位 ≈
  * 1 影格像素，所以位移直接用影格座標換算。游標位置沒有回讀：漂移了就按
- * 「回原點」把游標推到左上角重新對準（One-KVM 同款的相對模式代價）。 */
+ * 「對準游標」把游標推到左上角重新對準（One-KVM 同款的相對模式代價）。 */
 var kvmRelMode = false, kvmRelLast = null, kvmRelPos = null;
 var kvmRelRem = { x: 0, y: 0 };   // 不足 1 單位的位移留給下一次，不然慢慢移會越差越多
 function kvmRelFrameSize() {
@@ -1234,17 +1353,16 @@ function kvmRelFrameSize() {
 function kvmRelSet(on) {
   kvmRelMode = on;
   try { localStorage.setItem("kvm-rel-mode", on ? "1" : "0"); } catch { /* 無 localStorage 就用預設 */ }
-  $("kvm-rel").setAttribute("aria-pressed", on ? "true" : "false");
-  $("kvm-rel").classList.toggle("tb-btn--on", on);
+  document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.rel === "1") === on ? "true" : "false"));
   $("kvm-recenter").classList.toggle("tb-hidden", !on);
   kvmRelLast = null; kvmRelPos = null;
 }
 try { kvmRelSet(localStorage.getItem("kvm-rel-mode") === "1"); } catch { kvmRelSet(false); }
-$("kvm-rel").addEventListener("click", () => {
-  kvmRelSet(!kvmRelMode);
-  toast(kvmRelMode ? "相對滑鼠：開——游標跟隨位移，對不準就按回原點" : "相對滑鼠：關——回到絕對座標（OS 裡用）");
-});
-/* 回原點＝自我驗證對位：釘左上角 → 退讓 60 → 兩張影格像素 diff 找到游標。
+document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.addEventListener("click", () => {
+  kvmReleaseAll();
+  kvmRelSet(b.dataset.rel === "1");
+}));
+/* 對準游標＝自我驗證對位：釘左上角 → 退讓 60 → 兩張影格像素 diff 找到游標。
  * BIOS 不肯回讀游標，但你動它再拍照，它自己會報位置：對上就設基準 (60,60)，
  * 對不上以實測尖端的座標為準——BIOS 移動比若不是 1:1 也在這裡被校正掉。 */
 function kvmSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }

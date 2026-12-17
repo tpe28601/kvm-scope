@@ -64,7 +64,7 @@
 
     <!-- ================= 工作台：畫面＋log＋Console ================= -->
     <section class="ba-page ba-page--bench" id="bench" hidden>
-      <div class="ba-bench-bar tb-card">
+      <div class="ba-bench-bar tb-card" id="bench-bar">
         <button class="tb-btn tb-btn--primary" id="vid-open" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟畫面</button>
         <button class="tb-btn tb-btn--danger tb-hidden" id="vid-close" type="button"><i data-tb-icon="square"></i>關閉</button>
         <span class="tb-chip ba-vstat" id="vid-chip"><span class="tb-dot" id="vid-chip-dot"></span><span id="vid-chip-text">未開啟</span></span>
@@ -82,14 +82,25 @@
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
       </div>
       <div class="ba-kvmbar tb-hidden" id="kvm-bar">
-        <span class="tb-dot tb-dot--busy"></span><strong>操作中</strong><span class="tb-muted tb-small" id="kvm-state"></span>
-        <span class="tb-badge tb-badge--warn tb-hidden" id="kvm-backend" title="模擬裝置只記錄，不會真的送到測試機（CH9329 接上後才會）">模擬裝置</span>
+        <span class="tb-dot tb-dot--ok" id="kvm-dot"></span><strong id="kvm-title">操作中</strong><span class="ba-kvm-sut" id="kvm-state"></span>
+        <span class="tb-muted ba-vstat" id="kvm-delay"></span>
+        <span class="tb-small ba-kvm-why" id="kvm-why" role="status"></span>
         <span class="tb-spacer"></span>
-        <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button"><i data-tb-icon="keyboard"></i>特殊鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
-        <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵">全部放開</button>
-        <button class="tb-btn tb-btn--sm" id="kvm-rel" type="button" title="BIOS Setup 不收絕對座標，改發相對位移（游標跟隨你的移動；需對位時按回原點）">相對滑鼠</button>
-        <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-recenter" type="button" title="釘到左上角後拍照驗證游標實際位置，自動設為基準">回原點（自動驗證）</button>
+        <div class="tb-seg" id="kvm-mouse" role="group" aria-label="滑鼠模式">
+          <button class="tb-seg__btn" type="button" aria-pressed="true" data-rel="0" title="作業系統裡用：游標直接跳到你指的位置">桌面滑鼠</button>
+          <button class="tb-seg__btn" type="button" aria-pressed="false" data-rel="1" title="BIOS Setup 裡用：游標跟著你移動的方向走，位置跑掉時按「對準游標」">BIOS 滑鼠</button>
+        </div>
+        <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-recenter" type="button" title="把游標推到左上角，再用畫面確認它的位置">對準游標</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
+        <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到測試機">貼上文字</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
         <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
+      </div>
+      <div class="ba-keypanel tb-hidden" id="kvm-keypanel" role="group" aria-label="送出按鍵">
+        <span class="tb-muted tb-small">開機</span><button class="tb-btn tb-btn--sm" type="button" data-key="F2">F2</button><button class="tb-btn tb-btn--sm" type="button" data-key="F12">F12</button><button class="tb-btn tb-btn--sm" type="button" data-key="Delete">Del</button><button class="tb-btn tb-btn--sm" type="button" data-key="Escape">Esc</button>
+        <span class="tb-muted tb-small">BIOS</span><button class="tb-btn tb-btn--sm" type="button" data-key="F10">F10</button><button class="tb-btn tb-btn--sm" type="button" data-key="F9">F9</button><button class="tb-btn tb-btn--sm" type="button" data-key="Enter">Enter</button>
+        <span class="tb-muted tb-small">系統</span><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-special="win">Win</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_tab">Alt+Tab</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_f4">Alt+F4</button><button class="tb-btn tb-btn--sm" type="button" data-special="f11">F11</button><button class="tb-btn tb-btn--sm" type="button" data-special="prtsc">PrtSc</button>
       </div>
       <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>
       <div class="tb-split ba-split" id="bench-split">
@@ -98,6 +109,12 @@
             <img id="vid-img" class="ba-video__img tb-hidden" alt="擷取畫面">
             <canvas id="vid-canvas" class="ba-video__img tb-hidden"></canvas>
             <div class="ba-video__empty" id="vid-empty"><strong id="vid-empty-title">畫面未開啟</strong><span id="vid-empty-hint">按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。</span></div>
+            <div class="ba-fsbar" id="fs-bar">
+              <div class="ba-fsbar__row"><span class="tb-dot tb-dot--ok" id="fs-dot"></span><span class="ba-vstat" id="fs-delay"></span><span class="tb-small" id="fs-why"></span>
+                <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
+                <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button">全部放開</button>
+                <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
+            </div>
           </div>
         </div>
         <div class="tb-resizer" aria-label="拖拉調整 log 面板寬度"></div>
@@ -294,6 +311,18 @@
     <span class="tb-field__hint" id="vid-dlg-hint">MJPG 由擷取卡直接壓好，最省 CPU；NV12 由這台電腦壓 JPEG，比較清楚。</span>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="vid-apply">套用</button></footer>
+</dialog>
+
+<!-- 貼上文字到測試機 -->
+<dialog class="tb-dialog tb-dialog--md" id="dlg-paste">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">貼上文字</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="paste-text">要打到測試機的文字</label>
+      <textarea class="tb-textarea tb-input--mono" id="paste-text" rows="6" maxlength="4096" spellcheck="false"></textarea>
+      <span class="tb-field__hint">只能打英文、數字和半形符號，測試機要切到英文輸入。換行會送出 Enter。</span></div>
+    <div class="tb-field__error" id="paste-err" hidden></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>開始輸入</button></footer>
 </dialog>
 
 <!-- 新增／編輯測試機 -->
