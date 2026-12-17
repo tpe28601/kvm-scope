@@ -306,7 +306,7 @@ def verify_at(device, baud, attempts=4):
             chip.info()
             decoded = decode_params(chip.read_params())
             if decoded["baud"] == baud:
-                print(f"  驗證：{device} @ {baud}，參數區 = {decoded['baud']} ✓")
+                print(f"  驗證：{device} @ {baud}，參數區 = {decoded['baud']} 正確")
                 return True
             print(f"  驗證：{baud} 有回應，但參數區是 {decoded['baud']}")
             return False

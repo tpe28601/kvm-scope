@@ -1101,6 +1101,45 @@ function kvmShowBars() {
   $("kvm-bar").classList.toggle("tb-hidden", !kvmActive);
   $("bench-bar").classList.toggle("tb-hidden", kvmActive && videoOn);
 }
+/* 控制列固定一排：放不下時照順序先縮短文字，再把較少用的按鈕收進「更多」；變寬就恢復。
+   short＝只留圖示，hide＝藏起來（只有數字），more＝收進選單。 */
+const BAR_FIT = {
+  "bench-bar": { more: "bench-more", steps: [["short", "#vid-settings"], ["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["more", "#vid-settings"], ["hide", "#vid-delay"],
+    ["more", "#vid-text"], ["more", "#vid-save"], ["more", "[data-rec=toggle]"], ["hide", "#vid-chip"], ["more", "#vid-fs"]] },
+  "kvm-bar": { more: "kvm-more", steps: [["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["hide", "#kvm-delay"], ["more", "[data-rec=toggle]"], ["more", "#kvm-text"],
+    ["more", "#kvm-paste"], ["hide", "#kvm-state"], ["more", "#kvm-fs"], ["more", "#kvm-recenter"]] },
+};
+const barMenus = {};
+function barFit(id) {
+  const bar = $(id), more = $(BAR_FIT[id].more);
+  if (!bar.offsetWidth) return;
+  for (const el of bar.querySelectorAll(".ba-fit-off")) el.classList.remove("ba-fit-off");
+  more.classList.add("ba-fit-off");
+  bar.classList.remove("ba-fit-wrap");
+  const inMenu = [];
+  for (const [how, sel] of BAR_FIT[id].steps) {
+    if (bar.scrollWidth <= bar.clientWidth) break;
+    const el = bar.querySelector(sel);
+    if (!el || !el.offsetWidth) continue;   // 這時本來就沒顯示
+    if (how === "short") { el.querySelector(".ba-lbl").classList.add("ba-fit-off"); continue; }
+    el.classList.add("ba-fit-off");
+    if (how === "more") { more.classList.remove("ba-fit-off"); inMenu.push(el); }
+  }
+  // 窄到連必要的按鈕都放不下（約 600px 以下）才換行，總比切掉「結束操作」好。
+  bar.classList.toggle("ba-fit-wrap", bar.scrollWidth > bar.clientWidth);
+  // 錄影按鈕被收起來時，「更多」變紅，才看得出還在錄。
+  more.classList.toggle("tb-btn--danger", recOn && inMenu.some((el) => el.dataset.rec === "toggle"));
+  barMenus[id].setItems(inMenu.map((el) => ({ label: el.getAttribute("aria-label") || el.textContent.trim(), onClick: () => el.click() })));
+}
+for (const id of Object.keys(BAR_FIT)) {
+  barMenus[id] = tbMenu($(BAR_FIT[id].more), [], { align: "end" });
+  let queued = 0;
+  const later = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; barFit(id); watch.takeRecords(); }); };
+  // 文字變長（錄影秒數、狀態）、按鈕出現或消失時也要重算；自己改的 class 由 takeRecords 丟掉。
+  const watch = new MutationObserver(later);
+  watch.observe($(id), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+  new ResizeObserver(later).observe($(id));
+}
 /* 操作狀態寫在控制列上；有問題時全螢幕的控制列會自己出現。 */
 function kvmShowState(title, why) {
   const bad = !!why;

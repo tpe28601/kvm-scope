@@ -5,13 +5,14 @@ $script:ToolReleaseRepos = @{
     'code-flow' = 'tpe28601/code-flow'
     'git-ref-manager' = 'tpe28601/git-ref-manager'
     'key-manager' = 'tpe28601/key-manager'
+    'kvm-scope' = 'tpe28601/kvm-scope'
     'hlk-viewer' = 'tpe28601/hlk-viewer'
     'script-editor' = 'tpe28601/script-editor'
     'dev-toolbox' = 'tpe28601/Dev-Toolbox'
 }
 $script:MaxToolZipBytes = 100MB
 $script:MaxToolManifestBytes = 16KB
-$script:PortablePythonToolIds = @('build-runner', 'code-flow', 'hlk-viewer', 'key-manager', 'script-editor')
+$script:PortablePythonToolIds = @('build-runner', 'code-flow', 'hlk-viewer', 'key-manager', 'kvm-scope', 'script-editor')
 
 function Get-ToolUpdateStore([string]$Root, [string]$DataRoot) {
     $sha = [Security.Cryptography.SHA256]::Create()

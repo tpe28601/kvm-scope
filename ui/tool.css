@@ -29,16 +29,22 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-empty { color: var(--tb-muted); font-size: var(--tb-fs-sm); padding: 10px 4px; }
 
 /* ---- 工作台 ---- */
-.ba-bench-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--tb-space-2); padding: 8px 10px; }
+/* 兩條控制列固定一排：放不下時由 app.js 的 barFit 縮短或收進「更多」 */
+.ba-bench-bar > *, .ba-kvmbar > * { flex: none; }
+.ba-bench-bar > .tb-spacer, .ba-kvmbar > .tb-spacer { flex: 1 1 0; min-width: 0; }
+.ba-fit-off { display: none !important; }
+.ba-fit-wrap { flex-wrap: wrap !important; }
+.ba-bench-bar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--tb-space-2); padding: 8px 10px; }
 .ba-sep { width: 1px; height: 22px; background: var(--tb-border); margin: 0 2px; }
 .ba-vstat { font-family: var(--tb-mono); font-size: var(--tb-fs-xs); }
-.ba-kvmbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--tb-space-2); padding: 6px 10px; border-radius: var(--tb-radius-lg);
+.ba-kvmbar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--tb-space-2); padding: 6px 10px; border-radius: var(--tb-radius-lg);
   border: 1px solid color-mix(in srgb, var(--tb-accent) 55%, transparent); background: var(--tb-accent-soft); }
 .ba-kvmbar.tb-hidden, .ba-kvm-note.tb-hidden, .ba-bench-bar.tb-hidden, .ba-keypanel.tb-hidden { display: none; }
 .ba-kvmbar.is-warn { border-color: color-mix(in srgb, var(--tb-warn) 60%, transparent); background: var(--tb-warn-soft); }
 .ba-kvmbar.is-away :is(#kvm-mouse, #kvm-recenter, #kvm-keys, #kvm-paste, #kvm-release, #kvm-delay) { display: none; }
 .ba-kvm-sut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16em; }
 .ba-kvm-why:empty { display: none; }
+.ba-kvmbar > .ba-kvm-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ba-kvm-note { margin: 0; }
 .ba-keypanel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
 .ba-keypanel .tb-muted:not(:first-child) { margin-left: 8px; }
