@@ -29,7 +29,7 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 
 - `hid_mouse` 是絕對座標 **0..4095**（CH9329 絕對模式原生）。
 - 像素→指令：`x_cmd = pixel_x * 4095 / frame_width`（`frame_width` 取 `capture_frame` 的寬）。
-- **BIOS Setup 一律鍵盤優先**——高亮項就是游標；滑鼠留給 OS／桌面場景。
+- **BIOS Setup 內滑鼠無效（實測）**：絕對座標移動在 Setup 畫面零變化（圖形化 Setup 亦然，畫面上的游標是固定 UI 圖示）；EFI 不處理絕對滑鼠報告。**Setup 全程鍵盤**，滑鼠留給 OS／桌面場景。
 
 ## 3. 鍵盤優先
 
@@ -54,12 +54,16 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 
 ## 6. 建圖與照圖走
 
+**先找廠商捷徑再逐頁爬**：圖形化 Setup（focus traversal 型：方向鍵在控件間移焦點、視口跟隨）常內建「全部設定」總覽——例如 `↓` 走過左選單末項繞到右上 `VIEW ALL`，Enter 開「BIOS Settings at a Glance」整棵树一幀到位（關閉：`Tab` 聚焦 ✕ → Enter，`Esc` 無效）。總覽頁先拿到骨架，逐頁只補「現值與可選值」。
+
 **第一次（每個韌體版本一次，約 2～5 分鐘）**：
 1. 進 Setup 後先在 Main 頁讀 BIOS 版本字串。
 2. `get_ui_map(platform=..., bios_version=...)`；無圖才掃：tab 用 `←→`、項用 `↑↓`，**按 `↓` 後畫面沒動＝到底**；逐項截圖記「名稱、現值、（唯讀打開的）可選值、按鍵路徑」。
-3. 寫回記憶層：`save_observation(kind="ui", ...)`。
+3. 寫回記憶層：`save_observation(kind="ui", ...)`；可重用的掃法存 `save_verified_procedure`（每步要有可驗證的 expected）。
 
 **之後**：查圖拿路徑 → 按鍵過去 → 落點驗證（高亮＝目標項，外加 2～3 個地標抽查）→ 才動作。落點驗證過不了＝圖過期，退地標重定位或局部重掃並更新。
+
+**安全絆線**：有「N changes were made」計數器的 Setup，每刀後都看一眼；非 0 立即停。方向鍵在 focus-traversal UI 裡是「移動焦點」不是「捲動頁面」，Enter 落在 DELETE／重新排序類控件上就是破壞——盲目 Enter 是建圖最大事故源。
 
 ## 7. 安全邊界（硬規定）
 
