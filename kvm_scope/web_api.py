@@ -378,6 +378,14 @@ class Api:
                                                       qs_int(query, "quality", 0)))
         if method == "POST" and path == "/api/video/close":
             return ok(self.service.video_close())
+        if method == "POST" and path == "/api/video/record/start":
+            return ok(self.service.recorder.start())
+        if method == "POST" and path == "/api/video/record/stop":
+            return ok(self.service.recorder.stop())
+        if method == "POST" and path == "/api/video/record/recent":
+            return ok(self.service.recorder.save_recent(body_int(body, "seconds", 30, 1, 30)))
+        if method == "POST" and path == "/api/video/record/folder":
+            return ok(self.service.recorder.open_folder())
         if method == "POST" and path == "/api/video/text":
             return ok(self.service.video_text(parse_region(body.get("region"))))
         if method == "POST" and path == "/api/video/wait_text":

@@ -28,6 +28,7 @@ from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
 from .ocr import OcrReader
+from .recorder import Recorder
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
 
@@ -114,6 +115,7 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
+        self.recorder = Recorder(self.video.wait_frame, self.storage.root)
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root)
         self.knowledge = Knowledge(self.storage.root)
@@ -181,6 +183,7 @@ class Service:
         def _stop():
             try:
                 if self.video.status()["state"] != "closed":
+                    self.recorder.stop()
                     self.video.close(reason="記憶體保護自動關閉："
                                      + str(alert.get("reason", "")))
                     self._memdiag_event("memdiag.video_stopped",
@@ -292,7 +295,8 @@ class Service:
 
     # ----- video (M2: UVC capture; observation only, no permission gate) -----
     def video_status(self):
-        return {**self.video.status(), "ocr_installed": self.ocr.available()}
+        return {**self.video.status(), "ocr_installed": self.ocr.available(),
+                "record": self.recorder.status()}
 
     def video_devices(self):
         return self.video.devices()
@@ -316,9 +320,12 @@ class Service:
         # never clears, and must not lock the operator out of video for good.
         self.memdiag.guard("開啟視訊", active_only=True)
         with self.memdiag.op("video_open"):
-            return self.video.open(**kwargs)
+            out = self.video.open(**kwargs)
+        self.recorder.run()
+        return out
 
     def video_close(self):
+        self.recorder.stop()
         return self.video.close()
 
     def video_frame(self, wait_ms=0):

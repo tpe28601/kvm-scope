@@ -181,6 +181,14 @@ TOOLS = {
         "long command. matched=false means it timed out and returns the text now on the screen.",
         {"text": {"type": "string", "minLength": 1, "maxLength": 200}, "gone": boolean(),
          "region": REGION, "timeout_ms": integer(0, 25000)}, ["text"]),
+    "record_screen": tool(
+        "Keep video evidence of the target's screen on this computer. recent saves what the screen "
+        "showed during the last seconds (1-30, default 30): call it right after something flashed "
+        "by or the target crashed. start / stop make a longer recording, for example around a "
+        "reboot; stop what you started. Returns the file name; you cannot watch the file, the "
+        "operator can. Needs the capture device open.",
+        {"action": {"type": "string", "enum": ["recent", "start", "stop"]},
+         "seconds": integer(1, 30)}, ["action"]),
     # ----- HID injection (K1 Web KVM; same console_hid gate as console_send) --
     "hid_key": tool(
         "Press a key or key combo on the DUT through the HID injector, e.g. 'F2', 'Enter', "
@@ -908,6 +916,9 @@ class Server:
         out = self._post("/api/video/text", {"region": region} if region else {})
         return {"seq": out["seq"], "width": out["width"], "height": out["height"],
                 "lines": [text_line(n) for n in out["lines"]]}
+
+    def tool_record_screen(self, action, seconds=30):
+        return self._post("/api/video/record/" + action, {"seconds": seconds} if action == "recent" else {})
 
     def tool_wait_for_text(self, text, gone=False, region=None, timeout_ms=None):
         body = {"text": text, "gone": gone}

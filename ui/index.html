@@ -78,6 +78,8 @@
         <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕（一律 1:1）" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-save" type="button" title="另存目前的畫面" aria-label="另存畫面"><i data-tb-icon="camera"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-text" type="button" title="框選畫面，轉成可以複製的文字" aria-label="畫面轉文字"><i data-tb-icon="scan-text"></i></button>
+        <button class="tb-btn" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+        <button class="tb-btn" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
         <span class="tb-spacer"></span>
         <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
@@ -95,6 +97,8 @@
         <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
         <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到測試機">貼上文字</button>
         <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選測試機的畫面，轉成可以複製的文字">畫面轉文字</button>
+        <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+        <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
         <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
         <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
@@ -116,6 +120,8 @@
               <div class="ba-fsbar__row"><span class="tb-dot tb-dot--ok" id="fs-dot"></span><span class="ba-vstat" id="fs-delay"></span><span class="tb-small" id="fs-why"></span>
                 <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
                 <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button">全部放開</button>
+                <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+                <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
                 <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
             </div>
           </div>

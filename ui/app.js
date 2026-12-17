@@ -893,6 +893,7 @@ async function vidTick() {
   catch (err) { vidShowStatus({ state: "closed", last_error: err.message }); return; }
   vidShowStatus(st);
   vidButtons(st.state);
+  recShow(st.record, st.state);
   kvmShowBars();
   if (curPage !== "bench") return;
   kvmRefresh();
@@ -1328,6 +1329,47 @@ async function textRead(region) {
   }
 }
 for (const id of ["vid-text", "kvm-text"]) $(id).addEventListener("click", textSelStart);
+
+/* 錄影：服務把擷取卡的畫面直接存檔，這一頁關掉也會繼續錄，所以狀態以服務為準。 */
+var recOn = false, recNoted = "";
+function recShow(r, state) {
+  const was = recOn;
+  recOn = !!(r && r.recording);
+  for (const b of document.querySelectorAll("[data-rec]")) {
+    b.classList.toggle("tb-hidden", !r || state === "closed");
+    if (b.dataset.rec !== "toggle") continue;
+    b.classList.toggle("tb-btn--danger", recOn);
+    b.firstElementChild.className = "tb-dot" + (recOn ? " tb-dot--danger" : "");
+    const s = recOn ? Math.floor(r.seconds) : 0;
+    b.lastElementChild.textContent = recOn ? `停止 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "錄影";
+  }
+  // 空間不夠、寫入失敗時服務會自己停，要講出來。
+  if (was && !recOn && r && r.note && r.note !== "已停止" && r.note !== recNoted) { recNoted = r.note; toast(r.note, "warn", 8000); }
+}
+// 操作中不開資料夾：跳出視窗會把鍵盤搶走。
+function recSaved(text) {
+  toast(text, "", 6000);
+  if (!kvmActive && !document.fullscreenElement) post("/api/video/record/folder", {}).catch(() => {});
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-rec]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    if (b.dataset.rec === "recent") {
+      const out = await post("/api/video/record/recent", {});
+      recSaved(`已把前 ${Math.round(out.seconds)} 秒存成 ${out.file}`);
+    } else if (recOn) {
+      const out = await post("/api/video/record/stop", {});
+      recShow(out, "running");
+      recSaved(`已存成 ${out.files.join("、")}`);
+    } else {
+      recNoted = "";
+      recShow(await post("/api/video/record/start", {}), "running");
+    }
+  } catch (err) { fail(err); }
+  b.disabled = false;
+});
 
 /* 全螢幕控制列：滑鼠停在最上緣一下才滑出，拖曳中不出現；離開控制列就收回。 */
 var fsPeekTimer = null;
