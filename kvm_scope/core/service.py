@@ -25,6 +25,7 @@ from .hidconfig import BACKENDS, HidConfig
 from .kvm import KvmManager
 from .video import VideoManager
 from .errors import ToolError
+from .framediff import FrameDiff
 from .permissions import PermissionStore
 from .storage import Storage, now_ms
 
@@ -111,6 +112,7 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
+        self.framediff = FrameDiff()
         # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
         # it is configured (it waits for a missing or busy port by itself),
         # FakeHid otherwise. An unusable setting must not keep UART capture from
@@ -317,6 +319,11 @@ class Service:
 
     def video_frame(self, wait_ms=0):
         return self.video.frame(wait_ms)
+
+    def video_frame_since(self, since, ignore=(), wait_ms=0):
+        """(meta, jpeg, diff): the newest frame and how it differs from frame `since`."""
+        meta, jpeg = self.video.frame(wait_ms)
+        return meta, jpeg, self.framediff.check(meta["seq"], jpeg, since or None, ignore)
 
     def video_wait_frame(self, after_seq=0, timeout=1.0):
         return self.video.wait_frame(after_seq, timeout)

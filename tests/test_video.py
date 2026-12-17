@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO))
 from kvm_scope import web  # noqa: E402
 from kvm_scope.core import mf, video  # noqa: E402
 from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.framediff import FrameDiff  # noqa: E402
 from kvm_scope.core.service import Service  # noqa: E402
 from kvm_scope.web_api import Api  # noqa: E402
 import mcp_server  # noqa: E402
@@ -954,6 +955,24 @@ class RouteCase(unittest.TestCase):
         self.assertEqual(resp.headers["X-Frame-Format"], "MJPG 1920x1080@60.0")
         self.assertEqual(data, b"\xff\xd8x")
 
+    def test_frame_since_skips_the_picture_when_nothing_changed(self):
+        self.json_request("POST", "/api/video/open", {"index": 0})
+        looks = {"now": bytes(160)}
+        self.service.framediff = FrameDiff(lambda jpeg: (64, 40, 16, 10, looks["now"]))
+        resp, data = self.request("GET", "/api/video/frame?since=0")       # first look
+        self.assertEqual((resp.headers["Content-Type"], data), ("image/jpeg", b"\xff\xd8x"))
+        status, body = self.json_request("GET", "/api/video/frame?since=7")
+        self.assertEqual((status, body["result"]["changed"], body["result"]["seq"]), (200, False, 7))
+        looks["now"] = bytes(159) + b"\xff"
+        resp, data = self.request("GET", "/api/video/frame?since=7")
+        self.assertEqual(data, b"\xff\xd8x")
+        self.assertEqual(json.loads(resp.headers["X-Frame-Diff"])["boxes"], [[0, 0, 64, 40]])
+        # a frame we never served cannot vouch for anything
+        resp, data = self.request("GET", "/api/video/frame?since=999")
+        self.assertEqual(json.loads(resp.headers["X-Frame-Diff"])["reason"], "unknown_frame")
+        status, _body = self.json_request("GET", "/api/video/frame?since=7&ignore=1,2,3")
+        self.assertEqual(status, 400)
+
     def test_frame_when_closed_maps_409(self):
         resp, data = self.request("GET", "/api/video/frame")
         self.assertEqual(resp.status, 409)
@@ -966,6 +985,83 @@ class RouteCase(unittest.TestCase):
         self.assertEqual(body["result"]["state"], "closed")
         status, body = self.json_request("GET", "/api/state")
         self.assertFalse(body["result"]["service"]["video_opened"])
+
+
+class FrameDiffTests(unittest.TestCase):
+    """灰階小圖 32x32，一點代表畫面 4x4。"""
+
+    def check(self, old, new, ignore=()):
+        shots = iter((old, new))
+        diff = FrameDiff(lambda _jpeg: next(shots))
+        diff.check(1, b"")
+        return diff.check(2, b"", 1, ignore)
+
+    @staticmethod
+    def shot(**pixels):
+        data = bytearray(32 * 32)
+        for at, value in pixels.items():
+            x, y = (int(n) for n in at[1:].split("_"))
+            data[y * 32 + x] = value
+        return 128, 128, 32, 32, bytes(data)
+
+    def test_noise_is_not_a_change_but_one_clear_pixel_is(self):
+        self.assertFalse(self.check(self.shot(), self.shot(p3_3=12, p20_9=8))["changed"])
+        self.assertEqual(self.check(self.shot(), self.shot(p20_3=40))["boxes"], [[64, 0, 64, 64]])
+
+    def test_ignored_rectangle_hides_only_what_is_fully_inside(self):
+        self.assertFalse(self.check(self.shot(), self.shot(p20_3=40), [(80, 12, 4, 4)])["changed"])
+        self.assertTrue(self.check(self.shot(), self.shot(p20_3=40), [(81, 12, 4, 4)])["changed"])
+        self.assertTrue(self.check(self.shot(), self.shot(p20_3=40, p21_3=40), [(80, 12, 4, 4)])["changed"])
+
+    def test_touching_cells_become_one_box(self):
+        self.assertEqual(self.check(self.shot(), self.shot(p1_1=99, p30_30=99))["boxes"],
+                         [[0, 0, 128, 128]])
+
+    def test_every_doubt_counts_as_changed(self):
+        self.assertEqual(self.check(self.shot(), (64, 64, 16, 16, bytes(256)))["reason"], "size_changed")
+
+        def broken(_jpeg):
+            raise OSError("no decoder")
+        result = FrameDiff(broken).check(1, b"", 1)
+        self.assertTrue(result["changed"])
+        self.assertIn("no decoder", result["reason"])
+
+
+class McpFrameSinceTests(unittest.TestCase):
+    class Daemon:
+        def __init__(self, *answer):
+            self.answer, self.params = answer, None
+
+        def get_bytes(self, _path, params=None):
+            self.params = params
+            return self.answer
+
+    def capture(self, *answer, **kwargs):
+        tools = mcp_server.Server.__new__(mcp_server.Server)
+        tools.daemon = self.Daemon(*answer)
+        return tools.tool_capture_frame(**kwargs), tools.daemon.params
+
+    def test_unchanged_has_no_image(self):
+        out, params = self.capture("application/json; charset=utf-8",
+                                   b'{"ok":true,"result":{"changed":false,"seq":9}}', {},
+                                   since=7, ignore=[[1, 2, 3, 4], [5, 6, 7, 8]])
+        self.assertEqual(out, {"changed": False, "seq": 9})
+        self.assertEqual(params, {"since": 7, "ignore": "1,2,3,4;5,6,7,8"})
+
+    def test_changed_tells_where(self):
+        out, _ = self.capture("image/jpeg", b"x", {"x-frame-seq": "9", "x-frame-diff":
+                              '{"changed": true, "boxes": [[0, 0, 64, 64]], "reason": null}'}, since=7)
+        self.assertEqual((out.meta["changed"], out.meta["changed_boxes"]), (True, [[0, 0, 64, 64]]))
+
+    def test_older_service_still_returns_the_picture(self):
+        out, _ = self.capture("image/jpeg", b"x", {"x-frame-seq": "9"}, since=7)
+        self.assertNotIn("changed", out.meta)
+
+    def test_ignore_is_validated(self):
+        mcp_server.validate_arguments("capture_frame", {"since": 3, "ignore": [[0, 0, 10, 10]]})
+        for bad in ([[0, 0, 10]], [0, 0, 10, 10], [[0, 0, -1, 10]], [["0", 0, 1, 1]]):
+            with self.assertRaises(mcp_server.DaemonError):
+                mcp_server.validate_arguments("capture_frame", {"ignore": bad})
 
 
 class McpSchemaTests(unittest.TestCase):

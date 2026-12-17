@@ -103,6 +103,15 @@ def qs_int(query, field, default):
         raise HttpError(400, "INVALID_REQUEST", f"查詢參數 {field} 必須是整數。")
 
 
+def parse_rects(text):
+    """"x,y,w,h;x,y,w,h" in frame pixels -> list of 4-tuples (at most 16)."""
+    if not text:
+        return []
+    if not re.fullmatch(r"\d{1,5}(,\d{1,5}){3}(;\d{1,5}(,\d{1,5}){3}){0,15}", text):
+        raise HttpError(400, "INVALID_REQUEST", "ignore 必須是 x,y,w,h，多塊用分號隔開（最多 16 塊）。")
+    return [tuple(int(n) for n in rect.split(",")) for rect in text.split(";")]
+
+
 class Api:
     def __init__(self, service, manifest, server):
         self.service = service
@@ -360,7 +369,16 @@ class Api:
         if method == "POST" and path == "/api/video/close":
             return ok(self.service.video_close())
         if method == "GET" and path == "/api/video/frame":
-            meta, jpeg = self.service.video_frame(qs_int(query, "wait_ms", 0))
+            # since=N (0 = only remember this one): compare with a frame the client already has.
+            since = qs_int(query, "since", None)
+            diff = None
+            if since is None:
+                meta, jpeg = self.service.video_frame(qs_int(query, "wait_ms", 0))
+            else:
+                meta, jpeg, diff = self.service.video_frame_since(
+                    since, parse_rects(query.get("ignore", [""])[0]), qs_int(query, "wait_ms", 0))
+                if not diff["changed"]:
+                    return ok({"changed": False, "since": since, **meta})
             fmt = meta["format"]
             # X-Frame-* carries frame provenance so binary clients (MCP base64,
             # the UI) need no second request to know which frame this is.
@@ -368,7 +386,8 @@ class Api:
                                  headers={"X-Frame-Seq": str(meta["seq"]),
                                           "X-Frame-Captured-Utc-Ms": str(meta["captured_utc_ms"]),
                                           "X-Frame-Measured-Fps": str(meta["measured_fps"]),
-                                          "X-Frame-Format": f"{fmt['fourcc']} {fmt['width']}x{fmt['height']}@{fmt['fps']}"})
+                                          "X-Frame-Format": f"{fmt['fourcc']} {fmt['width']}x{fmt['height']}@{fmt['fps']}",
+                                          **({"X-Frame-Diff": json.dumps(diff)} if diff else {})})
 
         # ----- operational memory (plan §12: data only, no permission surface) -----
         if method == "GET" and path == "/api/memory/status":

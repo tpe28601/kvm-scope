@@ -34,6 +34,11 @@ ID = {**TEXT, "pattern": r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"}
 PROJ = {"type": "string", "minLength": 1, "maxLength": 64, "pattern": r"[A-Za-z0-9_-]{1,64}"}
 
 
+# Screen rectangles [x, y, width, height] in frame pixels.
+RECTS = {"type": "array", "maxItems": 16, "items": {
+    "type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0}}}
+
+
 def integer(minimum, maximum):
     return {"type": "integer", "minimum": minimum, "maximum": maximum}
 
@@ -150,8 +155,12 @@ TOOLS = {
         "input signal many capture cards emit nothing (or fail to start streaming, e.g. "
         "0xC00D3704): FRAME_NOT_READY / VIDEO_DEVICE_LOST means check the source, not the "
         "code; VIDEO_CLOSING means a previous close has not finished - retry close "
-        "(a wedged driver ends as state=abandoned, then reopen after fixing the source).",
-        {"wait_ms": integer(0, 15000)}),
+        "(a wedged driver ends as state=abandoned, then reopen after fixing the source). "
+        "Pass since=<seq of the last frame you received> to save tokens: when the screen still "
+        "looks the same you get {changed:false} and no image; otherwise the image plus "
+        "changed_boxes [[x,y,w,h]] in screen pixels. ignore lists rectangles to leave out of the "
+        "comparison, such as a clock; a change inside them is not reported.",
+        {"wait_ms": integer(0, 15000), "since": integer(1, 2 ** 53), "ignore": RECTS}),
     # ----- HID injection (K1 Web KVM; same console_hid gate as console_send) --
     "hid_key": tool(
         "Press a key or key combo on the DUT through the HID injector, e.g. 'F2', 'Enter', "
@@ -177,9 +186,11 @@ TOOLS = {
         "All items are checked before anything is sent; the whole batch may take at most 25 s. "
         "It does not look at the screen between items, so never put a step that saves, deletes, "
         "flashes or confirms after one whose result you have not seen. return_frame waits "
-        "settle_ms (default 300) and adds the newest frame. Requires console_hid.",
+        "settle_ms (default 300) and adds the newest frame; since and ignore work as in "
+        "capture_frame. Requires console_hid.",
         {"dut_id": ID, "actions": {"type": "array", "maxItems": 32, "items": {"type": "object"}},
-         "return_frame": boolean(), "settle_ms": integer(0, 5000)}, ["dut_id", "actions"]),
+         "return_frame": boolean(), "settle_ms": integer(0, 5000),
+         "since": integer(1, 2 ** 53), "ignore": RECTS}, ["dut_id", "actions"]),
     "hid_mouse": tool(
         "Move / click the DUT mouse. Absolute coordinates 0..4095 on both axes (0,0 = top left "
         "of the DUT screen; map from a capture_frame pixel as x*4095/width) work in a booted OS "
@@ -357,6 +368,9 @@ def validate_arguments(name, arguments):
                 py = {"string": str, "integer": int, "number": (int, float),
                       "object": dict}.get(rules["items"].get("type"))
                 valid = py is None or all(type(v) is py or isinstance(v, py) for v in value)
+                if rules is RECTS:
+                    valid = all(isinstance(r, list) and len(r) == 4
+                                and all(type(n) is int and n >= 0 for n in r) for r in value)
         else:
             valid = isinstance(value, dict)
         if not valid:
@@ -810,14 +824,25 @@ class Server:
     def tool_video_status(self):
         return self._get("/api/video/status")
 
-    def tool_capture_frame(self, wait_ms=None):
-        params = {"wait_ms": wait_ms} if wait_ms else None
+    def tool_capture_frame(self, wait_ms=None, since=None, ignore=None):
+        params = {"since": since or 0}
+        if wait_ms:
+            params["wait_ms"] = wait_ms
+        if ignore:
+            params["ignore"] = ";".join(",".join(str(int(n)) for n in rect) for rect in ignore)
         mime, data, headers = self.daemon.get_bytes("/api/video/frame", params)
+        if "json" in mime:           # nothing changed: the service sent no picture
+            return json.loads(data)["result"]
         meta = {"bytes": len(data), "mimeType": mime,
                 "seq": headers.get("x-frame-seq"),
                 "captured_utc_ms": headers.get("x-frame-captured-utc-ms"),
                 "measured_fps": headers.get("x-frame-measured-fps"),
                 "format": headers.get("x-frame-format")}
+        diff = json.loads(headers.get("x-frame-diff") or "{}")
+        if since and diff:
+            meta.update(changed=True, changed_boxes=diff["boxes"])
+            if diff["reason"]:
+                meta["compare_note"] = diff["reason"]
         return FrameResult(meta, data, mime)
 
     def tool_diag_memory(self):
@@ -832,15 +857,18 @@ class Server:
             body["interval_ms"] = interval_ms
         return self._post("/api/hid/key", body)
 
-    def tool_hid_actions(self, dut_id, actions, return_frame=False, settle_ms=300):
+    def tool_hid_actions(self, dut_id, actions, return_frame=False, settle_ms=300,
+                         since=None, ignore=None):
         result = self._post("/api/hid/actions", {"dut_id": dut_id, "actions": actions})
         if not return_frame:
             return result
         time.sleep(settle_ms / 1000.0)
         try:
-            frame = self.tool_capture_frame()
+            frame = self.tool_capture_frame(since=since, ignore=ignore)
         except DaemonError as exc:   # the input did go out: say so instead of failing the call
             return {**result, "frame_error": f"{exc.code}: {exc}"}
+        if isinstance(frame, dict):
+            return {**frame, **result}
         frame.meta.update(result)
         return frame
 

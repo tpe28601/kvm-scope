@@ -42,6 +42,21 @@ class WicStructTests(unittest.TestCase):
     def test_pattern_size(self):
         self.assertEqual(len(wic.test_pattern_nv12(64, 32)), 64 * 32 * 3 // 2)
 
+    @unittest.skipUnless(sys.platform == "win32", "WIC 只在 Windows")
+    def test_decode_gray_reads_back_what_was_encoded(self):
+        mf.ensure_thread_com()
+        encoder = wic.JpegEncoder(64, 32, 95)
+        try:                                  # left half black, right half white
+            jpeg = encoder.encode_nv12((bytes(32) + b"\xff" * 32) * 32 + b"\x80" * (64 * 16))
+        finally:
+            encoder.close()
+        w, h, sw, sh, gray = wic.decode_gray(jpeg, 4)
+        self.assertEqual((w, h, sw, sh, len(gray)), (64, 32, 16, 8, 128))
+        self.assertLess(gray[2], 20)
+        self.assertGreater(gray[13], 235)
+        with self.assertRaises(wic.WicError):
+            wic.decode_gray(b"not a jpeg", 4)
+
     def test_encoder_unavailable_off_windows(self):
         if hasattr(ctypes, "windll"):
             self.skipTest("Windows has WIC")

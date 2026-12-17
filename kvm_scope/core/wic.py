@@ -51,6 +51,7 @@ IID_IWICImagingFactory = GUID.parse("ec5ec8a9-c395-4314-9c77-54d7a935ff70")
 IID_IWICPlanarBitmapFrameEncode = GUID.parse("f928b7b8-2221-40c1-b72e-7e82f1974d1a")
 GUID_ContainerFormatJpeg = GUID.parse("19e4a5aa-5662-4fc5-a0c0-1758028e1057")
 GUID_WICPixelFormat24bppBGR = GUID.parse("6fddc324-4e03-4bfe-b185-3d77768dc90c")
+GUID_WICPixelFormat8bppGray = GUID.parse("6fddc324-4e03-4bfe-b185-3d77768dc908")
 GUID_WICPixelFormat8bppY = GUID.parse("91b4db54-2df9-42f0-b449-2909bb3df88e")
 GUID_WICPixelFormat16bppCbCr = GUID.parse("ff95ba6e-11e0-4263-bb45-01721f3460a4")
 
@@ -77,6 +78,11 @@ class WICBitmapPlane(ctypes.Structure):
 
 # vtable slots (IUnknown 0..2)
 F_CREATE_ENCODER = 8            # IWICImagingFactory::CreateEncoder
+F_DECODER_FROM_STREAM, F_CREATE_CONVERTER, F_CREATE_SCALER = 4, 10, 11
+D_GET_FRAME = 13                # IWICBitmapDecoder::GetFrame
+SRC_GET_SIZE, SRC_COPY_PIXELS = 3, 7   # IWICBitmapSource
+SRC_INITIALIZE = 8              # IWICFormatConverter / IWICBitmapScaler ::Initialize
+SCALE_FANT = 3                  # averages every source pixel, so thin text is not skipped
 E_INITIALIZE, E_CREATE_NEW_FRAME, E_COMMIT = 3, 10, 11   # IWICBitmapEncoder
 FR_INITIALIZE, FR_SET_SIZE, FR_SET_PIXEL_FORMAT, FR_COMMIT = 3, 4, 6, 12  # IWICBitmapFrameEncode
 PB_WRITE = 4                    # IPropertyBag2::Write
@@ -244,6 +250,63 @@ class JpegEncoder:
         self.frames += 1
         self.last_ms = (time.perf_counter() - t0) * 1000.0
         return out
+
+
+def decode_gray(jpeg, scale=1):
+    """JPEG -> (width, height, small_width, small_height, 8-bit grey bytes).
+
+    The calling thread must have COM initialised (mf.ensure_thread_com)."""
+    if not hasattr(ctypes, "windll"):
+        raise WicError("WIC 只能在 Windows 上使用")
+    ole32, shlwapi = ctypes.WinDLL("ole32"), ctypes.WinDLL("shlwapi")
+    ole32.CoCreateInstance.argtypes = [POINTER(GUID), c_void_p, c_uint,
+                                       POINTER(GUID), POINTER(c_void_p)]
+    shlwapi.SHCreateMemStream.argtypes = [ctypes.c_char_p, c_uint]
+    shlwapi.SHCreateMemStream.restype = c_void_p
+    held = []                        # released in reverse order
+
+    def made(call):
+        out = c_void_p()
+        call(byref(out))
+        held.append(out.value)
+        return out.value
+
+    try:
+        f = made(lambda out: _check(ole32.CoCreateInstance(
+            byref(CLSID_WICImagingFactory), None, CLSCTX_INPROC_SERVER,
+            byref(IID_IWICImagingFactory), out), "CoCreateInstance(WICImagingFactory)"))
+        stream = shlwapi.SHCreateMemStream(jpeg, len(jpeg))   # copies the bytes
+        if not stream:
+            raise WicError("SHCreateMemStream 失敗")
+        held.append(stream)
+        decoder = made(lambda out: _check(
+            _call(f, F_DECODER_FROM_STREAM, [c_void_p, c_void_p, c_uint, c_void_p])(
+                f, stream, None, 0, out), "CreateDecoderFromStream"))
+        frame = made(lambda out: _check(
+            _call(decoder, D_GET_FRAME, [c_uint, c_void_p])(decoder, 0, out), "GetFrame"))
+        w, h = c_uint(), c_uint()
+        _check(_call(frame, SRC_GET_SIZE, [c_void_p, c_void_p])(frame, byref(w), byref(h)),
+               "GetSize")
+        sw, sh = max(1, w.value // scale), max(1, h.value // scale)
+        gray = made(lambda out: _check(
+            _call(f, F_CREATE_CONVERTER, [c_void_p])(f, out), "CreateFormatConverter"))
+        _check(_call(gray, SRC_INITIALIZE, [c_void_p, c_void_p, c_uint, c_void_p,
+                                            ctypes.c_double, c_uint])(
+            gray, frame, byref(GUID_WICPixelFormat8bppGray), 0, None, 0.0, 0),
+            "FormatConverter::Initialize")
+        source = gray
+        if (sw, sh) != (w.value, h.value):
+            source = made(lambda out: _check(
+                _call(f, F_CREATE_SCALER, [c_void_p])(f, out), "CreateBitmapScaler"))
+            _check(_call(source, SRC_INITIALIZE, [c_void_p, c_uint, c_uint, c_uint])(
+                source, gray, sw, sh, SCALE_FANT), "BitmapScaler::Initialize")
+        pixels = ctypes.create_string_buffer(sw * sh)
+        _check(_call(source, SRC_COPY_PIXELS, [c_void_p, c_uint, c_uint, c_void_p])(
+            source, None, sw, sw * sh, pixels), "CopyPixels")
+        return w.value, h.value, sw, sh, pixels.raw
+    finally:
+        for obj in reversed(held):
+            _release(obj)
 
 
 def test_pattern_nv12(width, height):
