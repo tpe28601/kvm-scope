@@ -22,7 +22,8 @@ _spec.loader.exec_module(ch9329_baud)
 
 from bios_automation.core import ch9329, hid, kvm  # noqa: E402
 from bios_automation.core.ch9329 import (CMD_GET_INFO, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
-                                         Ch9329, build_response, parse_response)  # noqa: E402
+                                         Ch9329, MIN_FRAME_GAP_SEC,
+                                         build_response, parse_response)  # noqa: E402
 from bios_automation.core.errors import ToolError  # noqa: E402
 
 
@@ -336,6 +337,58 @@ class PointerCoalescingTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(last_abs[2:4], "little"), 3000)  # not (0,0)
 
 
+class FramePacingTests(unittest.TestCase):
+    """115200 後晶片被餵太快會回 0xE4（2026-12-17 實機掃測）。
+
+    同一顆 V3.4：400/s 連打 0 錯、800/s 約 12% 毀損（UART FIFO 在韌體處理
+    上一幀時溢位）。worker 因此對每條寫上線路的影格強制 MIN_FRAME_GAP_SEC
+    間距：腳本再怎麼連打，丟的都在共態槽裡，不會發生在線上。"""
+
+    class ClockPort(EchoPort):
+        """記錄每次 write() 的時刻，讓測試能量出實際的線上間距。"""
+
+        def __init__(self):
+            super().__init__()
+            self.stamps = []
+
+        def write(self, data):
+            self.stamps.append(time.monotonic())
+            return super().write(data)
+
+    def setUp(self):
+        self.port = self.ClockPort()
+        self.backend = Ch9329("COM9", port=self.port)
+        wait_until(lambda: self.backend.chip is not None, what="GET_INFO 回應")
+
+    def tearDown(self):
+        self.backend.close()
+
+    def test_flooded_moves_never_outrun_the_chip_on_the_wire(self):
+        # 以 0.5 ms 間隔連續餵 40 幀（快過 2.5 ms 節拍）：共態槽吸收過剩，
+        # 線路上的相鄰寫入必須拉開到節拍間距，最新位置最終必送。
+        start = len(self.port.requests)
+        t0 = time.monotonic()
+        for x in range(40):
+            while time.monotonic() - t0 < x * 0.0005:
+                pass
+            self.backend.send_mouse(0, 20 + x * 40, 300)
+        time.sleep(0.3)                                    # 讓 worker 把尾巴寫完
+        marks = self.port.stamps[start:]
+        self.assertGreaterEqual(len(marks), 2)             # 有相鄰兩幀才量得到間距
+        self.assertLess(len(marks), 40)                    # 遠比餵進來的慢（共態＋節拍）
+        gaps = [b - a for a, b in zip(marks, marks[1:])]
+        self.assertGreaterEqual(min(gaps), MIN_FRAME_GAP_SEC * 0.8)  # sleep 可能略早返回
+        last = [p for c, p in self.port.requests[start:] if c == CMD_MS_ABS][-1]
+        self.assertEqual(int.from_bytes(last[2:4], "little"), 20 + 39 * 40)  # 最新位置必送
+
+    def test_keyboard_frames_overtake_a_paced_pointer_stream(self):
+        for x in range(40):
+            self.backend.send_mouse(0, x * 50, 100)
+        t0 = time.perf_counter()
+        self.backend.send_keyboard(0, [0x04])   # 'a'：佇列優先＋最多一個影格間距
+        self.assertLess(time.perf_counter() - t0, 0.1)
+
+
 class KvmIntegrationTests(unittest.TestCase):
     """KvmManager driven by the real backend: the whole path, no hardware."""
 
@@ -474,6 +527,48 @@ class BaudToolCase(unittest.TestCase):
         self.assertEqual(info[0], 0x34)             # V3.4 是資料，不是錯誤碼
         with self.assertRaises(ToolError):          # 0xC9：SET_PARA_CFG 被拒
             chip._checked(ch9329_baud.CMD_SET_PARA_CFG, 0xC9, bytes([0xE5]))
+
+    def test_xfer_drives_the_serial_port_it_opened(self):
+        # 2026-12-17 實機第一次跑 `show` 就在這裡炸：xfer 寫成 `port = self.open()`，
+        # 而 open() 回的是 Chip 自己（鏈式設計），write() 打到錯的物件，
+        # 序列埠從未送出任何指令。單測抓不到，因為 ReadOnlyChip 直接覆寫
+        # info()/read_params()，整個繞過 xfer。
+        class FakeSerial:
+            def __init__(self, reply):
+                self.written = bytearray()
+                self._reply = reply
+                self.pending = bytearray()
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, data):
+                self.written.extend(data)
+                self.pending.extend(self._reply)
+
+            @property
+            def in_waiting(self):
+                return len(self.pending)
+
+            def read(self, n=-1):
+                out = bytes(self.pending[:n])
+                del self.pending[:n]
+                return out
+
+        fake = FakeSerial(build_response(ch9329_baud.CMD_GET_PARA_CFG, self.REAL))
+        seen = []
+
+        def fake_open(config):
+            seen.append((config.device, config.baudrate))
+            return fake
+
+        chip = ch9329_baud.Chip("COM10", 9600)
+        with mock.patch.object(ch9329_baud, "open_port", fake_open):
+            payload = chip.read_params()
+        self.assertEqual(seen, [("COM10", 9600)])   # 用呼叫端要的埠與鮑率開啟
+        self.assertEqual(bytes(fake.written),
+                         hid.ch9329_frame(ch9329_baud.CMD_GET_PARA_CFG, b""))
+        self.assertEqual(payload, self.REAL)
 
     def test_verify_accepts_only_a_block_that_says_the_new_rate(self):
         block = ch9329_baud.patch_baud(self.REAL, 115200)

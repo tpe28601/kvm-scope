@@ -89,13 +89,13 @@
 
 ## 審查發現（已結案 2026-12-17）
 
-`core/kvm.py` 的 `_ensure_free()` 只在「人正在操作**另一台** SUT」時擋 AI 注入；人與 AI 操作**同一台** SUT 時不擋，而 AI 的 `key()`／`type_text()` 過去會先呼叫 `self.state.release_all()`，把操作者正按住的鍵（例如 POST 期間按著的 F2）鬆掉，且網頁端不會知道。**決定照 One-KVM 做**：One-KVM 的 `src/hid/input_session.rs` 對「斷線釋放」的規則是 *release only this connection's held inputs, never reset an idle peer*，並在 doc comment 明言 connection-wide reset 是該避免的做法（多客戶端同鍵衝突被標為未解的 ownership policy 問題，其 MCP 注入走 `send_keyboard_confirmed` 直入、不做全域預清）。本工具跟進：`key()`／`type_text()` 不再 `release_all()`（`tap_combo` 本来就只按放自己的 code），人類的鍵不會再被 AI 鬆掉。保留的已知限制與 One-KVM 相同：人類按住 modifier 時 AI 打字會變成組合鍵（報告是叠加值）、人機同按同一鍵會互相干擾——這是「單一主控端」前提下雙邊共有的未解問題。測試：`tests/test_kvm.py` 的 `test_ai_key_does_not_release_human_held_key`、`test_ai_type_text_keeps_held_modifier_pressed`。
+`core/kvm.py` 的 `_ensure_free()` 只在「人正在操作**另一台** SUT」時擋 AI 注入；人與 AI 操作**同一台** SUT 時不擋，而 AI 的 `key()`／`type_text()` 過去會先呼叫 `self.state.release_all()`，把操作者正按住的鍵（例如 POST 期間按著的 F2）鬆掉，且網頁端不會知道。**決定照 One-KVM 做**：One-KVM 的 `src/hid/input_session.rs` 對「斷線釋放」的規則是 *release only this connection's held inputs, never reset an idle peer*，並在 doc comment 明言 connection-wide reset 是該避免的做法（多客戶端同鍵衝突被標為未解的 ownership policy 問題，其 MCP 注入走 `send_keyboard_confirmed` 直入、不做全域預清）。本工具跟進：`key()`／`type_text()` 不再 `release_all()`（`tap_combo` 本來就只按放自己的 code），人類的鍵不會再被 AI 鬆掉。保留的已知限制與 One-KVM 相同：人類按住 modifier 時 AI 打字會變成組合鍵（報告是疊加值）、人機同按同一鍵會互相干擾——這是「單一主控端」前提下雙邊共有的未解問題。測試：`tests/test_kvm.py` 的 `test_ai_key_does_not_release_human_held_key`、`test_ai_type_text_keeps_held_modifier_pressed`。
 
 ## 後續行動
 
 - [x] 量測 `/api/video/stream` 端到端延遲：2026-12-17 以影格自帶的 `X-Captured-Utc-Ms` 比對，daemon 收到擷取卡 → 本機客戶端中位數 17.9 ms（不節流 60.5 fps；`?fps=30` 為 30.0 fps），瀏覽器端顯示延遲 7～19 ms。擷取卡內部（HDMI 進 → USB 出）那一段量不到。**判定：不需要 WebRTC。**
 - [x] 量測「動手 → 看到」的分解：HTTP 到 daemon 收下 1 ms；指標移動到影格裡看到變化中位 79 ms，其中約 70 ms 是擷取卡 HDMI 進 → USB 出的固有成本（MJPG 79 ms 對 NV12 80 ms，換格式無效）；9600 線路容量 74 條/秒（掃動 2 秒送出 3833 次移動，只有 155 條真的寫入）。
-- [ ] 決定是否把 CH9329 鮑率改到 115200：工具 `tools/ch9329_baud.py`（預設不寫入），流程、欄位證據與救援見 `docs/ch9329-baud.md`。**尚未執行寫入**。
+- [x] 決定是否把 CH9329 鮑率改到 115200：2026-12-17 已執行（`SET` 腳有拉出來、救援路徑成立後才動手）。寫入成功、讀回 `115200`、`hid.json` 同步；指標端到端中位 79 → 46 ms。寫入後另發現晶片 400 條/秒的吞吐 Cliff，以寫入節拍修正，細節見 `docs/ch9329-baud.md`。
 - [ ] 確認擷取卡有無音頻回傳（CH9329 模組已確認：FT232R `COM10` → CH9329 韌體 `V3.4`；擷取卡為 UGREEN `VID_345F PID_2130`）。
 - [ ] 決定是否實作串口繼電器電源控制（優先序最高：重開機與強制關機是 BIOS 測試高頻需求）。
 - [x] 確認 `_ensure_free()` 的人機互斥語意：2026-12-17 照 One-KVM 修正，AI 注入不再 `release_all()` 鬆人類的鍵（詳見上節「審查發現」）。

@@ -158,7 +158,8 @@ class Chip:
 
     def xfer(self, cmd, payload=b"", wait=0.8):
         """Send one frame, return the reply payload; raise on an error reply."""
-        port = self.open()
+        self.open()
+        port = self._port  # open() returns self; the serial port is _port
         try:
             port.reset_input_buffer()
         except Exception:  # noqa: BLE001 - not every transport implements it

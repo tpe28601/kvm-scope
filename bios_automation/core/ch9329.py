@@ -60,6 +60,15 @@ DEFAULT_BAUD = 9600  # CH9329 factory setting; 115200 only after SET_PARA_CFG
 RESPONSE_TIMEOUT_SEC = 0.5
 CALL_TIMEOUT_SEC = 2.0
 MAX_QUEUED = 64      # pointer moves are coalesced, so this is a safety valve
+# Measured on the live chip (V3.4 @ 115200, 2026-12-17): bursts of 100-400
+# reports/s reach the wire with zero corruption, 800/s corrupts ~12% (the chip
+# answers 0xE4 checksum: its UART FIFO overruns while firmware still digests
+# the previous frame). Fire-and-forget frames therefore keep a minimum spacing
+# of 1/400 s. Real input never reaches that (a browser sends at most ~125/s);
+# scripted floods are exactly what the newest-wins move slot exists to absorb.
+# (Windows quantises sleep() to the system tick, so a sustained burst paces
+# even coarser, ~1/16 ms -- conservative is the safe direction here.)
+MIN_FRAME_GAP_SEC = 0.0025
 
 # CH9329 firmware error codes (response data[0]).
 ERROR_CODES = {
@@ -166,6 +175,7 @@ class Ch9329:
         self.connected = False
         self._buttons = 0
         self._pos = (ABS_MAX // 2, ABS_MAX // 2)
+        self._next_fire = 0.0       # pacing clock, see MIN_FRAME_GAP_SEC
 
         if self._port is None:
             self._open()
@@ -266,11 +276,20 @@ class Ch9329:
                     self._move_slot = None
                     expect, done, box = False, None, None
             try:
+                if not expect:
+                    # Pacing (MIN_FRAME_GAP_SEC): frames the chip never ACK-waits
+                    # for must not outrun its UART FIFO. A queued keyboard frame
+                    # may wait up to that gap behind here; a corrupt report costs
+                    # far more than 2.5 ms.
+                    wait = self._next_fire - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
                 self._drain_locked(carry)  # answers from earlier fire-and-forget frames
                 try:
                     self._port.write(bytes(frame))
                 except Exception as exc:  # noqa: BLE001 - the port died under us
                     raise ToolError("HID_WRITE_FAILED", f"寫入 CH9329 失敗：{exc}", 500) from exc
+                self._next_fire = time.monotonic() + MIN_FRAME_GAP_SEC
                 if expect:
                     reply = self._read_response(carry,
                                                 time.monotonic() + RESPONSE_TIMEOUT_SEC)

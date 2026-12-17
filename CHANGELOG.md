@@ -31,10 +31,10 @@
 - 實機已驗證：滑鼠移動為像素級（送 `x=1493, y=2048` → 指標落在 699,539 px；點擊後狀態列游標欄位與換算結果一致），一次點擊正好 3 筆報告（移動／按下／釋放），`errors: 0`、`dropped_moves: 0`、按壓結束後 `buttons` 回到 0。鍵盤端以 receipts 核對到送出的封包內容正確（`57 ab 00 02 08 …`、按下帶 usage、釋放為全零、每狀態各一幀），晶片逐條回成功。
 - 尚未驗證：鍵盤打字的 1:1 對應。DUT 目前處在中文輸入法（注音），字母與數字會被 IME 拿去做組字／選字，畫面出現的亂碼與長串符號來自於此，不能算在 CH9329 頭上；需把 DUT 切到英文輸入法再打一次 26 個小寫字母比對。另有一次「整行被選取」的現象（像是 Shift 未釋放）後續無法重現，持續觀察。
 - 新增 `GET/POST /api/hid/config` 與「設定 › 鍵盤滑鼠」面板（K2 缺的操作介面，`HidConfig.save()` 從此有呼叫端）：切換 fake／CH9329、選序列埠（複用埠表的穩定識別碼下拉）、選鮑率。回應同時給 `requested`（hid.json 現值）、`applied`（開機時實際開啟的值）與 `effective`（執行中後端），`restart_required = requested != applied`，頁面把「使用中／已儲存待重啟」兩列並排顯示，不會讓人誤以為按了儲存就生效。寫入走 `HidConfig.save()` 的全部驗證（後端白名單、ch9329 必填埠、鮑率 1200..2M），並記一筆 `hid.config` 事件；環境變數覆蓋仍贏過檔案。測試：`tests/test_web.py` 加 3 條。
-- AI 注入不再鬆掉人類正按住的鍵（照 One-KVM 的 `input_session` 規則：*release only this connection's held inputs, never reset an idle peer*）：`key()`／`type_text()` 移除注入前的 `release_all()`——舊行為會在人類 POST 中途按著 F2 時被 AI 打字的瞬間把 F2 鬆掉，而且網頁端不會知道。`tap_combo` 本来就只按放自己的 code，人類的鍵不受影響；同時保留與 One-KVM 相同的已知限制：人類按住 modifier 時 AI 打字會變成組合鍵（報告是叠加值）、人機同按同一鍵會互相干擾（One-KVM 標為「單一主控端」前提下未解的 ownership policy 問題，並在 doc comment 明言不該用 connection-wide reset 解）。`_ensure_free()` 仍擋「注入到別人正在操作的另一台 SUT」。測試：`tests/test_kvm.py` 加 2 條釘住新語意；判定與證據記錄於 `docs/one-kvm-evaluation.md`「審查發現」。
-- 尚未做的：改晶片鮑率（`SET_PARA_CFG` 會寫入晶片，有變磚風險）；工具與文件已就緒，**尚未執行寫入**，見下節。
+- AI 注入不再鬆掉人類正按住的鍵（照 One-KVM 的 `input_session` 規則：*release only this connection's held inputs, never reset an idle peer*）：`key()`／`type_text()` 移除注入前的 `release_all()`——舊行為會在人類 POST 中途按著 F2 時被 AI 打字的瞬間把 F2 鬆掉，而且網頁端不會知道。`tap_combo` 本來就只按放自己的 code，人類的鍵不受影響；同時保留與 One-KVM 相同的已知限制：人類按住 modifier 時 AI 打字會變成組合鍵（報告是疊加值）、人機同按同一鍵會互相干擾（One-KVM 標為「單一主控端」前提下未解的 ownership policy 問題，並在 doc comment 明言不該用 connection-wide reset 解）。`_ensure_free()` 仍擋「注入到別人正在操作的另一台 SUT」。測試：`tests/test_kvm.py` 加 2 條釘住新語意；判定與證據記錄於 `docs/one-kvm-evaluation.md`「審查發現」。
+- 改晶片鮑率已執行（2026-12-17）：9600 → 115200，見下節。
 
-### CH9329 鮑率（2026-12-17：量到成因，工具就緒但未執行寫入）
+### CH9329 鮑率（2026-12-17：量到成因 → 已寫入 115200 → 補上寫入節拍）
 
 - 量出「滑鼠指標不跟手」的兩段成因：9600 下掃動 2 秒送出 3833 次移動，只有 155 條真的進序列埠（77 條/秒，理論上限 74），其餘被 newest-wins 融掉；端到端（送出移動 → 影格裡看到變化）中位 79 ms，其中約 70 ms 是擷取卡 HDMI 進→USB 出的固有延遲（MJPG 79 ms 對 NV12 80 ms，換格式無效）。
 - 新增 `tools/ch9329_baud.py`：`scan`（掃哪些鮑率有回應，兼作救援探測）、`show`、`plan`（列出會改哪幾個 bytes 與完整封包，不寫）、`apply`（存原值 → 寫入 → 讀回驗證 → 需要時送 `RESET` → 120 條誤碼測試 → 可順帶改 `hid.json`）、`revert`（把存檔原封不動寫回）。沒有 `--yes` 一律不寫；`--stop-daemon` 負責把 daemon 持有的 COM10 換出來。
@@ -42,6 +42,10 @@
 - 只讀實測：這顆晶片（`V3.4`）只在 9600 回應，19200／38400／57600／115200 完全沒回應（沒有自動偵測）；正常模式即可 `GET_PARA_CFG` 讀出 50 bytes，offset 11..14 為 `1A86:E129`（與 One-KVM 驅動同一個位移），鮑率欄位 `0x00002580` = 9600。
 - 新增 `docs/ch9329-baud.md`：欄位定位的證據、操作流程與驗收方式、三種失敗情境（寫入被拒／晶片在新鮑率／完全沒回應）的救援路徑，以及動手前還沒確認的四件事（含 `SET` 腳有沒有從模組拉出來）。
 - 測試：`tests/test_ch9329.py` 加 7 條，基準是實機讀到的那 50 bytes（改鮑率只會動到鮑率欄位、封包格式、存檔可被 `revert` 讀回、回應依 0xC0 旗狀判斷而非把 `GET_INFO` 的版本號當錯誤、驗證只認真的讀回值）。
+- **已執行 `apply`（SET 腳有拉出、救援路徑成立後）**：9600 → 115200 成功。流程照工具設計走——50 bytes 原值先存到 `%LOCALAPPDATA%\DevToolbox\bios-automation\ch9329-params-20261217T043355Z.json`（`revert --from <該檔> --yes` 可還原）→ 只改鮑率 4 bytes → 寫入後在新鮑率讀不到、回 9600 確認參數區已是新值 → 補送 `RESET` 生效 → 讀回 `0x0001C200` = 115200、其餘欄位逐 bytes 不變 → 120 條煙測 0 錯誤 → `hid.json` 同步。重啟 daemon 後 `hid_status` 為 `baud: 115200`。
+- 寫入後的實測：指標移動 → 影格裡看到變化，中位 **79 ms → 46 ms**；掃動 2 秒的線路寫入量 155 → 661～1785 條，畫面端更新頂到 60 fps 上限。
+- 修 `tools/ch9329_baud.py` 一個上機才炸的 bug：`Chip.xfer` 寫成 `port = self.open()`，而 `open()` 回的是 `Chip` 自己（鏈式設計），`write()` 打到錯的物件——`show`／`apply` 對實機從未成功過。單測抓不到是因為 `ReadOnlyChip` 覆寫了 `info()`／`read_params()`、整個繞過 `xfer`。改為 `self.open()` 後取 `_port`，並補回歸測試 `test_xfer_drives_the_serial_port_it_opened`（用假序列埠釘住「指令寫進開好的埠」）。
+- 115200 的新限制——**晶片吞吐 Cliff**（受控掃測，經 `/api/kvm/input` 以 100/200/400/800/1600 條/秒連打，誤差計來自 `hid_status`）：≤400/s 線路 0 毀損；800/s 約 12% 的影格收到 `0xE4`（checksum 不符）——晶片 UART FIFO 在韌體處理上一幀時溢位；空閒期間殘留的錯誤 ACK 會到下一次寫入才被 `_drain_locked` 撿走計數，所以 `errors` 的增量會落後於洪水，屬設計行為。**修法**：`core/ch9329.py` 新增 `MIN_FRAME_GAP_SEC = 0.0025`（400/s），寫入執行緒在 fire-and-forget 影格上線前补足間距（等 ACK 的鍵盤影格不必睡眠，但同樣重設時鐘，最多讓鍵盤影格多等一個間距）。Windows 把 sleep 量化到系統鐘（~15.6 ms），持續洪水實際線速約 330/s——比 400 更保守是安全方向；真實輸入（≤125/s）間距本就大於節拍，不會碰到睡眠。修正後實測：800/s 洪水 **0 錯誤**（多出的 940 條由 newest-wins 槽吸收）、100/s 0 丟棄 0 錯誤。測試：`tests/test_ch9329.py` `FramePacingTests` 2 條（連續餵 0.5 ms/幀時線路間距 ≥ 節拍、最新位置必送、鍵盤影格不被節拍拖住）。
 
 ### 發布套件（完整版／輕量版）
 
