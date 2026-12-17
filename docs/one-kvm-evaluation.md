@@ -87,9 +87,9 @@
 
 另註：SUT 若為 vPro 機型，Intel AMT 本身提供 SOL 與 KVM（本機 `COM3` 即 AMT SOL），但封閉、無法配合 CH9329 實體注入、依賴企業管理棧，不當主路徑。
 
-## 審查發現（待確認）
+## 審查發現（已結案 2026-12-17）
 
-`core/kvm.py:202-204` 的 `_ensure_free()` 只在「人正在操作**另一台** SUT」時擋 AI 注入；人與 AI 操作**同一台** SUT 時不擋，而 AI 的 `key()`／`type_text()` 會先呼叫 `self.state.release_all()`（`core/kvm.py:155`、`core/kvm.py:170`），可能把操作者正按住的鍵（例如 POST 期間按著的 F2）釋放。若為刻意的人機接力設計，建議在程式註解補上意圖；否則改為同 SUT 也擋，或加明確的 takeover 旗標。
+`core/kvm.py` 的 `_ensure_free()` 只在「人正在操作**另一台** SUT」時擋 AI 注入；人與 AI 操作**同一台** SUT 時不擋，而 AI 的 `key()`／`type_text()` 過去會先呼叫 `self.state.release_all()`，把操作者正按住的鍵（例如 POST 期間按著的 F2）鬆掉，且網頁端不會知道。**決定照 One-KVM 做**：One-KVM 的 `src/hid/input_session.rs` 對「斷線釋放」的規則是 *release only this connection's held inputs, never reset an idle peer*，並在 doc comment 明言 connection-wide reset 是該避免的做法（多客戶端同鍵衝突被標為未解的 ownership policy 問題，其 MCP 注入走 `send_keyboard_confirmed` 直入、不做全域預清）。本工具跟進：`key()`／`type_text()` 不再 `release_all()`（`tap_combo` 本来就只按放自己的 code），人類的鍵不會再被 AI 鬆掉。保留的已知限制與 One-KVM 相同：人類按住 modifier 時 AI 打字會變成組合鍵（報告是叠加值）、人機同按同一鍵會互相干擾——這是「單一主控端」前提下雙邊共有的未解問題。測試：`tests/test_kvm.py` 的 `test_ai_key_does_not_release_human_held_key`、`test_ai_type_text_keeps_held_modifier_pressed`。
 
 ## 後續行動
 
@@ -98,7 +98,7 @@
 - [ ] 決定是否把 CH9329 鮑率改到 115200：工具 `tools/ch9329_baud.py`（預設不寫入），流程、欄位證據與救援見 `docs/ch9329-baud.md`。**尚未執行寫入**。
 - [ ] 確認擷取卡有無音頻回傳（CH9329 模組已確認：FT232R `COM10` → CH9329 韌體 `V3.4`；擷取卡為 UGREEN `VID_345F PID_2130`）。
 - [ ] 決定是否實作串口繼電器電源控制（優先序最高：重開機與強制關機是 BIOS 測試高頻需求）。
-- [ ] 確認 `_ensure_free()` 的人機互斥語意。
+- [x] 確認 `_ensure_free()` 的人機互斥語意：2026-12-17 照 One-KVM 修正，AI 注入不再 `release_all()` 鬆人類的鍵（詳見上節「審查發現」）。
 
 ## 參考
 

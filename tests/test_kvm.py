@@ -189,6 +189,27 @@ class KvmManagerTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.mgr.key("dut1", "Enter")
 
+    def test_ai_key_does_not_release_human_held_key(self):
+        # One-KVM rule: an injection touches only its own keys. The removed
+        # release_all() used to lift a human's held F2 silently.
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "kd", "code": "F2"}])
+        self.mgr.key("dut1", "Enter", interval_ms=0)
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual(r[-1]["keys"], ["F2"])     # F2 still down after the tap
+        self.assertTrue(self.mgr.state.held())
+        self.mgr.input([{"t": "ku", "code": "F2"}])
+        self.assertFalse(self.mgr.state.held())
+
+    def test_ai_type_text_keeps_held_modifier_pressed(self):
+        self.mgr.start("dut1")
+        self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])
+        self.mgr.type_text("dut1", "ab", interval_ms=0)
+        r = self.mgr.receipts()["receipts"]
+        self.assertEqual(r[-1]["mods"], ["ShiftLeft"])  # human's Shift survives
+        self.assertEqual(r[-1]["keys"], [])
+        self.assertTrue(self.mgr.state.held())
+
 
 if __name__ == "__main__":
     unittest.main()

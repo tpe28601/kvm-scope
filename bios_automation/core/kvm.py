@@ -159,7 +159,14 @@ class KvmManager:
         repeat = max(1, min(int(repeat or 1), 50))
         with self._lock:
             self._ensure_free(dut_id)
-            self.state.release_all()
+            # No release_all() here: an injection touches only its own keys --
+            # One-KVM's input_session rule ("release only this connection's
+            # held inputs, never reset an idle peer"). A blanket release used
+            # to lift whatever a human was holding on the same DUT (their page
+            # never learns). tap_combo presses and releases its own codes; a
+            # human's held modifier rides along in these reports -- the shared
+            # "single controlling client" limitation, noted in
+            # docs/one-kvm-evaluation.md.
             for i in range(repeat):
                 self.state.tap_combo(codes)
                 if i + 1 < repeat:
@@ -173,8 +180,7 @@ class KvmManager:
             raise ToolError("INVALID_REQUEST", "text 必須是 1..1024 字元。")
         plan = [hid.char_to_code(ch) for ch in text]  # validate before sending anything
         with self._lock:
-            self._ensure_free(dut_id)
-            self.state.release_all()
+            self._ensure_free(dut_id)  # own keys only; see key()
             for code, shift in plan:
                 self.state.tap_combo(["ShiftLeft", code] if shift else [code], hold_ms=15)
                 time.sleep(max(0, min(int(interval_ms or 0), 1000)) / 1000.0)
@@ -207,6 +213,10 @@ class KvmManager:
         return pos
 
     def _ensure_free(self, dut_id):
+        # Only a session on ANOTHER DUT blocks an AI injection. Same-DUT is
+        # deliberately allowed to coexist, and the injection releases nothing
+        # the human holds (key()); releasing a peer's keys was the bug this
+        # guard used to hide.
         if self._session and self._session["dut_id"] != dut_id:
             raise ToolError("KVM_BUSY", f"{self._session['dut_id']} 正在被操作中。", 409)
 
