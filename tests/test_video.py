@@ -810,6 +810,7 @@ class RouteCase(unittest.TestCase):
         status, body = self.json_request("GET", "/api/video/status")
         self.assertEqual(status, 200)
         self.assertEqual(body["result"]["state"], "closed")
+        self.assertIs(body["result"]["ocr_installed"], False)     # scratch data folder has none
         status, body = self.json_request("GET", "/api/video/devices")
         self.assertEqual(body["result"][0]["name"], "FakeCap")
         self.assertFalse(body["result"][0]["is_open"])

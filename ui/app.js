@@ -1053,6 +1053,16 @@ var kvmErr = "";       // 上一次操作為什麼結束
 var kvmSynthMods = new Set();
 var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
 
+async function ocrRefresh() {
+  let installed = null;
+  try { installed = (await get("/api/video/status")).ocr_installed === true; } catch { /* 下面顯示讀不到 */ }
+  $("mod-ocr").textContent = installed ? "已安裝" : installed === null ? "讀不到" : "未安裝";
+  $("mod-ocr").className = "tb-badge " + (installed ? "tb-badge--ok" : "tb-badge--warn");
+  $("mod-ocr-sub").textContent = installed ? "RapidOCR，只在這台電腦上辨識；用畫面上方的「畫面轉文字」"
+    : installed === null ? "服務沒有回應"
+    : "在 KVM Scope 資料夾執行 py -3 tools\\setup_ocr.py 安裝";
+}
+
 async function kvmRefresh() {
   try {
     const st = await get("/api/kvm/status");
@@ -2180,7 +2190,7 @@ setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
   if (id === "set-serial") refreshPorts();
   if (id === "set-hid") refreshHid();
   if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
-  if (id === "set-modules") kvmRefresh();
+  if (id === "set-modules") { kvmRefresh(); ocrRefresh(); }
   if (id === "set-diag") refreshDiag();
 } });
 tbSplit("#bench-split", { key: "ba.bench", min: 300 });

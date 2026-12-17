@@ -292,7 +292,7 @@ class Service:
 
     # ----- video (M2: UVC capture; observation only, no permission gate) -----
     def video_status(self):
-        return self.video.status()
+        return {**self.video.status(), "ocr_installed": self.ocr.available()}
 
     def video_devices(self):
         return self.video.devices()
