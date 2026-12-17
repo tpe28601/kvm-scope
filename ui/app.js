@@ -1221,6 +1221,85 @@ $("kvm-paste").addEventListener("click", () => {
   pasteDlg.open();
 });
 
+/* 畫面轉文字：在影像上拉一個框，後端只讀那一塊。選取時鍵盤和滑鼠都不送到測試機。 */
+const textDlg = tbDialog("#dlg-text", {
+  // 在 Hub 的內嵌頁裡剪貼簿 API 可能被擋，所以先用選取再複製
+  onAccept: () => {
+    $("text-out").select();
+    if (document.execCommand("copy")) toast("已複製", "ok", 1800); else TbKit.copy($("text-out").value);
+    return true;
+  },
+});
+var textSel = null;
+function textSelEnd() {
+  if (!textSel) return;
+  textSel.el.remove(); textSel = null;
+  window.removeEventListener("keydown", textSelKey, true);
+  window.removeEventListener("keyup", textSelKey, true);
+  window.removeEventListener("resize", textSelEnd);
+}
+function textSelKey(e) {
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.type === "keydown" && e.key === "Escape") textSelEnd();
+}
+function textSelStart() {
+  if (textSel) { textSelEnd(); return; }
+  const node = $("vid-canvas").classList.contains("tb-hidden") ? $("vid-img") : $("vid-canvas");
+  const [nw, nh] = vidNaturalSize(node);
+  if (node.classList.contains("tb-hidden") || !nw) { toast("先開啟畫面", "warn"); return; }
+  kvmReleaseAll();
+  const r = node.getBoundingClientRect(), box = $("vid-box").getBoundingClientRect();
+  const left = Math.max(r.left, box.left), top = Math.max(r.top, box.top);
+  const right = Math.min(r.right, box.right), bottom = Math.min(r.bottom, box.bottom);
+  const el = document.createElement("div"), mark = document.createElement("div");
+  el.className = "ba-textsel"; mark.className = "ba-textsel__box";
+  el.append(mark);
+  Object.assign(el.style, { left: left + "px", top: top + "px", width: right - left + "px", height: bottom - top + "px" });
+  document.body.append(el);
+  textSel = { el };
+  window.addEventListener("keydown", textSelKey, true);
+  window.addEventListener("keyup", textSelKey, true);
+  window.addEventListener("resize", textSelEnd);
+  toast("拖曳框住要轉成文字的範圍，Esc 取消", "info", 3000);
+  let from = null;
+  const at = (e) => ({ x: Math.min(right, Math.max(left, e.clientX)), y: Math.min(bottom, Math.max(top, e.clientY)) });
+  const rect = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); el.setPointerCapture(e.pointerId); from = at(e);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!from) return;
+    const s = rect(from, at(e));
+    Object.assign(mark.style, { display: "block", left: s.x - left + "px", top: s.y - top + "px", width: s.w + "px", height: s.h + "px" });
+  });
+  el.addEventListener("pointerup", (e) => {
+    if (!from) return;
+    const s = rect(from, at(e)); from = null;
+    if (s.w < 8 || s.h < 8) { mark.style.display = "none"; return; }   // 只是點一下：留著讓他重拉
+    const kx = nw / r.width, ky = nh / r.height;
+    textSelEnd();
+    textRead([Math.round((s.x - r.left) * kx), Math.round((s.y - r.top) * ky),
+      Math.max(4, Math.round(s.w * kx)), Math.max(4, Math.round(s.h * ky))]);
+  });
+  el.addEventListener("pointercancel", () => { from = null; mark.style.display = "none"; });
+}
+async function textRead(region) {
+  const t = tbToast("讀取文字中…", { kind: "load", ttl: 0 });
+  try {
+    const out = await post("/api/video/text", { region });
+    t.close();
+    if (!out.text) { toast("這一塊沒有讀到文字", "warn"); return; }
+    $("text-out").value = out.text;
+    textDlg.open();
+  } catch (err) {
+    t.close();
+    if (/ROUTE_NOT_FOUND/.test(String(err.code || err.message || err))) toast("背景服務還是舊版：從 Hub 重開 KVM Scope 後再試", "warn", 6000);
+    else fail(err);
+  }
+}
+for (const id of ["vid-text", "kvm-text"]) $(id).addEventListener("click", textSelStart);
+
 /* 全螢幕控制列：滑鼠停在最上緣一下才滑出，拖曳中不出現；離開控制列就收回。 */
 var fsPeekTimer = null;
 function fsPeek(on) {

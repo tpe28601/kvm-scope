@@ -77,6 +77,7 @@
         </div>
         <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕（一律 1:1）" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-save" type="button" title="另存目前的畫面" aria-label="另存畫面"><i data-tb-icon="camera"></i></button>
+        <button class="tb-btn tb-btn--icon" id="vid-text" type="button" title="框選畫面，轉成可以複製的文字" aria-label="畫面轉文字"><i data-tb-icon="scan-text"></i></button>
         <span class="tb-spacer"></span>
         <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
@@ -93,6 +94,7 @@
         <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-recenter" type="button" title="把游標推到左上角，再用畫面確認它的位置">對準游標</button>
         <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
         <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到測試機">貼上文字</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選測試機的畫面，轉成可以複製的文字">畫面轉文字</button>
         <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
         <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
@@ -323,6 +325,16 @@
     <div class="tb-field__error" id="paste-err" hidden></div>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>開始輸入</button></footer>
+</dialog>
+
+<dialog class="tb-dialog tb-dialog--md" id="dlg-text">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title">畫面上的文字</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="text-out">辨識結果（可以先修改再複製）</label>
+      <textarea class="tb-textarea tb-input--mono" id="text-out" rows="12" wrap="off" spellcheck="false"></textarea>
+      <span class="tb-field__hint">0 和 O、1 和 l 和 I 容易認錯，空格也可能少；序號和指令請對照畫面。</span></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>關閉</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept><i data-tb-icon="copy"></i>複製</button></footer>
 </dialog>
 
 <!-- 新增／編輯測試機 -->

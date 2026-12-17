@@ -54,6 +54,9 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-video.is-kvm .ba-video__img { cursor: crosshair; }
 .ba-video:fullscreen { background: #000; display: flex; overflow: auto; }
 .ba-video:fullscreen .ba-video__img { margin: auto; flex: none; max-width: none; max-height: none; }
+/* 畫面轉文字的選取層：蓋在影像上，只有拉框時存在 */
+.ba-textsel { position: fixed; z-index: 4; cursor: crosshair; background: rgb(0 0 0 / .25); touch-action: none; }
+.ba-textsel__box { display: none; position: absolute; border: 2px solid var(--tb-accent); background: rgb(255 255 255 / .18); }
 /* 全螢幕控制列：平常收在畫面外，滑鼠停在最上緣（is-open）或鍵鼠有問題（is-pinned）才出現 */
 .ba-fsbar { display: none; }
 .ba-video:fullscreen .ba-fsbar { display: grid; justify-items: center; gap: 6px; position: fixed; z-index: 5; top: 0; left: 50%; max-width: 96vw; transform: translate(-50%, -110%); visibility: hidden;
