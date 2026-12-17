@@ -274,6 +274,11 @@ class Service:
         self.storage.append_event("mcp", "hid.config",
                                   {"backend": cfg["backend"], "port": cfg["port"],
                                    "baud": cfg["baud"]})
+        # Only a save that actually differs from what the running backend was
+        # opened with is pending a restart; saving the same value again must not
+        # nag "restart to apply" when a restart would change nothing. Same test
+        # hid_config_get uses, so GET and POST never disagree.
+        result["restart_required"] = cfg != self._hid_applied
         return result
 
     # ----- video (M2: UVC capture; observation only, no permission gate) -----

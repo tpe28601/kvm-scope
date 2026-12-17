@@ -398,6 +398,16 @@ class HidConfigApiTests(WebCase):
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "HID_BAUD_INVALID")
 
+    def test_post_same_value_as_running_needs_no_restart(self):
+        # Boot here is fake; saving fake back equals what is already running --
+        # a restart would change nothing, so neither POST nor GET may nag.
+        # (Live 2026-12-17: save() used to hardcode restart_required: True.)
+        status, body = self.request("POST", "/api/hid/config", {"backend": "fake"})
+        self.assertEqual(status, 200)
+        self.assertFalse(body["result"]["restart_required"])
+        _, body = self.request("GET", "/api/hid/config")
+        self.assertFalse(body["result"]["restart_required"])
+
 
 if __name__ == "__main__":
     unittest.main()
