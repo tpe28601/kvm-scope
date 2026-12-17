@@ -1,24 +1,24 @@
 {
   "specVersion": 1,
   "kind": "tool",
-  "id": "bios-automation",
-  "name": "BIOS Automation",
-  "version": "0.4.0",
+  "id": "kvm-scope",
+  "name": "KVM Scope",
+  "version": "0.5.0",
   "description": "UART Log/Console、DUT 管理、Video UVC、Operational Memory（專案作用域＋匯出匯入）、MCP 服務；HID/OCR 模組預留",
   "runtime": {
     "kind": "python",
     "min": "3.11"
   },
   "web": {
-    "entry": "bios_automation/web.py",
+    "entry": "kvm_scope/web.py",
     "defaultPort": 8820,
     "health": "/api/health"
   },
   "cli": {
-    "entry": "bios_automation/cli.py",
+    "entry": "kvm_scope/cli.py",
     "menu": false,
     "json": true
   },
   "uiKit": "4.0.0",
-  "dataDir": "%LOCALAPPDATA%/DevToolbox/bios-automation"
+  "dataDir": "%LOCALAPPDATA%/DevToolbox/kvm-scope"
 }

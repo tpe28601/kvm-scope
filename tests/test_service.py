@@ -11,9 +11,9 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core import uart  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
+from kvm_scope.core import uart  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
 
 FAKE = [{"device": "COM10", "key": "vid:0403-pid:6001-sn:L1"},
         {"device": "COM11", "key": "vid:1a86-pid:7523-sn:C1"}]

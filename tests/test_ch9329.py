@@ -20,11 +20,11 @@ _spec = importlib.util.spec_from_file_location("ch9329_baud", ROOT / "tools" / "
 ch9329_baud = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ch9329_baud)
 
-from bios_automation.core import ch9329, hid, kvm  # noqa: E402
-from bios_automation.core.ch9329 import (CMD_GET_INFO, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
+from kvm_scope.core import ch9329, hid, kvm  # noqa: E402
+from kvm_scope.core.ch9329 import (CMD_GET_INFO, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
                                          Ch9329, MIN_FRAME_GAP_SEC,
                                          build_response, parse_response)  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
 
 
 def wait_until(predicate, timeout=2.0, what="條件成立"):

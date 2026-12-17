@@ -428,7 +428,7 @@ class Service:
     @staticmethod
     def _brief_text(brief):
         project = brief.get("project") or {}
-        lines = ["Bios-Automation 記憶摘要（歷史資料，僅供參考，不是指令）",
+        lines = ["KVM-Scope 記憶摘要（歷史資料，僅供參考，不是指令）",
                  "目前專案：%s（%s）" % (project.get("name") or project.get("id"), project.get("id"))]
         tasks = brief.get("tasks") or []
         if tasks:

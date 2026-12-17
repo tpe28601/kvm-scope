@@ -49,7 +49,7 @@ def ping(url, attempts=3):
 
 def daemon_url():
     override = os.environ.get("BIOS_AUTOMATION_DATA")
-    base = Path(override) if override else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DevToolbox" / "bios-automation"
+    base = Path(override) if override else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DevToolbox" / "kvm-scope"
     try:
         info = json.loads((base / "listener.json").read_text(encoding="utf-8"))
         url = info["url"]

@@ -7,8 +7,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core import uart  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
+from kvm_scope.core import uart  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
 
 
 class FakeInfo:
@@ -56,7 +56,7 @@ class LoopbackTests(unittest.TestCase):
     def test_round_trip_over_loop_url(self):
         port = uart.open_port(uart.PortConfig(device="LOOP", url="loop://"))
         try:
-            payload = b"bios-automation-m1-2"
+            payload = b"kvm-scope-m1-2"
             port.write(payload)
             self.assertEqual(port.read(len(payload)), payload)
         finally:

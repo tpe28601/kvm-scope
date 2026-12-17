@@ -11,9 +11,9 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core.capture import CaptureManager, _RawWriter  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.storage import Storage  # noqa: E402
+from kvm_scope.core.capture import CaptureManager, _RawWriter  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.storage import Storage  # noqa: E402
 
 
 class FakePort:

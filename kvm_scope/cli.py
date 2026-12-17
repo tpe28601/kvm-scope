@@ -1,4 +1,4 @@
-"""BIOS Automation CLI: the MCP tool set from a terminal or a script.
+"""KVM Scope CLI: the MCP tool set from a terminal or a script.
 
 Every command goes to the same Core Service daemon as the Web UI and MCP
 (auto-started headless when it is not running), with the same argument
@@ -36,7 +36,7 @@ if str(ROOT) not in sys.path:
 
 from mcp_server import TOOLS, DaemonClient, DaemonError, FrameResult, Server, validate_arguments  # noqa: E402
 
-TOOL_ID = "bios-automation"
+TOOL_ID = "kvm-scope"
 EXIT_OK, EXIT_FAIL, EXIT_ARGS, EXIT_ENV = 0, 1, 3, 5
 ARG_CODES = {"INVALID_ARGUMENTS", "UNKNOWN_TOOL", "BAD_ARGS"}
 ENV_CODES = {"DAEMON_START_FAILED", "DAEMON_UNREACHABLE"}

@@ -20,8 +20,8 @@ import urllib.request
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core.capture import _RawWriter  # noqa: E402
-from bios_automation.core.storage import Storage  # noqa: E402
+from kvm_scope.core.capture import _RawWriter  # noqa: E402
+from kvm_scope.core.storage import Storage  # noqa: E402
 
 
 def http_json(url, method="GET", body=None):
@@ -136,7 +136,7 @@ class McpProtocolTests(unittest.TestCase):
         resp = self.mcp.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                            "clientInfo": {"name": "test", "version": "0"}})
         self.assertEqual(resp["result"]["protocolVersion"], "2025-06-18")
-        self.assertEqual(resp["result"]["serverInfo"]["name"], "bios-automation")
+        self.assertEqual(resp["result"]["serverInfo"]["name"], "kvm-scope")
         self.assertIn("search_memory", resp["result"]["instructions"])
         self.mcp.notify("notifications/initialized")
         self.assertEqual(self.mcp.rpc("ping")["result"], {})

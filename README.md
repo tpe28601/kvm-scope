@@ -1,6 +1,6 @@
-# BIOS Automation
+# KVM Scope
 
-以 **AI Agent 操作實體測試機**為目的的 BIOS Automation MCP Server（Dev-Toolbox 工具）。
+以 **AI Agent 操作實體測試機**為目的的 KVM Scope MCP Server（Dev-Toolbox 工具）。
 單一 MCP Server 涵蓋全部硬體功能；UART Log／Console 為第一階段，Video（UVC）與 Operational Memory（任務 checkpoint＋經驗記憶）已上線，HID（CH9329）／OCR／Power 為預留模組。
 
 **完全離線運行**：無遙測、無外部 API、無 CDN；MCP／CLI／Web UI 共用同一 Core Service daemon（只綁 127.0.0.1）。
@@ -68,10 +68,10 @@ exit code：0 成功、1 失敗、3 參數錯誤、5 Core Service 起不來。CL
 
 ## 發布套件（完整版／輕量版）
 
-Dev-Toolbox 根目錄的 `Pack-Updates.ps1 -Package bios-automation` 會產生兩個 ZIP：
+Dev-Toolbox 根目錄的 `Pack-Updates.ps1 -Package kvm-scope` 會產生兩個 ZIP：
 
-- `bios-automation-X.Y.Z.zip`（完整版）：內附 Python（`runtime\python`），電腦不用裝 Python。
-- `bios-automation-X.Y.Z-lite.zip`（輕量版）：只有工具本身的檔案（含 vendor pyserial），用共用的 Python 或本機 Python 3.11 以上。
+- `kvm-scope-X.Y.Z.zip`（完整版）：內附 Python（`runtime\python`），電腦不用裝 Python。
+- `kvm-scope-X.Y.Z-lite.zip`（輕量版）：只有工具本身的檔案（含 vendor pyserial），用共用的 Python 或本機 Python 3.11 以上。
 
 啟動檔（`Run-*.bat`）都透過 `find-python.bat` 找直譯器：內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`。不是從 Hub 開啟時，頁首會出現「下載更新」按鈕（有設定公開更新來源後才會檢查）。
 
@@ -88,6 +88,6 @@ py -3.12 -m unittest discover -s tests
 ## 目錄
 
 ```
-tool.json  core→bios_automation/{core,cli,web}  ui/  vendor/serial/  tests/  docs/  examples/
-資料目錄：%LOCALAPPDATA%\DevToolbox\bios-automation\（sessions、events、settings、listener.json）
+tool.json  core→kvm_scope/{core,cli,web}  ui/  vendor/serial/  tests/  docs/  examples/
+資料目錄：%LOCALAPPDATA%\DevToolbox\kvm-scope\（sessions、events、settings、listener.json）
 ```

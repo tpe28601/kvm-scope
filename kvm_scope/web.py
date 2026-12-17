@@ -1,4 +1,4 @@
-"""BIOS Automation local HTTP daemon (the Core Service process).
+"""KVM Scope local HTTP daemon (the Core Service process).
 
 Binds 127.0.0.1 only. This process owns all hardware access: Web UI, CLI and
 the MCP server are clients. Capture threads keep running regardless of client
@@ -30,9 +30,9 @@ import webbrowser
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bios_automation.core.service import Service
-from bios_automation.paths import ToolError, acquire_instance_lock, read_json, write_json, atomic_write_json
-from bios_automation.web_api import Api, Download, HttpError
+from kvm_scope.core.service import Service
+from kvm_scope.paths import ToolError, acquire_instance_lock, read_json, write_json, atomic_write_json
+from kvm_scope.web_api import Api, Download, HttpError
 
 MAX_BODY = 1024 * 1024
 # Memory package import (§12.10) is the one route that legitimately carries a
@@ -80,7 +80,7 @@ class LocalServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "BiosAutomation"
+    server_version = "KvmScope"
     timeout = 15
 
     def log_message(self, format, *args):

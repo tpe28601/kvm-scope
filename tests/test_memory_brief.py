@@ -10,9 +10,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 import mcp_server  # noqa: E402
-from bios_automation.core.memory import MemoryManager  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
-from bios_automation.core.storage import Storage  # noqa: E402
+from kvm_scope.core.memory import MemoryManager  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
+from kvm_scope.core.storage import Storage  # noqa: E402
 
 STEPS = [{"action": "F2 進 Setup", "expected": "Security 頁可見 Secure Boot"}]
 EVID = [{"type": "manual", "note": "n"}]
@@ -142,7 +142,7 @@ class InstructionsTests(unittest.TestCase):
     def server(self, daemon):
         s = mcp_server.Server.__new__(mcp_server.Server)
         s.daemon, s.initialized = daemon, False
-        s.manifest = {"id": "bios-automation", "version": "0"}
+        s.manifest = {"id": "kvm-scope", "version": "0"}
         return s
 
     def init(self, daemon):

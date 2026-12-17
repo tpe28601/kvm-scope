@@ -1,5 +1,5 @@
 ﻿/* tb-icons 4.0.0 — Dev-Toolbox 共用圖標（Lucide, ISC License, https://lucide.dev）
- * 4.0.0：加入 Bios-Automation 用到的 activity、book-open、cable、camera、cpu、gauge、keyboard、lightbulb、list-checks、
+ * 4.0.0：加入 KVM-Scope 用到的 activity、book-open、cable、camera、cpu、gauge、keyboard、lightbulb、list-checks、
  *        maximize、mouse-pointer、power、scan-text、scroll-text、send、server、sliders-horizontal、sparkles、pencil。
  * 正本在 Dev-Toolbox/ui-kit，請勿直接修改工具內的複本。
  * 用法：

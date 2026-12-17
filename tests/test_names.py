@@ -7,8 +7,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.names import check_dut_id, is_valid_dut_id  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.names import check_dut_id, is_valid_dut_id  # noqa: E402
 
 
 class NamesTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class NamesTests(unittest.TestCase):
 
 class RotationValidationTests(unittest.TestCase):
     def test_rotation_bounds(self):
-        from bios_automation.core.capture import validate_rotation
+        from kvm_scope.core.capture import validate_rotation
         self.assertEqual(validate_rotation(1024), 1024)
         for bad in (0, -5, True, "1024", None, 8 * 1024 ** 3):
             with self.assertRaises(ToolError, msg=repr(bad)):

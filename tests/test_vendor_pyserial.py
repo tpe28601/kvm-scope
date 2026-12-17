@@ -57,7 +57,7 @@ class ToolManifestTests(unittest.TestCase):
     def test_required_fields(self):
         self.assertEqual(self.manifest["specVersion"], 1)
         self.assertEqual(self.manifest["kind"], "tool")
-        self.assertEqual(self.manifest["id"], "bios-automation")
+        self.assertEqual(self.manifest["id"], "kvm-scope")
         self.assertEqual(self.manifest["web"]["defaultPort"], 8820)
         self.assertEqual(self.manifest["web"]["health"], "/api/health")
 

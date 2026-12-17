@@ -1,4 +1,4 @@
-# MCP 用戶端設定（bios-automation）
+# MCP 用戶端設定（kvm-scope）
 
 `mcp_server.py` 是 stdio JSON-RPC 2.0 server；Core Service daemon 未運行時會自動以 headless 方式拉起（daemon 獨立存活，收集不受 MCP client 斷線影響）。
 
@@ -9,10 +9,10 @@ Python 解釋器需求：3.11+（本專案以 3.12 與 3.14 雙版本驗證）�
 `~/.config/opencode/opencode.json` 的 `mcp.servers`：
 
 ```json
-"bios-automation": {
+"kvm-scope": {
   "type": "local",
   "command": [
-    "D:\\Dev-Toolbox\\tools\\Bios-Automation\\Run-MCP.bat"
+    "D:\\Dev-Toolbox\\tools\\KVM-Scope\\Run-MCP.bat"
   ],
   "environment": {
     "DEVTOOLBOX_PYTHON": "C:\\Python314\\python.exe"
@@ -25,9 +25,9 @@ Python 解釋器需求：3.11+（本專案以 3.12 與 3.14 雙版本驗證）�
 `~/.codex/config.toml`：
 
 ```toml
-[mcp_servers.bios-automation]
+[mcp_servers.kvm-scope]
 command = "C:\\Python314\\python.exe"
-args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
+args = ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
 ```
 
 ## Claude Code
@@ -37,9 +37,9 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 ```json
 {
   "mcpServers": {
-    "bios-automation": {
+    "kvm-scope": {
       "command": "C:\\Python314\\python.exe",
-      "args": ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
+      "args": ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
     }
   }
 }
@@ -73,4 +73,4 @@ args = ["D:\\Dev-Toolbox\\tools\\Bios-Automation\\mcp_server.py"]
 - daemon 起不來：先手動跑 `Run-Service.bat` 看錯誤（port 占用會自動改試 8821–8840；同一資料夾已有 daemon 時會回 ALREADY_RUNNING 並告知網址）。
 - 確認 daemon：`GET http://127.0.0.1:8820/api/health`；實際 port 也可讀資料根目錄的 `listener.json`。
 - 停止 daemon：Web UI 關、或 `POST /api/shutdown`（帶 `X-Toolbox-Request: 1`）。
-- 資料目錄：`%LOCALAPPDATA%\DevToolbox\bios-automation`（`BIOS_AUTOMATION_DATA` 環境變數可覆寫）。
+- 資料目錄：`%LOCALAPPDATA%\DevToolbox\kvm-scope`（`BIOS_AUTOMATION_DATA` 環境變數可覆寫）。

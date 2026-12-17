@@ -1,4 +1,4 @@
-// BIOS Automation Web UI（ui-kit 4.0，無框架）。所有資料走 daemon API。
+// KVM Scope Web UI（ui-kit 4.0，無框架）。所有資料走 daemon API。
 // 5 個分頁：總覽／工作台（畫面＋log＋Console）／紀錄（UART log＋AI 活動）／記憶／設定。
 // 頁首的「目前 SUT」是全頁共用的：工作台的 log、Console、鍵鼠都送到這台。
 "use strict";

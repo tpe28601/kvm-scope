@@ -10,5 +10,5 @@ if not defined TB_PYTHON (
   echo Compatible Python 3.11+ was not found. Download the package with Python included or install Python 3.11+.
   exit /b 5
 )
-"%TB_PYTHON%" "%~dp0bios_automation\cli.py" %*
+"%TB_PYTHON%" "%~dp0kvm_scope\cli.py" %*
 exit /b %ERRORLEVEL%

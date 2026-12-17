@@ -9,12 +9,12 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core import uart  # noqa: E402
-from bios_automation.core.capture import CaptureManager  # noqa: E402
-from bios_automation.core.dut import DutManager, has_console  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.permissions import PermissionStore, at_least  # noqa: E402
-from bios_automation.core.storage import Storage  # noqa: E402
+from kvm_scope.core import uart  # noqa: E402
+from kvm_scope.core.capture import CaptureManager  # noqa: E402
+from kvm_scope.core.dut import DutManager, has_console  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.permissions import PermissionStore, at_least  # noqa: E402
+from kvm_scope.core.storage import Storage  # noqa: E402
 
 
 class _FakeRow:

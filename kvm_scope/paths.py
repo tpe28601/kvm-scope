@@ -1,6 +1,6 @@
 """Small file helpers for the entry points (daemon / CLI / MCP).
 
-Core state handling lives in bios_automation.core.storage; this module only
+Core state handling lives in kvm_scope.core.storage; this module only
 covers daemon-level files (tool.json, listener.json).
 """
 

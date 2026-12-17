@@ -17,8 +17,8 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from bios_automation import __version__ as TOOL_VERSION
-from bios_automation.core.errors import ToolError
+from kvm_scope import __version__ as TOOL_VERSION
+from kvm_scope.core.errors import ToolError
 
 EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
 # /api/audit only appends tool/UI provenance events, never arbitrary timeline
@@ -564,7 +564,7 @@ class Api:
 
         # ----- audit (MCP server records every tool call here) -----
         if method == "POST" and path == "/api/audit":
-            from bios_automation.core.names import is_valid_dut_id
+            from kvm_scope.core.names import is_valid_dut_id
             dut_id = body.get("dut_id")
             if not isinstance(dut_id, str) or not is_valid_dut_id(dut_id):
                 dut_id = "mcp"  # global tools audit to a pseudo-DUT timeline

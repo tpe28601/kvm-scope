@@ -20,11 +20,11 @@ REPO = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(REPO))
 
-from bios_automation import web  # noqa: E402
-from bios_automation.core import mf, video  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
-from bios_automation.web_api import Api  # noqa: E402
+from kvm_scope import web  # noqa: E402
+from kvm_scope.core import mf, video  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
+from kvm_scope.web_api import Api  # noqa: E402
 import mcp_server  # noqa: E402
 
 MfError = mf.MfError
@@ -688,7 +688,7 @@ class RouteCase(unittest.TestCase):
         self.service.video = self.fake
         self.server = web.bind_server(0, 8820)
         self.server.hub_origins = web.loopback_origins(8700)
-        self.server.api = Api(self.service, {"id": "bios-automation", "version": "0.2.0"}, self.server)
+        self.server.api = Api(self.service, {"id": "kvm-scope", "version": "0.2.0"}, self.server)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self._stop)

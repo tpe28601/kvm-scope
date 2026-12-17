@@ -26,7 +26,7 @@ with Run-Service.bat afterwards):
     python tools/ch9329_baud.py show
     python tools/ch9329_baud.py plan --baud 115200
     python tools/ch9329_baud.py apply --baud 115200 --yes --stop-daemon
-    python tools/ch9329_baud.py revert --from "%LOCALAPPDATA%\\DevToolbox\\bios-automation\\ch9329-params-....json" --yes
+    python tools/ch9329_baud.py revert --from "%LOCALAPPDATA%\\DevToolbox\\kvm-scope\\ch9329-params-....json" --yes
     python tools/ch9329_baud.py scan
 
 Layout, runbook and recovery: docs/ch9329-baud.md
@@ -48,12 +48,12 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from bios_automation.core.ch9329 import (CMD_GET_INFO, CMD_MS_ABS, ChipInfo,  # noqa: E402
+from kvm_scope.core.ch9329 import (CMD_GET_INFO, CMD_MS_ABS, ChipInfo,  # noqa: E402
                                          error_text, is_error, parse_response)
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.hid import ch9329_frame, mouse_abs_report  # noqa: E402
-from bios_automation.core.hidconfig import HidConfig  # noqa: E402
-from bios_automation.core.uart import PortConfig, open_port, resolve_device  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.hid import ch9329_frame, mouse_abs_report  # noqa: E402
+from kvm_scope.core.hidconfig import HidConfig  # noqa: E402
+from kvm_scope.core.uart import PortConfig, open_port, resolve_device  # noqa: E402
 
 CMD_GET_PARA_CFG = 0x08
 CMD_SET_PARA_CFG = 0x09
@@ -217,7 +217,7 @@ def data_root():
     override = os.environ.get("BIOS_AUTOMATION_DATA")
     if override:
         return Path(override)
-    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DevToolbox" / "bios-automation"
+    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DevToolbox" / "kvm-scope"
 
 
 def resolve_port(name=None):

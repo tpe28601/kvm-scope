@@ -17,8 +17,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core import memdiag  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
+from kvm_scope.core import memdiag  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
 
 
 class FakeWin:

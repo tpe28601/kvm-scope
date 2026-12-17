@@ -1,6 +1,6 @@
 # CH9329 鮑率：9600 的限制、改 115200 的做法與救援
 
-工具：`tools/ch9329_baud.py`。**2026-12-17 已執行寫入**：`apply --baud 115200 --yes --stop-daemon --write-config` 成功，晶片現況 115200、`errors: 0`。原值存於 `%LOCALAPPDATA%\DevToolbox\bios-automation\ch9329-params-20261217T043355Z.json`。這頁的目的：讓「改鮑率」這個動作變成可以看數字決定、寫壞了救得回的事，而不是碰運氣。
+工具：`tools/ch9329_baud.py`。**2026-12-17 已執行寫入**：`apply --baud 115200 --yes --stop-daemon --write-config` 成功，晶片現況 115200、`errors: 0`。原值存於 `%LOCALAPPDATA%\DevToolbox\kvm-scope\ch9329-params-20261217T043355Z.json`。這頁的目的：讓「改鮑率」這個動作變成可以看數字決定、寫壞了救得回的事，而不是碰運氣。
 
 ## 為什麼 9600 不夠用（2026-12-17 實測）
 
@@ -72,7 +72,7 @@ offset 13..14  USB PID（little endian）= 29 e1 = 0xE129
 ## 操作流程（人在機器旁邊再跑）
 
 ```powershell
-cd tools\Bios-Automation
+cd tools\KVM-Scope
 
 # 1) 讀（只讀；--stop-daemon 會先讓 daemon 吐出 COM10）
 & .\Run-Service.bat   # 對照用：先確認現在預覽與 hid_status 正常
@@ -89,7 +89,7 @@ python tools\ch9329_baud.py apply --baud 115200 --yes --stop-daemon --write-conf
 ```
 
 `apply` 在寫之前一定先寫一份原值到
-`%LOCALAPPDATA%\DevToolbox\bios-automation\ch9329-params-<UTC>.json`，並把復原指令整行印出來。
+`%LOCALAPPDATA%\DevToolbox\kvm-scope\ch9329-params-<UTC>.json`，並把復原指令整行印出來。
 
 驗收（改完之後）——2026-12-17 執行後的實際結果：
 
@@ -100,7 +100,7 @@ python tools\ch9329_baud.py apply --baud 115200 --yes --stop-daemon --write-conf
 回滾（照印出來的指令，把原值原封不動寫回去）：
 
 ```powershell
-python tools\ch9329_baud.py revert --from "%LOCALAPPDATA%\DevToolbox\bios-automation\ch9329-params-<UTC>.json" --yes --stop-daemon
+python tools\ch9329_baud.py revert --from "%LOCALAPPDATA%\DevToolbox\kvm-scope\ch9329-params-<UTC>.json" --yes --stop-daemon
 ```
 
 想先在**不改任何設定**的情況下把「寫入＋讀回＋驗證」這套機制跑一遍，可以對同一份 9600 的原值執行 `revert`：語意上是覆寫同樣的內容，但可以確認 ACK 與驗證路徑走得通。

@@ -17,9 +17,9 @@ payload.
 Parent -> child: stdin is only a lifeline. EOF (the daemon closed it, or the
 daemon died) makes the child exit at once with os._exit.
 
-Run as:  python -m bios_automation.core.video_worker capture '<json spec>'
-         python -m bios_automation.core.video_worker formats '<json spec>'
-         python -m bios_automation.core.video_worker encode_test '<json spec>'
+Run as:  python -m kvm_scope.core.video_worker capture '<json spec>'
+         python -m kvm_scope.core.video_worker formats '<json spec>'
+         python -m kvm_scope.core.video_worker encode_test '<json spec>'
 
 V3 high-quality mode: spec fourcc "NV12" -> the card sends uncompressed
 frames and core.wic encodes each one to JPEG (default quality 92) here, so
@@ -167,7 +167,7 @@ def _report(out, exc):
 # --------------------------------------------------------------------------- parent side
 
 def _command(mode, spec):
-    return [sys.executable, "-m", "bios_automation.core.video_worker", mode,
+    return [sys.executable, "-m", "kvm_scope.core.video_worker", mode,
             json.dumps(spec, ensure_ascii=False)]
 
 

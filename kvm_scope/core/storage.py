@@ -1,6 +1,6 @@
 """Session persistence for the Core Service.
 
-Layout under the data root (%LOCALAPPDATA%\\DevToolbox\\bios-automation by
+Layout under the data root (%LOCALAPPDATA%\\DevToolbox\\kvm-scope by
 default, override with BIOS_AUTOMATION_DATA for tests):
 
     sessions/<session_id>/meta.json     session metadata (atomic updates)
@@ -36,7 +36,7 @@ def default_data_root() -> Path:
     if override:
         return Path(override)
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(base) / "DevToolbox" / "bios-automation"
+    return Path(base) / "DevToolbox" / "kvm-scope"
 
 
 def now_ms() -> int:

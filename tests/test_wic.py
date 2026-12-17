@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from bios_automation.core import mf, video_worker, wic  # noqa: E402
+from kvm_scope.core import mf, video_worker, wic  # noqa: E402
 
 
 class WicStructTests(unittest.TestCase):

@@ -14,12 +14,12 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation import web  # noqa: E402
-from bios_automation.core.capture import _RawWriter  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
-from bios_automation.web_api import Api  # noqa: E402
+from kvm_scope import web  # noqa: E402
+from kvm_scope.core.capture import _RawWriter  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
+from kvm_scope.web_api import Api  # noqa: E402
 
-MANIFEST = {"id": "bios-automation", "version": "0.1.0"}
+MANIFEST = {"id": "kvm-scope", "version": "0.1.0"}
 
 
 class WebCase(unittest.TestCase):
@@ -75,7 +75,7 @@ class HealthAndStaticTests(WebCase):
     def test_health(self):
         status, body = self.request("GET", "/api/health", headers={})
         self.assertEqual(status, 200)
-        self.assertEqual(body["id"], "bios-automation")
+        self.assertEqual(body["id"], "kvm-scope")
         self.assertEqual(body["port"], self.port)
         self.assertIn("uptimeSec", body)
 

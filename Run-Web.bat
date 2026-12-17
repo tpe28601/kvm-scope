@@ -11,5 +11,5 @@ if not defined TB_PYTHON (
   pause
   exit /b 5
 )
-"%TB_PYTHON%" "%~dp0bios_automation\web.py" --open-browser %*
+"%TB_PYTHON%" "%~dp0kvm_scope\web.py" --open-browser %*
 exit /b %ERRORLEVEL%

@@ -18,14 +18,14 @@ REPO = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(REPO))
 
-from bios_automation import web  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
-from bios_automation.core.memory import MemoryManager  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
-from bios_automation.core.storage import Storage  # noqa: E402
-from bios_automation.web_api import Api  # noqa: E402
+from kvm_scope import web  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
+from kvm_scope.core.memory import MemoryManager  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
+from kvm_scope.core.storage import Storage  # noqa: E402
+from kvm_scope.web_api import Api  # noqa: E402
 
-MANIFEST = {"id": "bios-automation", "version": "0.4.0"}
+MANIFEST = {"id": "kvm-scope", "version": "0.4.0"}
 
 
 class ManagerCase(unittest.TestCase):
@@ -344,7 +344,7 @@ class DeviceAndUiMapTests(ManagerCase):
         with self.assertRaises(ToolError):
             self.mem.get_device_profile()
         # simulate Mem-2 auto-registration
-        from bios_automation.core.storage import now_ms
+        from kvm_scope.core.storage import now_ms
         self.mem._insert("devices", {
             "device_key": "vid:345f-pid:2130", "dut_id": "dut-a", "platform": "DemoBoardA",
             "bios_version": "1.2.7", "bios_source": "uart_log",
@@ -360,7 +360,7 @@ class DeviceAndUiMapTests(ManagerCase):
         out = self.mem.get_ui_map(platform="DemoBoard")
         self.assertEqual(out["nodes"], [])
         self.assertIn("Mem-3", out["note"])
-        from bios_automation.core.storage import now_ms
+        from kvm_scope.core.storage import now_ms
         for nid, title in (("uin-20261208-aaaa0001", "Main"), ("uin-20261208-aaaa0002", "Security")):
             self.mem._insert("ui_nodes", {
                 "id": nid, "platform": "DemoBoard", "bios_version": "1.0", "title": title,
@@ -464,7 +464,7 @@ class ReviewerGapTests(ManagerCase):
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
 
     def test_devices_hit_in_search_uses_device_key_as_id(self):
-        from bios_automation.core.storage import now_ms
+        from kvm_scope.core.storage import now_ms
         self.mem._insert("devices", {
             "device_key": "vid:345f-pid:2130", "dut_id": "dut-a",
             "platform": "DemoBoardA", "bios_version": None, "bios_source": "",

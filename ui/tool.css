@@ -1,4 +1,4 @@
-/* BIOS Automation 專屬版面（ui-kit 4.0）。元件一律用 ui-kit，這裡只放工具自己的骨架、影像框與 log 區。
+/* KVM Scope 專屬版面（ui-kit 4.0）。元件一律用 ui-kit，這裡只放工具自己的骨架、影像框與 log 區。
  * 自家 CSP 是 style-src 'self'：HTML 不能寫 style 屬性，要動態尺寸一律由 app.js 用 element.style 設定。 */
 html, body { height: 100%; }
 body.tb-app { margin: 0; overflow: hidden; }

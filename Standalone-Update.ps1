@@ -66,7 +66,7 @@ try {
     $launcher = @{
         'agents-cfg-manager' = @('Run-Agents-Cfg-Manager.bat', 'Run-Agents-Cfg-Manager-Web.bat')
         'git-ref-manager' = @('Run-Git-Ref-Manager.bat', 'Run-Git-Ref-Manager-Web.bat')
-        'bios-automation' = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Service.bat', 'Run-Web.bat', 'find-python.bat',
+        'kvm-scope' = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Service.bat', 'Run-Web.bat', 'find-python.bat',
             'standalone_update.py', 'ui/tb-standalone-update.js')
         'build-runner' = @('Run-CLI.bat', 'Run-Web.bat')
         'code-flow' = @('Run-CLI.bat', 'Run-MCP.bat', 'Run-Web.bat', 'find-python.bat', 'mcp_server.py',

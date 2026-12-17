@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from bios_automation.core import hidconfig  # noqa: E402
-from bios_automation.core.errors import ToolError  # noqa: E402
+from kvm_scope.core import hidconfig  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
 
 
 class FakeBackend:

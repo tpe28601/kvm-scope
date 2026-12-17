@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 更名為 KVM Scope（2026-12-18）
+
+- 工具從「BIOS Automation」更名為 **KVM Scope**，連底全改：Python 套件 `bios_automation` → `kvm_scope`；`tool.json` id `bios-automation` → `kvm-scope`（hub 入口網址變成 `/tool-kvm-scope`）；MCP server 名稱同步為 `kvm-scope`（OpenCode 註冊在 `~/.config/opencode/opencode.json` 要一起改）；工具資料夾 `tools/Bios-Automation` → `tools/KVM-Scope`；資料目錄 `%LOCALAPPDATA%\DevToolbox\bios-automation` → `%LOCALAPPDATA%\DevToolbox\kvm-scope`（hid.json、SUT 註冊表、session 記錄與 ch9329-params 原值存檔整批搬移）。HTTP server 標頭 `Server: KvmScope`。
+- Dev-Toolbox 宿主同步：`Pack-Updates.ps1` 打包條目、`spec/TOOL-SPEC.md` 埠表、`ui-kit/Sync-UiKit.ps1` 與 `ui-kit`/`tools/SWB-List` 兩份 `Standalone-Update.ps1` 的獨立更新名單。
+- 本 changelog 的歷史條目與已記錄的實測資料保留舊名（記錄不追溯修改），自本條起用新名。版本 0.4.0 → 0.5.0。
+
 ### 預覽延遲修正（2026-12-17）
 
 - 擷取卡改開在 60 fps：實測發現預覽那條路把 UGREEN 開在 30 fps（`index 58`），影格天生就慢一半；現在用 `index 54`（MJPG 1920×1080@60）。

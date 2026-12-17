@@ -18,8 +18,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from bios_automation.core import analysis, uart  # noqa: E402
-from bios_automation.core.service import Service  # noqa: E402
+from kvm_scope.core import analysis, uart  # noqa: E402
+from kvm_scope.core.service import Service  # noqa: E402
 
 RECORD = 64
 
