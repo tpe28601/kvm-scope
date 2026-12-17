@@ -6,7 +6,7 @@ mouse 0..4095) and hands them to a backend:
 
     FakeHid  records every report (and the CH9329 frame it would send) so the
              whole path can be developed and checked without hardware.
-    Ch9329   K2, once the CH9329 + USB-TTL hardware arrives.
+    Ch9329   the real backend over USB-TTL: see core/ch9329.py (K2).
 
 CH9329 frame (WCH protocol): 57 AB | addr 00 | cmd | len | data | checksum
 (sum of all previous bytes & 0xFF). cmd 0x02 = keyboard (8 bytes), cmd 0x04 =

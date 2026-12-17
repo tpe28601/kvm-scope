@@ -33,10 +33,15 @@ SPECIAL_COMBOS = {
 
 
 class KvmManager:
-    def __init__(self, permissions, append_event, backend=None):
+    def __init__(self, permissions, append_event, backend=None, config=None):
         self.permissions = permissions
         self._event = append_event
         self.backend = backend or hid.FakeHid()
+        # HidConfig: which backend was asked for, and why a different one is in
+        # use. Read-only here; changing it is a local operator action plus a
+        # restart, because swapping a live backend would pull the port out from
+        # under whoever is holding keys.
+        self.config = config
         self.state = hid.HidState(self.backend)
         self._lock = threading.RLock()
         self._session = None
@@ -51,6 +56,8 @@ class KvmManager:
             s = self._session
             out = {"active": s is not None, "hid": self.backend.info(),
                    "held": self.state.held()}
+            if self.config is not None:
+                out["config"] = self.config.as_dict()
             if s:
                 out.update({"dut_id": s["dut_id"], "started_utc_ms": s["started"],
                             "keys": s["keys"], "mouse": s["mouse"], "specials": s["specials"]})

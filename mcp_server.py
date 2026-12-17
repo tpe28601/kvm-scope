@@ -59,15 +59,16 @@ TOOLS = {
                     {"dut_id": ID}, ["dut_id"]),
     "register_dut": tool(
         "Register a DUT. Topologies: log_only (capture wire), shared_uart (one wire, console later "
-        "after local grant), separate_uart (log + console wires). New DUTs are readonly; raising the "
+        "after local grant), separate_uart (log + console wires), kvm_only (no serial port: HDMI "
+        "capture plus CH9329 keyboard/mouse, so pass ports={}). New DUTs are readonly; raising the "
         "permission requires the local operator in the Web UI.",
-        {"dut_id": ID, "name": TEXT, "topology": {"type": "string", "enum": ["log_only", "shared_uart", "separate_uart"]},
-         "ports": {"type": "object", "description": 'e.g. {"log": {...}} or {"log": {...}, "console": {...}}'},
+        {"dut_id": ID, "name": TEXT, "topology": {"type": "string", "enum": ["log_only", "shared_uart", "separate_uart", "kvm_only"]},
+         "ports": {"type": "object", "description": 'e.g. {"log": {...}} or {"log": {...}, "console": {...}}; {} for kvm_only'},
          "note": {"type": "string", "maxLength": 2000}},
         ["dut_id", "topology", "ports"]),
     "update_dut": tool("Update name/note/topology/ports of a DUT (permission changes are not exposed here).",
                        {"dut_id": ID, "name": TEXT, "note": {"type": "string", "maxLength": 2000},
-                        "topology": {"type": "string", "enum": ["log_only", "shared_uart", "separate_uart"]},
+                        "topology": {"type": "string", "enum": ["log_only", "shared_uart", "separate_uart", "kvm_only"]},
                         "ports": {"type": "object"}},
                        ["dut_id"]),
     "remove_dut": tool("Remove a DUT registration (history and sessions stay on disk).",
@@ -156,8 +157,8 @@ TOOLS = {
         "Press a key or key combo on the DUT through the HID injector, e.g. 'F2', 'Enter', "
         "'Down', 'Ctrl+Alt+Delete'. repeat presses it N times (interval_ms apart). Pair with "
         "capture_frame to see the result. Requires the console_hid permission granted by a "
-        "local operator; PERMISSION_DENIED otherwise. Backend 'fake' (no hardware yet) only "
-        "records the reports - check hid_status.",
+        "local operator; PERMISSION_DENIED otherwise. Backend 'fake' only records the reports, "
+        "so nothing reaches the DUT; check hid_status first.",
         {"dut_id": ID, "keys": {"type": "string", "minLength": 1, "maxLength": 64},
          "repeat": integer(1, 50), "interval_ms": integer(0, 5000)}, ["dut_id", "keys"]),
     "hid_type": tool(
@@ -174,8 +175,10 @@ TOOLS = {
          "button": {"type": "string", "enum": ["left", "middle", "right"]},
          "action": {"type": "string", "enum": ["move", "click", "double", "down", "up", "wheel"]},
          "wheel": integer(-127, 127)}, ["dut_id"]),
-    "hid_status": tool("HID injector state: backend (fake until CH9329 hardware is connected), "
-                       "whether a person is operating the Web KVM, and held keys."),
+    "hid_status": tool("HID injector state: live backend (ch9329 adds chip version, "
+                       "usb_connected and errors), the hid.json request and any fallback note, "
+                       "whether a person is operating the Web KVM, and held keys. A fake backend "
+                       "or usb_connected false means key presses change nothing on the target."),
     # ----- daemon self-diagnostics (incident 2026-12: unbounded commit growth) --
     "diag_memory": tool(
         "Daemon memory diagnostics: current commit/working set, system commit usage, "

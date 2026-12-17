@@ -18,9 +18,10 @@ import uuid
 
 from . import analysis, mf, uart
 from .capture import CaptureManager
-from .dut import DutManager
+from .dut import DutManager, has_console
 from .memdiag import MemDiag
 from .memory import MemoryManager
+from .hidconfig import HidConfig
 from .kvm import KvmManager
 from .video import VideoManager
 from .errors import ToolError
@@ -110,8 +111,18 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
-        # Web KVM (K1): FakeHid until the CH9329 backend lands (K2).
-        self.kvm = KvmManager(self.permissions, self.storage.append_event)
+        # Web KVM (K1) on the backend hid.json picks (K2): the real CH9329 when
+        # it is configured and reachable, FakeHid otherwise. A missing or busy
+        # port must not keep UART capture from starting, so build() falls back
+        # and says why; the note rides along in hid_status.
+        self.hid_config = HidConfig(self.storage.root)
+        hid_backend, hid_note = self.hid_config.build()
+        self.kvm = KvmManager(self.permissions, self.storage.append_event,
+                              backend=hid_backend, config=self.hid_config)
+        if hid_note:
+            self.storage.append_event("mcp", "hid.fallback",
+                                      {"note": hid_note,
+                                       "requested": self.hid_config.requested})
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
@@ -482,8 +493,9 @@ class Service:
         self.permissions.require(dut_id, "console_hid")
         meta = self.duts.get(dut_id, live=False)
         topology = meta["topology"]
-        if topology == "log_only":
-            raise ToolError("TOPOLOGY_NO_CONSOLE", f"{dut_id} 是 log_only 拓撲，無法送 console。", 409)
+        if not has_console(topology):
+            raise ToolError("TOPOLOGY_NO_CONSOLE",
+                            f"{dut_id} 是 {topology} 拓撲，沒有 console 線；請用 hid_key／hid_mouse 操作。", 409)
         # 2) resolve which running session owns the console wire
         kind = "console" if topology == "separate_uart" else "log"
         active = self.capture.find_active(dut_id, kind)

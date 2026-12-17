@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### K2 CH9329 實體鍵鼠後端（2026-12-17）
+
+- 新增 `core/ch9329.py`：實體 CH9329 後端，沿用 `FakeHid` 的介面（`send_keyboard`／`send_mouse`／`receipts`／`info`／`close`），所以 `HidState`、`KvmManager`、網頁與 MCP 都不用改就能送真實鍵鼠。
+- 協定：CH9329 每條指令都會回響應（`cmd|0x80` 為成功，再併上 `0xC0` 是錯誤，`data[0]` 為錯誤碼 `0xE1..0xE6`），不讀回應會讓下一幀錯位，所以探測與鍵盤指令會等回傳；出廠鮑率 9600 下，一條鍵盤報告來回約 25 ms，因此全部寫入由單一執行緒依序送出。
+- 寫入執行緒的取捨：按鍵、按鈕、滾輪一律排隊不丟（否則「按下」會被同位置的「釋放」蓋掉，點擊消失）；只有純移動共用待送位置，變慢時丟掉較舊的（`dropped_moves` 計數）。滑鼠幀不等待回傳，錯誤只累計 `errors`／`last_error`，不打斷操作。
+- 開啟與關閉時都送出「全部放開」，避免 daemon 重啟把鍵卡在 SUT 上；`GET_INFO` 回報晶片版本與 `usb_connected`（false 代表 SUT 還沒列舉 CH9329，通常是關機中，按鍵不會生效）。
+- 新增 `core/hidconfig.py`：後端設定存在 `<資料根目錄>/hid.json`，可用環境變數 `BIOS_AUTOMATION_HID`／`BIOS_AUTOMATION_HID_PORT`／`BIOS_AUTOMATION_HID_BAUD` 覆蓋；開埠失敗就退回 `FakeHid` 並在 `hid_status` 與時間線寫明原因，daemon 一定起得來。儲存設定回 `restart_required`，不做熱切換（有人在按鍵時把序列埠抽掉會把按鍵凍在 SUT 上）。
+- 新增拓撲 `kvm_only`：不綁序列埠也能註冊 SUT（只有 HDMI 擷取＋CH9329 鍵鼠），`console_send` 在這種拓撲改用 `hid_key`／`hid_mouse`；Web 新增／編輯測試機對話框與 MCP `register_dut`／`update_dut` 跟進；從 `kvm_only` 換回 UART 拓撲會要求重新綁 log 埠。
+- 影像頁的 HID 模組標示分成「模擬／已連接／待列舉」，待列舉代表晶片有回話但 SUT 尚未列舉（按鍵不會送達）；`hid_status` 加 `config`（要求的後端與退回原因）與 `chip` 資訊。
+- 修正等回應時的讀取方式：原本固定 `read(64)`，pyserial 會等到湊滿 64 bytes 或 timeout 才返回，所以晶片只回 11 bytes 也要花掉整個逾時（實測每幀約 0.5 秒）。按鍵因此被物理性地按住半秒，超過 Windows 的重複延遲，「按一次出現 2～3 個字」。改成先等第一個 byte、再把手上已有的收走，每幀降到約 30 ms（打 10 個字約 1 秒）。測試端加 `BlockingPort` 模擬 pyserial 的阻塞語意，固定大小的讀取會被標記。
+- 新增 `tests/test_ch9329.py`（24）、`tests/test_hidconfig.py`（15）；`tests/test_dut.py` 加 6 條、`tests/test_service.py` 加 2 條 `kvm_only`。`tests/test_uart.py` 的實機測試改為埠被占用時 skip（daemon 啟用 ch9329 後會長期持有該埠）。
+- 實機（FT232R `COM10` → CH9329，模組 USB 端接測試機，SUT 為 Windows）：9600 首次即回應、韌體 `V3.4`、`usb_connected: true`；裝置鍵 `vid:0403-pid:6001-sn:AJ00B8IKA` 自動解析為 `COM10`（換 COM 號不用重新註冊）；daemon 重啟後 `hid_status` 為 `backend: "ch9329"`。
+- 實機已驗證：滑鼠移動為像素級（送 `x=1493, y=2048` → 指標落在 699,539 px；點擊後狀態列游標欄位與換算結果一致），一次點擊正好 3 筆報告（移動／按下／釋放），`errors: 0`、`dropped_moves: 0`、按壓結束後 `buttons` 回到 0。鍵盤端以 receipts 核對到送出的封包內容正確（`57 ab 00 02 08 …`、按下帶 usage、釋放為全零、每狀態各一幀），晶片逐條回成功。
+- 尚未驗證：鍵盤打字的 1:1 對應。DUT 目前处在中文輸入法（注音），字母與數字會被 IME 拿去做組字／選字，畫面出現的亂碼與長串符號來自於此，不能算在 CH9329 頭上；需把 DUT 切到英文輸入法再打一次 26 個小寫字母比對。另有一次「整行被選取」的現象（像是 Shift 未釋放）後續無法重現，持續觀察。
+- 尚未做的：改晶片鮑率（`SET_PARA_CFG` 會寫入晶片，有變磚風險）。
+
 ### 發布套件（完整版／輕量版）
 
 - Python 版本要求改成 3.11 以上（`tool.json` 的 `runtime.min`），和 Hub 選輕量版的條件一致。

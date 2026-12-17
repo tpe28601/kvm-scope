@@ -75,6 +75,14 @@ class RealPortTests(unittest.TestCase):
 
     def setUp(self):
         self.device = _real_port()
+        # The bench's only USB adapter is often spoken for: a daemon started with a
+        # ch9329 backend keeps its port open for the whole session. Take the port
+        # briefly to tell "no hardware" apart from "hardware someone else owns".
+        try:
+            probe = uart.open_port(uart.PortConfig(device=self.device))
+        except ToolError as exc:
+            self.skipTest(f"{self.device} 無法開啟（可能是 daemon 的 HID 後端占用）：{exc.message}")
+        probe.close()
 
     def test_open_close_keeps_control_lines_low(self):
         port = uart.open_port(uart.PortConfig(device=self.device))

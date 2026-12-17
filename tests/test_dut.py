@@ -11,7 +11,7 @@ sys.path.insert(0, str(REPO))
 
 from bios_automation.core import uart  # noqa: E402
 from bios_automation.core.capture import CaptureManager  # noqa: E402
-from bios_automation.core.dut import DutManager  # noqa: E402
+from bios_automation.core.dut import DutManager, has_console  # noqa: E402
 from bios_automation.core.errors import ToolError  # noqa: E402
 from bios_automation.core.permissions import PermissionStore, at_least  # noqa: E402
 from bios_automation.core.storage import Storage  # noqa: E402
@@ -102,6 +102,63 @@ class RegisterTests(DutTestCase):
             self.duts.register("bad", "n", "log_only",
                                {"log": {"key": "k", "serial": {"baudrate": 42}}})
         self.assertEqual(ctx.exception.code, "INVALID_SERIAL_CONFIG")
+
+
+class KvmOnlyTests(DutTestCase):
+    """kvm_only: HDMI capture plus CH9329 HID, with no serial wire at all."""
+
+    def test_registers_without_any_port(self):
+        meta = self.duts.register("dut-k", "KvmBench", "kvm_only", {})
+        self.assertEqual(meta["topology"], "kvm_only")
+        self.assertIsNone(meta["ports"]["log"])
+        self.assertIsNone(meta["ports"]["console"])
+        live = self.duts.get("dut-k")          # live resolution must not crash on nulls
+        self.assertIsNone(live["ports"]["log"])
+        self.assertIsNone(live["ports"]["console"])
+        self.assertEqual([d["dut_id"] for d in self.duts.list()], ["dut-k"])
+
+    def test_no_uart_channels(self):
+        self.duts.register("dut-k", "KvmBench", "kvm_only", {})
+        with self.assertRaises(ToolError) as ctx:
+            self.duts.open_log("dut-k")
+        self.assertEqual(ctx.exception.code, "TOPOLOGY_NO_LOG")
+        with self.assertRaises(ToolError) as ctx:
+            self.duts.open_console("dut-k")
+        self.assertEqual(ctx.exception.code, "TOPOLOGY_NO_CONSOLE")
+
+    def test_switching_to_kvm_only_drops_stale_bindings(self):
+        self.duts.register("dut-k", "KvmBench", "separate_uart", {
+            "log": {"key": "vid:0403-pid:6001-sn:AAA"},
+            "console": {"key": "vid:1a86-pid:7523-sn:BBB"}})
+        self.duts.update("dut-k", topology="kvm_only")
+        meta = self.duts.get("dut-k", live=False)
+        self.assertIsNone(meta["ports"]["log"])
+        self.assertIsNone(meta["ports"]["console"])
+
+    def test_switching_back_requires_a_log_port_again(self):
+        # A kvm_only DUT stores {"log": None}; going back to a UART topology
+        # must ask for a port instead of normalizing None into a binding.
+        self.duts.register("dut-k", "KvmBench", "kvm_only", {})
+        with self.assertRaises(ToolError) as ctx:
+            self.duts.update("dut-k", topology="log_only")
+        self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
+        self.assertIn("log", ctx.exception.message)
+        self.duts.update("dut-k", topology="log_only",
+                         ports={"log": {"key": "vid:0403-pid:6001-sn:AAA"}})
+        self.assertEqual(self.duts.get("dut-k")["ports"]["log"]["current_device"], "COM10")
+
+    def test_survives_manager_restart(self):
+        self.duts.register("dut-k", "KvmBench", "kvm_only", {}, note="HDMI＋CH9329")
+        again = DutManager(self.store, self.capture, self.perms)
+        meta = again.get("dut-k")
+        self.assertEqual(meta["topology"], "kvm_only")
+        self.assertEqual(meta["note"], "HDMI＋CH9329")
+
+    def test_has_console(self):
+        self.assertFalse(has_console("log_only"))
+        self.assertFalse(has_console("kvm_only"))
+        self.assertTrue(has_console("shared_uart"))
+        self.assertTrue(has_console("separate_uart"))
 
 
 class LiveTests(DutTestCase):

@@ -10,6 +10,12 @@ Topologies (project requirement 2):
     log_only       one wire, capture only (no console channel)
     shared_uart    one wire shared by debug output and console (bidirectional)
     separate_uart  dedicated log port + dedicated console port
+    kvm_only       no UART at all: HDMI capture plus CH9329 HID injection
+
+kvm_only exists because a bench can be wired for picture and keyboard before
+the debug wire lands, and the HID path does not need a serial port. Such a DUT
+carries no port bindings, so log and console channels both report unavailable;
+the console_hid permission still gates injection and still needs a local grant.
 """
 
 from __future__ import annotations
@@ -24,7 +30,17 @@ from .errors import ToolError
 from .names import check_dut_id
 from .permissions import LEVELS
 
-TOPOLOGIES = ("log_only", "shared_uart", "separate_uart")
+TOPOLOGIES = ("log_only", "shared_uart", "separate_uart", "kvm_only")
+NO_UART = ("kvm_only",)          # topologies that carry no port bindings at all
+
+
+def has_console(topology) -> bool:
+    """Whether this topology can carry console bytes at all.
+
+    log_only is capture-only and kvm_only has no wire whatsoever, so both point
+    the caller at the HID path instead of a console TX that cannot land.
+    """
+    return topology not in NO_UART and topology != "log_only"
 DEFAULT_SERIAL = {"baudrate": 115200, "bytesize": 8, "parity": "none", "stopbits": 1, "flow": []}
 
 
@@ -154,11 +170,7 @@ class DutManager:
         for dut_id in sorted(ids):
             meta = self.get(dut_id, live=False)
             live = dict(meta)
-            live["ports"] = {
-                "log": self._resolve_binding(meta["ports"]["log"], owned, ports=ports),
-                "console": self._resolve_binding(meta["ports"]["console"], owned, ports=ports)
-                           if meta["ports"].get("console") else None,
-            }
+            live["ports"] = self._live_ports(meta, owned, ports=ports)
             live["effective_permission"] = self.permissions.level(dut_id)
             live["sessions"] = self.storage.list_sessions(dut_id)[-3:]
             out.append(live)
@@ -167,12 +179,18 @@ class DutManager:
     # ----- port normalization + live resolution -----
     def _normalize_ports(self, topology, ports):
         ports = ports or {}
-        if "log" not in ports:
+        if topology in NO_UART:
+            # No wire to bind. Drop whatever a previous topology left behind so
+            # switching log_only -> kvm_only is a legal move, not an error.
+            return {"log": None, "console": None}
+        # `not ports.get(...)` rather than `not in`: a DUT coming back from
+        # kvm_only carries {"log": None}, which is just as unbound as a missing key.
+        if not ports.get("log"):
             raise ToolError("INVALID_REQUEST", "至少要綁一個 log 埠。")
         log = self._normalize_binding(ports["log"], "log")
         console = None
         if topology == "separate_uart":
-            if "console" not in ports:
+            if not ports.get("console"):
                 raise ToolError("INVALID_REQUEST", "separate_uart 需要另外綁 console 埠。")
             console = self._normalize_binding(ports["console"], "console")
         elif "console" in ports and ports["console"]:
@@ -206,15 +224,18 @@ class DutManager:
                 "current_device": device, "present": device is not None,
                 "open_by_us": device in owned if device else False, "serial": binding["serial"]}
 
+    def _live_ports(self, meta, owned, ports=None):
+        """Resolve both channels. A kvm_only DUT binds neither, which is valid."""
+        def one(binding):
+            return self._resolve_binding(binding, owned, ports=ports) if binding else None
+        return {"log": one(meta["ports"].get("log")),
+                "console": one(meta["ports"].get("console"))}
+
     def _with_live(self, meta):
         ports = uart.list_ports_info(owned=self.capture.active_port_devices())
         owned = {row["device"] for row in ports if row.get("open_by_us")}
         live = dict(meta)
-        live["ports"] = {
-            "log": self._resolve_binding(meta["ports"]["log"], owned, ports=ports),
-            "console": self._resolve_binding(meta["ports"]["console"], owned, ports=ports)
-                       if meta["ports"].get("console") else None,
-        }
+        live["ports"] = self._live_ports(meta, owned, ports=ports)
         live["effective_permission"] = self.permissions.level(meta["dut_id"])
         live["sessions"] = self.storage.list_sessions(meta["dut_id"])[-3:]
         return live
@@ -224,6 +245,9 @@ class DutManager:
         """Return (port_factory, port_info) for the DUT's log channel."""
         meta = self.get(dut_id, live=False)
         log = meta["ports"]["log"]
+        if log is None:
+            raise ToolError("TOPOLOGY_NO_LOG",
+                            f"{dut_id} 是 {meta['topology']} 拓撲，沒有 log 埠可收。", 409)
         return self._factory_for(log, role="log")
 
     def open_console(self, dut_id):
@@ -233,6 +257,9 @@ class DutManager:
             raise ToolError("TOPOLOGY_NO_CONSOLE",
                             f"{dut_id} 是 log_only 拓撲，沒有 console 通道。", 409)
         binding = meta["ports"]["console"] or meta["ports"]["log"]
+        if binding is None:  # kvm_only: no wire at all to borrow
+            raise ToolError("TOPOLOGY_NO_CONSOLE",
+                            f"{dut_id} 是 {meta['topology']} 拓撲，沒有 console 通道。", 409)
         return self._factory_for(binding, role="console")
 
     def _factory_for(self, binding, role):

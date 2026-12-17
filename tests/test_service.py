@@ -151,6 +151,27 @@ class CaptureThroughService(ServiceCase):
             self.svc.console_send("dut-a", text="x")
         self.assertEqual(ctx.exception.code, "CONSOLE_NOT_CONNECTED")
 
+    def test_console_send_on_kvm_only_points_at_hid(self):
+        # No wire at all, so the error must not ask for a capture session.
+        self.svc.register_dut("dut-k", "K", "kvm_only", {})
+        self.svc.set_permission("dut-k", "console_hid")
+        with self.assertRaises(ToolError) as ctx:
+            self.svc.console_send("dut-k", text="x")
+        self.assertEqual(ctx.exception.code, "TOPOLOGY_NO_CONSOLE")
+        self.assertIn("hid_key", ctx.exception.message)
+
+    def test_hid_injection_works_without_any_serial_port(self):
+        # The reason kvm_only exists: picture plus keyboard/mouse, no log wire.
+        self.svc.register_dut("dut-k", "K", "kvm_only", {})
+        self.svc.set_permission("dut-k", "console_hid")
+        out = self.svc.kvm.key("dut-k", "F2")
+        self.assertEqual(out["keys"], ["F2"])
+        pos = self.svc.kvm.mouse("dut-k", x=1000, y=2000, action="click")
+        self.assertEqual((pos["x"], pos["y"]), (1000, 2000))
+        events = self.svc.events("dut-k")["events"]
+        self.assertIn("hid.key", [e["type"] for e in events])
+        self.assertIn("hid.mouse", [e["type"] for e in events])
+
     def test_shared_uart_console_shares_log_wire(self):
         self.svc.register_dut("dut-a", "A", "shared_uart",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"}})

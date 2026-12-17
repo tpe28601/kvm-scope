@@ -266,11 +266,12 @@
         <option value="log_only">只收 log（一條線，不能送指令）</option>
         <option value="shared_uart">log 和 Console 同一條線</option>
         <option value="separate_uart">log 和 Console 分開兩條線</option>
+        <option value="kvm_only">不要序列埠（只有畫面＋CH9329 鍵鼠）</option>
       </select></div>
     <div class="tb-grid tb-grid--2">
-      <div class="tb-field"><label class="tb-field__label" for="sut-log">log 序列埠</label><input class="tb-input tb-input--mono" id="sut-log" list="port-dl" required placeholder="COM5 或識別碼"></div>
+      <div class="tb-field" id="sut-log-field"><label class="tb-field__label" for="sut-log">log 序列埠</label><input class="tb-input tb-input--mono" id="sut-log" list="port-dl" required placeholder="COM5 或識別碼"></div>
       <div class="tb-field tb-hidden" id="sut-console-field"><label class="tb-field__label" for="sut-console">Console 序列埠</label><input class="tb-input tb-input--mono" id="sut-console" list="port-dl" placeholder="COM7 或識別碼"></div>
-      <div class="tb-field"><label class="tb-field__label" for="sut-baud">鮑率</label><input class="tb-input" id="sut-baud" type="number" value="115200" min="300" max="4000000"></div>
+      <div class="tb-field" id="sut-baud-field"><label class="tb-field__label" for="sut-baud">鮑率</label><input class="tb-input" id="sut-baud" type="number" value="115200" min="300" max="4000000"></div>
     </div>
     <datalist id="port-dl"></datalist>
     <div class="tb-field"><label class="tb-field__label" for="sut-note">備註</label><input class="tb-input" id="sut-note"></div>

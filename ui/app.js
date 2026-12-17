@@ -73,7 +73,7 @@ function lsGet(k) { try { return localStorage.getItem(k); } catch { return null;
 function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 無痕 */ } }
 
 const PERM_LABEL = { readonly: "只讀", console_hid: "可操作", power: "可操作＋電源", flash: "可操作＋燒錄" };
-const TOPO_LABEL = { log_only: "只收 log", shared_uart: "同一條線", separate_uart: "分開兩條線" };
+const TOPO_LABEL = { log_only: "只收 log", shared_uart: "同一條線", separate_uart: "分開兩條線", kvm_only: "只要畫面＋鍵鼠" };
 const canOperate = (p) => !!p && p !== "readonly";
 const LOG_RULES = [
   { re: /\b(ERROR|ERR|FAIL(?:ED|URE)?|ASSERT|PANIC|CRASH|EXCEPTION|BUG:)/i, cls: "err" },
@@ -180,7 +180,9 @@ function fillCtx() {
   }
   if (!duts.some((d) => d.dut_id === sutId)) setSut(duts[0].dut_id, true);
   sel.replaceChildren(...duts.map((d) => {
-    const o = el("option", "", `${sutName(d)}（${portLabel(d.ports.log)}${activeSession(d) ? "" : "，未收集"}）`);
+    // A kvm_only SUT has no wire, so "未收集" would be a lie; say what it is instead.
+    const o = el("option", "", `${sutName(d)}（${d.topology === "kvm_only" ? "畫面＋鍵鼠"
+      : `${portLabel(d.ports.log)}${activeSession(d) ? "" : "，未收集"}`}）`);
     o.value = d.dut_id;
     return o;
   }));
@@ -815,10 +817,16 @@ async function kvmRefresh() {
   try {
     const st = await get("/api/kvm/status");
     const fake = st.hid.backend === "fake";
+    // usb_connected false with a real backend means the chip answers us but the
+    // target has not enumerated it yet (usually the SUT is off), so keys go nowhere.
+    const chip = st.hid.chip;
+    const ready = !fake && !(chip && chip.usb_connected === false);
     $("kvm-backend").classList.toggle("tb-hidden", !fake);
-    $("mod-hid").textContent = fake ? "模擬" : "已連接";
-    $("mod-hid").className = "tb-badge " + (fake ? "tb-badge--warn" : "tb-badge--ok");
-    $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）" : `介面：${st.hid.backend}`;
+    $("mod-hid").textContent = fake ? "模擬" : ready ? "已連接" : "待列舉";
+    $("mod-hid").className = "tb-badge " + (ready ? "tb-badge--ok" : "tb-badge--warn");
+    $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）"
+      : chip && chip.usb_connected === false ? "CH9329 有連上電腦，但測試機尚未列舉（測試機可能關機），按鍵不會生效"
+      : `介面：${st.hid.backend}${chip && chip.version ? ` ${chip.version}` : ""}`;
     const note = $("kvm-note");
     if (st.active && !kvmActive) { note.textContent = `${st.dut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
     else if (!kvmActive) note.classList.add("tb-hidden");
@@ -1364,11 +1372,17 @@ function renderSutTable(force) {
     if (d.name && d.name !== d.dut_id) name.append(el("small", "tb-mono", d.dut_id));
     const ports = el("td", "ba-port");
     const baud = d.ports.log && d.ports.log.serial ? ` · ${d.ports.log.serial.baudrate}` : "";
-    ports.textContent = portLabel(d.ports.log) + baud + (d.ports.console ? ` ／ Console ${portLabel(d.ports.console)}` : "");
-    if (d.ports.log && d.ports.log.configured_key) ports.title = d.ports.log.configured_key;
+    if (d.topology === "kvm_only") {
+      // No wire to show; the KVM page carries the live HID state.
+      ports.textContent = "無需序列埠（畫面＋CH9329 鍵鼠）";
+    } else {
+      ports.textContent = portLabel(d.ports.log) + baud + (d.ports.console ? ` ／ Console ${portLabel(d.ports.console)}` : "");
+      if (d.ports.log && d.ports.log.configured_key) ports.title = d.ports.log.configured_key;
+    }
     const st = el("td");
     const act = activeSession(d);
-    st.append(act ? badge("收集中", "ok") : d.ports.log && d.ports.log.present === false ? badge("找不到序列埠", "danger") : badge("未收集"));
+    st.append(d.topology === "kvm_only" ? badge("不用收集")
+      : act ? badge("收集中", "ok") : d.ports.log && d.ports.log.present === false ? badge("找不到序列埠", "danger") : badge("未收集"));
     const perm = el("td");
     const sel = el("select", "tb-select ba-w-auto");
     sel.setAttribute("aria-label", `${sutName(d)} 的 AI 權限`);
@@ -1415,7 +1429,16 @@ async function removeSut(d) {
 // 新增／編輯測試機
 let sutMode = "create";
 const sutDlg = tbDialog("#dlg-sut", { onAccept: () => { saveSut(); return false; } });
-$("sut-topology").addEventListener("change", () => $("sut-console-field").classList.toggle("tb-hidden", $("sut-topology").value !== "separate_uart"));
+$("sut-topology").addEventListener("change", () => {
+  const topo = $("sut-topology").value;
+  // kvm_only has no wire at all: hide the serial fields and drop `required`,
+  // otherwise the browser blocks submitting a DUT that legitimately has none.
+  const noUart = topo === "kvm_only";
+  $("sut-console-field").classList.toggle("tb-hidden", topo !== "separate_uart");
+  $("sut-log-field").classList.toggle("tb-hidden", noUart);
+  $("sut-baud-field").classList.toggle("tb-hidden", noUart);
+  $("sut-log").required = !noUart;
+});
 $("sut-form").addEventListener("submit", (e) => { e.preventDefault(); saveSut(); });
 async function fillPortList() {
   try {
@@ -1437,9 +1460,10 @@ async function openSut(d, presetPort) {
   $("sut-id").readOnly = !!d;
   $("sut-name").value = d ? d.name || "" : "";
   $("sut-topology").value = d ? d.topology : "shared_uart";
-  $("sut-log").value = d ? d.ports.log.configured_key || d.ports.log.current_device || d.ports.log.device_hint || "" : presetPort || "";
+  const log = d && d.ports ? d.ports.log : null;   // a kvm_only DUT has no binding
+  $("sut-log").value = log ? log.configured_key || log.current_device || log.device_hint || "" : presetPort || "";
   $("sut-console").value = d && d.ports.console ? d.ports.console.configured_key || d.ports.console.current_device || "" : "";
-  $("sut-baud").value = d && d.ports.log.serial ? d.ports.log.serial.baudrate : 115200;
+  $("sut-baud").value = log && log.serial ? log.serial.baudrate : 115200;
   $("sut-note").value = d ? d.note || "" : "";
   $("sut-err").hidden = true;
   $("sut-topology").dispatchEvent(new Event("change"));
@@ -1460,7 +1484,9 @@ async function saveSut() {
     const id = $("sut-id").value.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) throw new Error("代號只能用英數字與 . _ -，最多 64 字。");
     const topology = $("sut-topology").value;
-    const ports = { log: bindingFrom($("sut-log").value, $("sut-baud").value) };
+    // kvm_only sends no bindings; the server normalizes the topology to none.
+    const ports = topology === "kvm_only" ? {}
+      : { log: bindingFrom($("sut-log").value, $("sut-baud").value) };
     if (topology === "separate_uart") ports.console = bindingFrom($("sut-console").value, $("sut-baud").value);
     const payload = { name: $("sut-name").value.trim() || id, topology, ports, note: $("sut-note").value };
     if (sutMode === "create") await post("/api/duts", { dut_id: id, ...payload });
