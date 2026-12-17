@@ -894,6 +894,7 @@ async function vidTick() {
   vidShowStatus(st);
   vidButtons(st.state);
   recShow(st.record, st.state);
+  listenShow(st.audio, st.state);
   kvmShowBars();
   if (curPage !== "bench") return;
   kvmRefresh();
@@ -1367,6 +1368,35 @@ document.addEventListener("click", async (e) => {
       recNoted = "";
       recShow(await post("/api/video/record/start", {}), "running");
     }
+  } catch (err) { fail(err); }
+  b.disabled = false;
+});
+
+/* 聽測試機的聲音：由服務播放，不經過瀏覽器，所以在 Hub 裡也不需要麥克風權限。 */
+var listenOn = false, listenAt = 0;
+function listenShow(a, state) {
+  const was = listenOn;
+  listenOn = !!(a && a.listening);
+  for (const b of document.querySelectorAll("[data-listen]")) {
+    b.classList.toggle("tb-hidden", !a || state === "closed");
+    b.setAttribute("aria-pressed", listenOn ? "true" : "false");
+    b.firstElementChild.className = "tb-dot" + (listenOn ? (a.heard ? " tb-dot--ok" : " tb-dot--warn") : "");
+    b.lastElementChild.textContent = listenOn ? "關閉聲音" : "聲音";
+  }
+  if (was && !listenOn && a && a.error) toast(a.error, "warn", 8000);
+  if (listenOn && listenAt && !a.heard && Date.now() - listenAt > 8000) {
+    toast("還沒有聽到聲音：測試機的播放裝置要選 HDMI，並播放一段聲音試試", "", 8000);
+    listenAt = 0;
+  }
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-listen]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const on = !listenOn;
+    listenAt = on ? Date.now() : 0;
+    listenShow(await post("/api/video/audio", { on }), "running");
   } catch (err) { fail(err); }
   b.disabled = false;
 });
@@ -2062,6 +2092,7 @@ function renderSutTable(force) {
       items.push(cs ? { label: "停止收 Console", icon: "square", onClick: () => stopCapture(cs.session_id, sutName(d) + " Console") }
                     : { label: "開始收 Console", icon: "play", onClick: () => startCapture(d.dut_id, "console") });
     }
+    if (d.mac) items.push({ label: "網路喚醒", icon: "power", onClick: () => wakeSut(d) });
     items.push({ label: "打開工作台", icon: "monitor", onClick: () => go("bench", { sut: d.dut_id }) }, "-",
       { label: "移除", icon: "x", danger: true, onClick: () => removeSut(d) });
     tbMenu(more, items, { align: "end" });
@@ -2072,6 +2103,37 @@ function renderSutTable(force) {
   }));
   renderIcons(tbody);
 }
+async function wakeSut(d) {
+  try { await post(`/api/duts/${enc(d.dut_id)}/wake`, {}); toast(`喚醒封包已送給 ${sutName(d)}，有沒有醒來請看畫面`, "", 6000); }
+  catch (err) { fail(err); }
+}
+
+/* 滑鼠防休眠：服務自己計時，關掉這一頁也會繼續，所以狀態以服務為準。 */
+var awakeOn = false;
+async function awakeRefresh() {
+  const sel = $("awake-sut"), keep = sel.value || sutId;
+  if (document.activeElement !== sel) {
+    sel.replaceChildren(...duts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.dut_id; return o; }));
+    if (duts.some((d) => d.dut_id === keep)) sel.value = keep;
+  }
+  let a;
+  try { a = (await get("/api/kvm/status")).awake; } catch { return; }
+  awakeOn = !!a;
+  const min = a ? Math.ceil(a.left_sec / 60) : 0;
+  $("awake-state").textContent = a ? `進行中，還有 ${min >= 60 ? `${Math.floor(min / 60)} 小時 ` : ""}${min % 60} 分` : "關閉";
+  $("awake-state").className = "tb-badge" + (a ? " tb-badge--ok" : "");
+  $("awake-go").textContent = a ? "停止" : "開始";
+  for (const id of ["awake-sut", "awake-every", "awake-hours"]) $(id).disabled = awakeOn;
+  if (a) { sel.value = a.dut_id; $("awake-every").value = String(a.every_sec); }
+}
+$("awake-go").addEventListener("click", async () => {
+  try {
+    await post("/api/kvm/awake", awakeOn ? { on: false } : { on: true, dut_id: $("awake-sut").value,
+      every_sec: Number($("awake-every").value), hours: Number($("awake-hours").value) });
+  } catch (err) { fail(err); }
+  awakeRefresh();
+});
+
 async function removeSut(d) {
   const ok = await tbConfirm({ title: `移除 ${sutName(d)}？`, message: "收集過的 log 和事件紀錄會保留，之後用同一個代號新增會接回來。", accept: "移除", danger: true });
   if (!ok) return;
@@ -2117,6 +2179,7 @@ async function openSut(d, presetPort) {
   $("sut-console").value = d && d.ports.console ? d.ports.console.configured_key || d.ports.console.current_device || "" : "";
   $("sut-baud").value = log && log.serial ? log.serial.baudrate : 115200;
   $("sut-note").value = d ? d.note || "" : "";
+  $("sut-mac").value = d ? d.mac || "" : "";
   $("sut-err").hidden = true;
   $("sut-topology").dispatchEvent(new Event("change"));
   fillPortList();
@@ -2141,8 +2204,10 @@ async function saveSut() {
       : { log: bindingFrom($("sut-log").value, $("sut-baud").value) };
     if (topology === "separate_uart") ports.console = bindingFrom($("sut-console").value, $("sut-baud").value);
     const payload = { name: $("sut-name").value.trim() || id, topology, ports, note: $("sut-note").value };
+    const mac = $("sut-mac").value.trim();
+    if (mac && !/^([0-9a-f]{2}[:.\-\s]?){5}[0-9a-f]{2}$/i.test(mac)) throw new Error("網卡 MAC 要 12 個十六進位數字，例如 00:11:22:33:44:55。");
     if (sutMode === "create") await post("/api/duts", { dut_id: id, ...payload });
-    else await post(`/api/duts/${enc(id)}/update`, payload);
+    if (sutMode !== "create" || mac) await post(`/api/duts/${enc(id)}/update`, { ...payload, mac });
     sutDlg.close("ok");
     toast(sutMode === "create" ? `已新增 ${payload.name}` : "已儲存", "ok");
     if (sutMode === "create" && !sutId) setSut(id);
@@ -2248,6 +2313,7 @@ recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
   else if (histSid && !histRange) { hist.stop(); hist.start(); }
 } });
 setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
+  if (id === "set-sut") awakeRefresh();
   if (id === "set-serial") refreshPorts();
   if (id === "set-hid") refreshHid();
   if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
@@ -2267,4 +2333,4 @@ setInterval(pollState, 2000);
 setInterval(() => {
   if (curPage === "records" && recTabs.current() === "rec-ai" && $("act-auto").checked) refreshActivity(false);
 }, 1500);
-setInterval(() => { if (curPage === "settings") refreshDiag(); }, 5000);
+setInterval(() => { if (curPage === "settings") { refreshDiag(); awakeRefresh(); } }, 5000);

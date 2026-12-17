@@ -256,13 +256,15 @@ class Api:
                 body_str(body, "topology"), ports,
                 "readonly", body_opt_str(body, "note") or "")
             return ok(meta, 201)
-        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove)", path)
+        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove|wake)", path)
         if match and method == "POST":
             dut_id = match[1]
             if match[2] == "remove":
                 return ok(self.service.remove_dut(dut_id))
-            changes = {k: body[k] for k in ("name", "note", "topology", "ports") if k in body}
-            for text_field in ("name", "note"):
+            if match[2] == "wake":
+                return ok(self.service.wake_dut(dut_id))
+            changes = {k: body[k] for k in ("name", "note", "mac", "topology", "ports") if k in body}
+            for text_field in ("name", "note", "mac"):
                 if text_field in changes:
                     changes[text_field] = body_str(body, text_field, required=False)
             if "topology" in changes:
@@ -313,6 +315,12 @@ class Api:
         if method == "POST" and path == "/api/kvm/stop":
             return ok(self.service.kvm.stop(body_str(body, "reason", required=False,
                                                       default="operator") or "operator"))
+        if method == "POST" and path == "/api/kvm/awake":
+            if body.get("on") is not True:
+                return ok(self.service.kvm.keep_awake(None))
+            return ok(self.service.kvm.keep_awake(body_str(body, "dut_id"),
+                                                  body_int(body, "every_sec", 60, 10, 600),
+                                                  body_int(body, "hours", 2, 1, 24)))
         if method == "POST" and path == "/api/kvm/input":
             return ok(self.service.kvm.input(body.get("events")))
         if method == "POST" and path == "/api/kvm/release":
@@ -378,6 +386,8 @@ class Api:
                                                       qs_int(query, "quality", 0)))
         if method == "POST" and path == "/api/video/close":
             return ok(self.service.video_close())
+        if method == "POST" and path == "/api/video/audio":
+            return ok(self.service.video_audio(body.get("on") is True))
         if method == "POST" and path == "/api/video/record/start":
             return ok(self.service.recorder.start())
         if method == "POST" and path == "/api/video/record/stop":

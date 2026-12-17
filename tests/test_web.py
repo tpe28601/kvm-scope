@@ -71,6 +71,18 @@ class WebCase(unittest.TestCase):
             "ports": {"log": {"device_hint": "COM-NOPE"}}}, headers=extra_headers)
 
 
+class WakeTests(WebCase):
+    def test_wake_needs_permission_and_a_mac(self):
+        self.register_dut()
+        self.assertEqual(self.request("POST", "/api/duts/dut-a/wake", {})[0], 403)
+        self.request("POST", "/api/permission", {"dut_id": "dut-a", "level": "console_hid"})
+        status, body = self.request("POST", "/api/duts/dut-a/wake", {})
+        self.assertEqual((status, body["error"]["code"]), (409, "WAKE_NO_MAC"))
+        self.assertEqual(self.request("POST", "/api/duts/dut-a/update", {"mac": "12"})[0], 400)
+        status, body = self.request("POST", "/api/duts/dut-a/update", {"mac": "00-11-22-33-44-55"})
+        self.assertEqual(body["result"]["mac"], "00:11:22:33:44:55")
+
+
 class HealthAndStaticTests(WebCase):
     def test_health(self):
         status, body = self.request("GET", "/api/health", headers={})

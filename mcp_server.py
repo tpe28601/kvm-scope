@@ -80,6 +80,12 @@ TOOLS = {
                         "topology": {"type": "string", "enum": ["log_only", "shared_uart", "separate_uart", "kvm_only"]},
                         "ports": {"type": "object"}},
                        ["dut_id"]),
+    "wake_dut": tool(
+        "Send a Wake-on-LAN packet to a DUT that is asleep or off. Only a sent packet is "
+        "reported, not that the DUT woke up: check with wait_for_text or the log. Needs the "
+        "network card's MAC, which the operator enters in the Web UI, Wake-on-LAN enabled in the "
+        "BIOS and the same network. It cannot revive a hung machine.",
+        {"dut_id": ID}, ["dut_id"]),
     "remove_dut": tool("Remove a DUT registration (history and sessions stay on disk).",
                        {"dut_id": ID}, ["dut_id"]),
     "start_log_capture": tool("Start capturing the DUT's log channel. Returns session_id used by all log tools.",
@@ -748,6 +754,9 @@ class Server:
         changes = {k: v for k, v in (("name", name), ("note", note),
                                      ("topology", topology), ("ports", ports)) if v is not None}
         return self._post(f"/api/duts/{urllib.parse.quote(dut_id)}/update", changes)
+
+    def tool_wake_dut(self, dut_id):
+        return self._post(f"/api/duts/{urllib.parse.quote(dut_id)}/wake", {})
 
     def tool_remove_dut(self, dut_id):
         return self._post(f"/api/duts/{urllib.parse.quote(dut_id)}/remove", {})

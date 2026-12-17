@@ -23,6 +23,8 @@ from .memdiag import MemDiag
 from .memory import MemoryManager
 from .hidconfig import BACKENDS, HidConfig
 from .kvm import KvmManager
+from . import wol
+from .audio import AudioMonitor
 from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
@@ -115,6 +117,7 @@ class Service:
         self.capture = CaptureManager(self.storage)
         self.duts = DutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
+        self.audio = AudioMonitor()
         self.recorder = Recorder(self.video.wait_frame, self.storage.root)
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root)
@@ -232,6 +235,15 @@ class Service:
     def remove_dut(self, dut_id):
         return self.duts.remove(dut_id)
 
+    def wake_dut(self, dut_id):
+        mac = self.duts.get(dut_id, live=False).get("mac")
+        self.permissions.require(dut_id, "console_hid")
+        if not mac:
+            raise ToolError("WAKE_NO_MAC", "這台測試機還沒填網卡 MAC：到 設定 › 測試機 › 編輯 填寫。", 409)
+        sent = wol.send(mac)
+        self.storage.append_event(dut_id, "dut.wake", {"networks": len(sent)})
+        return {"sent_from": sent}
+
     def get_dut(self, dut_id):
         return self.duts.get(dut_id)
 
@@ -296,7 +308,7 @@ class Service:
     # ----- video (M2: UVC capture; observation only, no permission gate) -----
     def video_status(self):
         return {**self.video.status(), "ocr_installed": self.ocr.available(),
-                "record": self.recorder.status()}
+                "record": self.recorder.status(), "audio": self.audio.status()}
 
     def video_devices(self):
         return self.video.devices()
@@ -324,7 +336,11 @@ class Service:
         self.recorder.run()
         return out
 
+    def video_audio(self, on):
+        return self.audio.start(self.video.status().get("device_name")) if on else self.audio.stop()
+
     def video_close(self):
+        self.audio.stop()
         self.recorder.stop()
         return self.video.close()
 

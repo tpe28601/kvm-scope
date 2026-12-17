@@ -195,6 +195,33 @@ class KvmManagerTests(unittest.TestCase):
                                        (["AltLeft"], ["PrintScreen", "KeyS"])])
         self.assertFalse(self.mgr.state.held())
 
+    def test_keep_awake_moves_and_returns_then_ends(self):
+        self.mgr._last_input -= 100
+        self.mgr.keep_awake("dut1", every_sec=60, hours=1)
+        with self.mgr._lock:
+            self.mgr._awake_step()
+            self.mgr._awake_step()                       # not due again yet
+            before = self.mgr.status()["awake"]
+            self.mgr._awake["until"] = 0
+            self.mgr._awake_step()
+        self.assertEqual((before["moves"], before["every_sec"]), (1, 60))
+        self.assertNotIn("awake", self.mgr.status())
+        self.assertEqual(self.types(), ["kvm.awake_start", "kvm.awake_stop"])
+
+    def test_keep_awake_waits_while_in_use_and_needs_permission(self):
+        self.mgr._last_input -= 100
+        self.mgr.key("dut1", "F2")
+        self.mgr.keep_awake("dut1")
+        with self.mgr._lock:
+            self.mgr._awake_step()
+            self.assertEqual(self.mgr.status()["awake"]["moves"], 0)
+        self.perms.level = "readonly"
+        with self.mgr._lock:
+            self.mgr._awake_step()
+        self.assertNotIn("awake", self.mgr.status())
+        with self.assertRaises(ToolError):
+            self.mgr.keep_awake("dut1")
+
     def test_permission_revoked_mid_session_stops(self):
         self.mgr.start("dut1")
         self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])
@@ -285,10 +312,10 @@ class KvmManagerTests(unittest.TestCase):
 
     def test_typing_keeps_reports_apart(self):
         for speed, step in kvm.TYPE_STEP_MS.items():
-            t0 = time.monotonic()
+            t0 = time.perf_counter()
             self.mgr.type_text("dut1", "abcde", speed=speed)
             # ten reports, nine gaps; sleep() never returns early
-            self.assertGreaterEqual(time.monotonic() - t0, 9 * step / 1000 * 0.95, speed)
+            self.assertGreaterEqual(time.perf_counter() - t0, 9 * step / 1000 * 0.95, speed)
         with self.assertRaises(ToolError):
             self.mgr.type_text("dut1", "a", speed="warp")
 

@@ -14,6 +14,8 @@ AI 操作實體測試機的標準流程。原語在 MCP 工具（`capture_frame`
 3. 人機互斥：`_ensure_free()` 會擋「注入到別人正在操作的另一台 SUT」；同一台人機共存時，**人類按住 modifier 期間不要打字**（報告是疊加值，會變組合鍵）。
 4. 影格沒開 → `open_video_device`（該機參數看 device profile，見 §8）。
 
+畫面一閃而過、突然當掉或重開：馬上用 `record_screen`（`recent`）把前 30 秒存成影片給操作者看。
+
 要打的指令不確定語法、或沒用過的工具：先 `find_howto`，再 `read_howto` 打開那一篇；標「改設定」「清資料」的指令，任務沒有明確要求就先問操作者。找不到就說找不到，**不要猜公司內部工具的用法**。
 
 不確定畫面是什麼環境、該按什麼鍵、該打什麼指令：讀 [environments.md](environments.md)（POST、BIOS Setup、UEFI Shell、Windows、Linux 速查）。

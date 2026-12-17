@@ -152,7 +152,7 @@ class McpProtocolTests(unittest.TestCase):
                          "get_device_profile", "get_ui_map", "save_observation",
                          "save_verified_procedure", "list_procedures", "invalidate_memory",
                           "get_current_project", "list_projects", "hid_actions",
-                          "find_howto", "read_howto", "record_screen"):
+                          "find_howto", "read_howto", "record_screen", "wake_dut"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):

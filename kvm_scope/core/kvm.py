@@ -57,6 +57,8 @@ class KvmManager:
         self._lock = threading.RLock()
         self._session = None
         self._last_input = time.monotonic()
+        self._last_ai = 0.0
+        self._awake = None           # keep_awake(): {"dut_id", "every", "until", "next", "moves"}
         self._stop = threading.Event()
         self._watch = threading.Thread(target=self._watchdog, daemon=True, name="kvm-watchdog")
         self._watch.start()
@@ -69,6 +71,10 @@ class KvmManager:
                    "held": self.state.held(), "text_input": True}
             if self.config is not None:
                 out["config"] = self.config.as_dict()
+            if self._awake:
+                out["awake"] = {"dut_id": self._awake["dut_id"], "every_sec": self._awake["every"],
+                                "left_sec": max(0, int(self._awake["until"] - time.monotonic())),
+                                "moves": self._awake["moves"]}
             if s:
                 out.update({"dut_id": s["dut_id"], "started_utc_ms": s["started"],
                             "keys": s["keys"], "mouse": s["mouse"], "specials": s["specials"]})
@@ -348,11 +354,48 @@ class KvmManager:
         # guard used to hide.
         if self._session and self._session["dut_id"] != dut_id:
             raise ToolError("KVM_BUSY", f"{self._session['dut_id']} 正在被操作中。", 409)
+        self._last_ai = time.monotonic()
 
     def receipts(self, after=0, limit=200):
         if not hasattr(self.backend, "receipts"):
             return {"backend": self.backend.name, "receipts": [], "last_seq": 0}
         return self.backend.receipts(after=int(after or 0), limit=max(1, min(int(limit or 200), 500)))
+
+    # ------------------------------------------------------------------ keep awake
+    def keep_awake(self, dut_id, every_sec=60, hours=2):
+        """Move the pointer one step and back now and then, for a limited time.
+        dut_id None stops it. Not remembered across a restart on purpose: a
+        forgotten one would spoil a later sleep test."""
+        with self._lock:
+            old, self._awake = self._awake, None
+            if old:
+                self._event(old["dut_id"], "kvm.awake_stop", {"moves": old["moves"]})
+            if dut_id is not None:
+                self.permissions.require(dut_id, "console_hid")
+                now = time.monotonic()
+                self._awake = {"dut_id": dut_id, "every": every_sec, "until": now + hours * 3600,
+                               "next": now, "moves": 0}
+                self._event(dut_id, "kvm.awake_start", {"every_sec": every_sec, "hours": hours})
+            return self.status()
+
+    def _awake_step(self):
+        a, now = self._awake, time.monotonic()
+        if a is None:
+            return
+        try:
+            self.permissions.require(a["dut_id"], "console_hid")
+        except ToolError:
+            a["until"] = 0
+        if now >= a["until"]:
+            self.keep_awake(None)
+        elif now >= a["next"]:
+            # Someone is using it: that keeps the target awake already.
+            if self.state.held() or now - max(self._last_input, self._last_ai) < min(a["every"], 30):
+                return
+            a["next"] = now + a["every"]
+            self.state.mouse_nudge(1, 0)
+            self.state.mouse_nudge(-1, 0)
+            a["moves"] += 1
 
     # ------------------------------------------------------------------ safety
     def _watchdog(self):
@@ -364,6 +407,7 @@ class KvmManager:
                         self.state.release_all()
                         self._event(self._session["dut_id"], "kvm.auto_release",
                                     {"idle_sec": STALE_RELEASE_SEC})
+                    self._awake_step()
             except Exception:  # noqa: BLE001 - the watchdog must never die
                 pass
 

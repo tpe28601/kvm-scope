@@ -80,6 +80,7 @@
         <button class="tb-btn tb-btn--icon" id="vid-text" type="button" title="框選畫面，轉成可以複製的文字" aria-label="畫面轉文字"><i data-tb-icon="scan-text"></i></button>
         <button class="tb-btn" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
         <button class="tb-btn" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
+        <button class="tb-btn" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <span class="tb-spacer"></span>
         <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
@@ -99,6 +100,7 @@
         <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選測試機的畫面，轉成可以複製的文字">畫面轉文字</button>
         <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
         <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
+        <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
         <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
@@ -122,6 +124,7 @@
                 <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button">全部放開</button>
                 <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
                 <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
+                <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
                 <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
             </div>
           </div>
@@ -224,6 +227,16 @@
                 <thead><tr><th>名稱</th><th>接法</th><th>序列埠</th><th>狀態</th><th>AI 權限</th><th></th></tr></thead>
                 <tbody id="sut-rows"></tbody></table></div>
               <div class="tb-callout"><i data-tb-icon="info"></i><div><b>只讀</b>：AI 只能看 log 和畫面。<b>可操作</b>：AI 也可以送 Console 指令和鍵盤滑鼠。權限只能在這台電腦上改。</div></div>
+            </div>
+            <div class="tb-card tb-stack ba-mt">
+              <div class="tb-row"><h2 class="tb-card__title">滑鼠防休眠</h2><span class="tb-spacer"></span><span class="tb-badge" id="awake-state">關閉</span></div>
+              <div class="tb-row">
+                <select class="tb-select ba-w-auto" id="awake-sut" aria-label="測試機"></select>
+                <select class="tb-select ba-w-auto" id="awake-every" aria-label="間隔"><option value="60">每 60 秒</option><option value="240">每 4 分鐘</option></select>
+                <select class="tb-select ba-w-auto" id="awake-hours" aria-label="多久後自動關閉"><option value="2">2 小時後自動關閉</option><option value="8">8 小時後自動關閉</option><option value="24">24 小時後自動關閉</option></select>
+                <button class="tb-btn" id="awake-go" type="button">開始</button>
+              </div>
+              <span class="tb-field__hint">定時把滑鼠移一格再移回來，避免測試機鎖定或休眠。有人或 AI 正在操作時不會動。要測睡眠或待機耗電時請關掉。</span>
             </div>
           </section>
           <section class="tb-settings__panel" id="set-serial" hidden>
@@ -365,6 +378,7 @@
       <div class="tb-field" id="sut-baud-field"><label class="tb-field__label" for="sut-baud">鮑率</label><input class="tb-input" id="sut-baud" type="number" value="115200" min="300" max="4000000"></div>
     </div>
     <datalist id="port-dl"></datalist>
+    <div class="tb-field"><label class="tb-field__label" for="sut-mac">網卡 MAC（選填，網路喚醒用）</label><input class="tb-input tb-input--mono" id="sut-mac" placeholder="00:11:22:33:44:55" autocomplete="off"><span class="tb-field__hint">測試機的 BIOS 要開啟 Wake on LAN，並和這台電腦在同一個網段。</span></div>
     <div class="tb-field"><label class="tb-field__label" for="sut-note">備註</label><input class="tb-input" id="sut-note"></div>
     <div class="tb-field__error" id="sut-err" hidden></div>
   </form>

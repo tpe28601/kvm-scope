@@ -25,7 +25,7 @@ import os
 import threading
 import time
 
-from . import uart
+from . import uart, wol
 from .errors import ToolError
 from .names import check_dut_id
 from .permissions import LEVELS
@@ -117,6 +117,8 @@ class DutManager:
         for field in ("name", "note"):
             if changes.get(field) is not None:
                 meta[field] = changes[field]
+        if changes.get("mac") is not None:
+            meta["mac"] = wol.parse_mac(changes["mac"])
         if changes.get("topology") is not None:
             if changes["topology"] not in TOPOLOGIES:
                 raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}。")
