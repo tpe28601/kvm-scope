@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### 修正：CH9329 連續送滑鼠時的間距（2026-12-19）
+
+- 送給 CH9329 的影格之間要隔 2.5 ms，以前用的時鐘在 Windows 上一格是 15.6 ms，有時量不出間距，兩個影格會緊貼著送出（滑鼠動很快時晶片可能回 checksum 錯誤）。改用高精度時鐘；原本偶爾失敗的測試 `test_flooded_moves_never_outrun_the_chip_on_the_wire` 也因此穩定了。
+
 ### 畫面解析：AI 拿到整理好的畫面（2026-12-19）
 
 - 新增 AI 工具 `read_screen`（`POST /api/screen/read`）：等畫面穩定（預設連續 0.5 秒沒變，最多等 4 秒）才辨識，回傳畫面類型（BIOS Setup、UEFI Shell、開機畫面、作業系統或認不出來），BIOS Setup 再加上頁面、左側選單或上方分頁（哪一個被選到）、每個選項和目前值、焦點在哪一項、「N changes were made」變更計數、底部按鈕、按鍵說明和說明文字。`confidence` 表示有多少內容對得上；低的時候會附上全部文字，AI 應該改看截圖。

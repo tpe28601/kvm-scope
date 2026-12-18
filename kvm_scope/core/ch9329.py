@@ -593,12 +593,14 @@ class Ch9329:
                 # for must not outrun its UART FIFO. A queued keyboard frame
                 # may wait up to that gap behind here; a corrupt report costs
                 # far more than 2.5 ms.
-                wait = self._next_fire - time.monotonic()
+                # perf_counter, not monotonic: on Windows monotonic() moves in
+                # 15.6 ms steps, so a 2.5 ms gap measured with it may be none.
+                wait = self._next_fire - time.perf_counter()
                 if wait > 0:
                     time.sleep(wait)
             self._drain_locked(self._carry)  # answers from earlier fire-and-forget frames
             self._port.write(bytes(frame))
-            self._next_fire = time.monotonic() + MIN_FRAME_GAP_SEC
+            self._next_fire = time.perf_counter() + MIN_FRAME_GAP_SEC
             if reply_to is None:
                 return b""
             reply = self._read_response(self._carry, reply_to,

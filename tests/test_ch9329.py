@@ -366,7 +366,7 @@ class FramePacingTests(unittest.TestCase):
             self.stamps = []
 
         def write(self, data):
-            self.stamps.append(time.monotonic())
+            self.stamps.append(time.perf_counter())   # monotonic() is 15.6 ms coarse on Windows
             return super().write(data)
 
     def setUp(self):
@@ -381,9 +381,9 @@ class FramePacingTests(unittest.TestCase):
         # 以 0.5 ms 間隔連續餵 40 幀（快過 2.5 ms 節拍）：共態槽吸收過剩，
         # 線路上的相鄰寫入必須拉開到節拍間距，最新位置最終必送。
         start = len(self.port.requests)
-        t0 = time.monotonic()
+        t0 = time.perf_counter()
         for x in range(40):
-            while time.monotonic() - t0 < x * 0.0005:
+            while time.perf_counter() - t0 < x * 0.0005:
                 pass
             self.backend.send_mouse(0, 20 + x * 40, 300)
         time.sleep(0.3)                                    # 讓 worker 把尾巴寫完
