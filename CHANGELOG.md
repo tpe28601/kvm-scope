@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 畫面卡頓診斷（2026-12-19）
+
+- 「設定 › 診斷」新增「畫面卡頓診斷」：記錄 30、60 或 120 秒，結束後說明畫面停頓卡在哪一段：擷取卡、這個服務、服務到網頁之間，或網頁本身。
+- 服務記下每張影格到達和送出的時間、整個程式停住的時間、慢的記憶體回收和 CPU 用量；網頁記下每張影格收到和畫出來的時間、瀏覽器的長任務，以及分頁是否被切走。兩邊用影格序號對齊。
+- 報告存在資料夾的 `diag/stutter-<時間>.json`，也可以按「下載報告」。報告只有時間和數字，沒有畫面內容。
+- 新增 `POST /api/diag/stutter/start`、`GET /api/diag/stutter`、`POST /api/diag/stutter/page`、`GET /api/diag/stutter/report`。
+- 網頁改用 `<img>` 顯示串流時（瀏覽器不支援 fetch 串流），只能看到擷取卡端的停頓。
+
 ### BIOS 防呆：AI 不能在 Setup 裡按會重開機或存檔的鍵（2026-12-19）
 
 - 畫面是 BIOS Setup 時，AI 按 Esc、F10、Ctrl+Alt+Delete 會被擋下（`BIOS_KEY_BLOCKED`），請操作者自己按。看不出是不是 BIOS（畫面沒開或 OCR 沒裝）時也會擋。判斷方式是用 OCR 找 Setup 畫面才有的字，例如「changes were made」「APPLY CHANGES」「Save & Exit」。

@@ -20,6 +20,7 @@ from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
 from .memdiag import MemDiag
+from .stutter import StutterProbe
 from .memory import MemoryManager
 from .hidconfig import BACKENDS, HidConfig
 from .kvm import KvmManager
@@ -151,6 +152,8 @@ class Service:
         self.tasks = TaskRunner()
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
         # with 6 GB working set). Started by the daemon; harmless when not.
+        self.stutter = StutterProbe(self.storage.root / "diag", context=self._stutter_context)
+        self.video.probe = self.stutter
         self.memdiag = MemDiag(self.storage.root / "diag",
                                context_fn=self._memdiag_context,
                                event_sink=self._memdiag_event,
@@ -158,6 +161,12 @@ class Service:
         self._started = time.monotonic()
 
     # ----- memory diagnostics plumbing (plan §15.4) -----
+    def _stutter_context(self):
+        st = self.video.status()
+        keep = ("state", "device_name", "format", "measured_fps", "encoder", "reopens", "auto_reconnect")
+        return {"video": {k: st.get(k) for k in keep}, "ocr_installed": self.ocr.available(),
+                "recording": bool(getattr(self, "recorder", None) and self.recorder.status().get("recording"))}
+
     def _memdiag_context(self):
         """What the daemon is busy with, captured inside alert dumps."""
         try:

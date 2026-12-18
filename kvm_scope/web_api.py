@@ -215,11 +215,15 @@ class Api:
                 # One write per frame: the 2-byte trailer as its own segment would
                 # sit behind Nagle waiting for the image's ACK, and a slow frame is
                 # exactly what this endpoint must not produce.
+                probe = self.service.stutter
+                write_at = time.perf_counter()
                 handler.wfile.write(b"--vbframe\r\nContent-Type: image/jpeg\r\n"
                                     b"X-Frame-Seq: " + str(meta["seq"]).encode() + b"\r\n"
                                     b"X-Captured-Utc-Ms: " + str(meta["captured_utc_ms"]).encode() + b"\r\n"
                                     b"Content-Length: " + str(len(jpeg)).encode() + b"\r\n\r\n"
                                     + jpeg + b"\r\n")
+                if probe.active:
+                    probe.on_send(meta["seq"], (time.perf_counter() - write_at) * 1000)
         except (ConnectionError, OSError, TimeoutError):
             pass  # the viewer closed the tab: normal end of a live stream
 
@@ -247,6 +251,15 @@ class Api:
                          "uptimeSec": int(time.monotonic() - self.started)}
         if method == "GET" and path == "/api/info":
             return 200, {"ok": True, **self.manifest, "dataDir": str(self.service.storage.root)}
+        if method == "POST" and path == "/api/diag/stutter/start":
+            return ok(self.service.stutter.start(body_int(body, "seconds", 60, 10, 120)))
+        if method == "GET" and path == "/api/diag/stutter":
+            return ok(self.service.stutter.status())
+        if method == "POST" and path == "/api/diag/stutter/page":
+            return ok(self.service.stutter.browser(body))
+        if method == "GET" and path == "/api/diag/stutter/report":
+            report = self.service.stutter.report_path()
+            return ok(json.loads(report.read_text(encoding="utf-8")))
         if method == "GET" and path == "/api/diag/memory":
             # Read-only during an anomaly (recovery path); guard never blocks it.
             return ok(self.service.memdiag.snapshot())

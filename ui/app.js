@@ -737,7 +737,9 @@ function vidPlayerDied(reason) {
 
 function vidOffer(p, head, body) {
   const m = /X-Captured-Utc-Ms:\s*(\d+)/.exec(head);
-  p.latest = { bytes: body, sent: m ? Number(m[1]) : null };
+  const s = /X-Frame-Seq:\s*(\d+)/.exec(head);
+  p.latest = { bytes: body, sent: m ? Number(m[1]) : null, seq: s ? Number(s[1]) : 0 };
+  if (stutterRec && stutterRec.received.length < 20000) stutterRec.received.push([p.latest.seq, stutterNow()]);
 }
 
 /* 一張影格＝ boundary + 標頭 + 本體，本體長度寫在標頭裡，所以收齊 Content-Length
@@ -821,6 +823,7 @@ function vidPainter(p) {
     const shot = p.latest;
     if (!shot) { setTimeout(frame, 6); return; }
     p.latest = null;                                // 中間積下來的舊影格就此丟掉
+    const decodeAt = performance.now();
     createImageBitmap(new Blob([shot.bytes], { type: "image/jpeg" })).then((bmp) => {
       if (p.stopped || vidPlayer !== p) { bmp.close(); return; }
       if (bmp.width !== canvas.width || bmp.height !== canvas.height) {
@@ -828,6 +831,8 @@ function vidPainter(p) {
       }
       ctx.drawImage(bmp, 0, 0);
       bmp.close();
+      if (stutterRec && stutterRec.drawn.length < 20000)
+        stutterRec.drawn.push([shot.seq, stutterNow(), Math.round(performance.now() - decodeAt)]);
       p.drawn++;
       p.badRun = 0;                                 // 畫得出來，之前的小錯不算
       p.sentMs = shot.sent;
@@ -2487,7 +2492,74 @@ $("hid-save").addEventListener("click", async () => {
   } catch (e) { err.textContent = e.message; err.hidden = false; }
 });
 
+/* 畫面卡頓診斷：服務記每張影格何時到、何時送出；這一頁記何時收到、何時畫出來。
+   用影格序號對起來，就知道停頓是從哪一段開始的。 */
+let stutterRec = null;
+const stutterNow = () => Math.round(performance.now() - stutterRec.t0);
+async function stutterStart() {
+  const seconds = Number($("stutter-sec").value);
+  try { await post("/api/diag/stutter/start", { seconds }); } catch (e) { fail(e); return; }
+  const rec = { t0: performance.now(), received: [], drawn: [], longtasks: [], hidden: [], obs: null };
+  stutterRec = rec;
+  try {
+    rec.obs = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) if (rec.longtasks.length < 5000) rec.longtasks.push([Math.round(e.startTime - rec.t0), Math.round(e.duration)]);
+    });
+    rec.obs.observe({ type: "longtask", buffered: false });
+  } catch { rec.obs = null; }
+  rec.onVis = () => { if (document.hidden) rec.hidden.push([stutterNow(), 1]); };
+  document.addEventListener("visibilitychange", rec.onVis);
+  $("stutter-start").disabled = true;
+  $("stutter-result").classList.add("tb-hidden");
+  go("bench");
+  const end = Date.now() + seconds * 1000;
+  const badge = $("stutter-badge");
+  badge.classList.remove("tb-hidden");
+  const tick = setInterval(() => { badge.textContent = `卡頓診斷記錄中 ${Math.max(0, Math.round((end - Date.now()) / 1000))} 秒`; }, 500);
+  setTimeout(async () => {
+    clearInterval(tick);
+    badge.classList.add("tb-hidden");
+    if (rec.obs) rec.obs.disconnect();
+    document.removeEventListener("visibilitychange", rec.onVis);
+    stutterRec = null;
+    const path = vidPlayer ? "canvas" : vidImgStream ? "img" : "none";
+    try {
+      const st = await post("/api/diag/stutter/page", { received: rec.received, drawn: rec.drawn, longtasks: rec.longtasks,
+                                                          hidden: rec.hidden, path, agent: navigator.userAgent });
+      stutterShow(st);
+      toast("卡頓診斷完成，結果在 設定 › 診斷", "ok");
+    } catch (e) { fail(e); }
+    $("stutter-start").disabled = false;
+  }, seconds * 1000);
+}
+function stutterShow(st) {
+  if (!st || st.state !== "done") return;
+  const s = st.summary || {};
+  $("stutter-result").classList.remove("tb-hidden");
+  $("stutter-verdict").textContent = s.verdict || "";
+  const by = s.page_gaps_by_cause || {};
+  $("stutter-nums").textContent = [
+    `擷取 ${s.capture_fps ?? "—"} fps，最長間隔 ${s.capture_max_ms ?? "—"} ms`,
+    s.drawn != null ? `畫出 ${s.drawn} 張，停頓 ${s.page_gaps}（擷取卡 ${by.capture || 0}／服務 ${by.service || 0}／傳送 ${by.network || 0}／網頁 ${by.page || 0}）` : "網頁沒有送回資料",
+    `服務停住 ${s.service_pauses} 次（最長 ${s.service_pause_max_ms} ms），慢的 GC ${s.slow_gc} 次，CPU 最高 ${s.cpu_max_pct ?? "—"}%`,
+    s.longtasks != null ? `瀏覽器長任務 ${s.longtasks} 次${s.tab_hidden ? "，記錄中分頁曾被切走" : ""}` : "",
+  ].filter(Boolean).join("\n");
+  $("stutter-save").disabled = !st.file;
+}
+$("stutter-start").addEventListener("click", stutterStart);
+$("stutter-save").addEventListener("click", async () => {
+  try {
+    const data = await get("/api/diag/stutter/report");
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+    a.download = `kvm-scope-stutter-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { fail(e); }
+});
+
 async function refreshDiag() {
+  try { stutterShow(await get("/api/diag/stutter")); } catch { /* 沒有也沒關係 */ }
   try {
     const m = await get("/api/diag/memory");
     const l = m.latest || {};

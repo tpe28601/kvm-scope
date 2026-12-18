@@ -67,6 +67,7 @@
       <div class="ba-bench-bar tb-card" id="bench-bar">
         <button class="tb-btn tb-btn--primary" id="vid-open" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟畫面</button>
         <button class="tb-btn tb-btn--danger tb-hidden" id="vid-close" type="button"><i data-tb-icon="square"></i>關閉</button>
+        <span class="tb-badge tb-badge--warn tb-hidden" id="stutter-badge"></span>
         <span class="tb-chip ba-vstat" id="vid-chip"><span class="tb-dot" id="vid-chip-dot"></span><span id="vid-chip-text">未開啟</span></span>
         <span class="tb-chip ba-vstat tb-hidden" id="vid-delay" title="這張畫面離被擷取下來多久（擷取卡本身的延遲不在內）· 這個頁面每秒真的畫出幾張"><span id="vid-delay-text">—</span></span>
         <button class="tb-btn tb-btn--ghost" id="vid-settings" type="button" title="影像設定"><i data-tb-icon="sliders-horizontal"></i><span class="ba-lbl">影像設定</span></button>
@@ -310,6 +311,14 @@
               <div class="tb-metric" id="d-mem"><span class="tb-metric__label">服務記憶體</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></div>
               <div class="tb-metric" id="d-up"><span class="tb-metric__label">已執行</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></div>
               <div class="tb-metric" id="d-port"><span class="tb-metric__label">服務位址</span><span class="tb-metric__value ba-metric-sm">—</span><span class="tb-metric__sub">只綁本機</span></div>
+            </div>
+            <div class="tb-card tb-stack ba-mt">
+              <div class="tb-row"><h2 class="tb-card__title">畫面卡頓診斷</h2><span class="tb-spacer"></span>
+                <select class="tb-select ba-w-auto" id="stutter-sec" aria-label="記錄多久"><option value="60">60 秒</option><option value="120">120 秒</option><option value="30">30 秒</option></select>
+                <button class="tb-btn tb-btn--primary" id="stutter-start" type="button">開始記錄</button></div>
+              <p class="tb-muted tb-small">先開啟畫面。按「開始記錄」後會切到工作台，照平常使用就好，卡住時不用做什麼。結束後這裡會說畫面卡在哪一段：擷取卡、這個服務，還是網頁。報告只有時間數字，沒有畫面內容，可以直接傳出去。</p>
+              <div class="tb-callout tb-hidden" id="stutter-result"><i data-tb-icon="info"></i><div class="tb-stack"><b id="stutter-verdict"></b><span class="tb-small tb-mono" id="stutter-nums" style="white-space:pre-line"></span>
+                <span><button class="tb-btn tb-btn--sm" id="stutter-save" type="button"><i data-tb-icon="download"></i>下載報告</button></span></div></div>
             </div>
             <div class="tb-card ba-mt"><h2 class="tb-card__title">模擬裝置收到的內容（最近 30 筆）</h2>
               <pre class="ba-pre" id="kvm-receipts">開始操作後，送到模擬裝置的鍵盤／滑鼠報告會顯示在這裡。</pre></div>

@@ -139,6 +139,7 @@ class VideoManager:
     FPS_SILENT_SEC = 1.5     # measured_fps reads 0 once frames stop for this long
 
     def __init__(self, ring_frames=60, ring_bytes=32 * 1024 * 1024):
+        self.probe = None    # stutter.StutterProbe, set by the service
         self._cond = threading.Condition(threading.RLock())
         self._session = None
         self._abandoned = 0  # wedged sessions orphaned by close(); see close()
@@ -627,6 +628,7 @@ class VideoManager:
                 return
             skip = STARTUP_SKIP_FRAMES
             while not session["stop"].is_set():
+                read_at = time.perf_counter()
                 try:
                     data = session["stream"].read()
                 except mf.MfError as exc:
@@ -661,6 +663,9 @@ class VideoManager:
                     if session["state"] == "starting":
                         session["state"] = "running"
                     self._cond.notify_all()
+                probe = self.probe
+                if probe is not None and probe.active:
+                    probe.on_frame(frame["seq"], (time.perf_counter() - read_at) * 1000, len(data))
         finally:
             # Never release the COM pipeline from here. Teardown belongs to
             # exactly one thread (close() normal path, or the reap janitor for a
