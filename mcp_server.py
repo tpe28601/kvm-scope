@@ -281,6 +281,18 @@ TOOLS = {
          "button": {"type": "string", "enum": ["left", "middle", "right"]},
          "action": {"type": "string", "enum": ["move", "click", "double", "down", "up", "wheel"]},
          "wheel": integer(-127, 127)}, ["sut_id"]),
+    "click_at": tool(
+        "Click at a pixel of the SUT screen (the same pixels as capture_frame and read_screen's "
+        "'at'), in BIOS Setup too. BIOS takes only relative mouse moves and never says where the "
+        "pointer is, so this moves it, compares frames to see where it really went, corrects up "
+        "to 3 times and only then presses the button. The first call also finds the pointer by "
+        "pushing it into the top-left corner. POINTER_NOT_FOUND / POINTER_OFF_TARGET: nothing "
+        "was clicked; take a capture_frame. action move only moves. Prefer keys in BIOS Setup "
+        "(bios_* tools); use this for controls that only a mouse reaches.",
+        {"sut_id": ID, "x": integer(0, 7680), "y": integer(0, 4320),
+         "button": {"type": "string", "enum": ["left", "middle", "right"]},
+         "action": {"type": "string", "enum": ["click", "double", "move"]},
+         "tolerance": integer(1, 40)}, ["sut_id", "x", "y"]),
     "hid_status": tool("HID injector state: live backend (ch9329 adds chip version, "
                        "usb_connected and errors), the hid.json request and any fallback note, "
                        "whether a person is operating the Web KVM, and held keys. A fake backend "
@@ -1032,6 +1044,13 @@ class Server:
         return self._get("/api/diag/memory")
 
     # ----- HID (K1) -----
+    def tool_click_at(self, sut_id, x, y, button=None, action=None, tolerance=None):
+        body = {"sut_id": sut_id, "x": x, "y": y}
+        for k, v in (("button", button), ("action", action), ("tolerance", tolerance)):
+            if v is not None:
+                body[k] = v
+        return self._post("/api/hid/click_at", body)
+
     def tool_hid_key(self, sut_id, keys, repeat=None, interval_ms=None, hold_ms=None):
         body = {"sut_id": sut_id, "keys": keys}
         if hold_ms is not None:

@@ -47,6 +47,7 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 - `hid_mouse` 絕對座標 **0..4095**（CH9329 絕對模式原生）。像素→指令：`x_cmd = pixel_x * 4095 / frame_width`（`frame_width` 取 `capture_frame` 的寬）。
 - **BIOS Setup 不收絕對報告**（實測：移動零變化）。Setup 裡滑鼠改用**相對 nudge**：`hid_mouse dx/dy`（CH9329 0x05 相對報告，±127 自動分段）——實測游標依位移精準移動。nudge 沒有位置回讀，每次動作後截圖確認落點。
 - **Setup 裡點擊也要走相對**：按下／放開若掛在絕對報告上，BIOS 收不到（症状＝按幾次都沒反應）。`hid_mouse` 加 `rel:true`，或預覽選「BIOS 滑鼠」（游標對不準就按「對準游標」）。注意 BIOS 游標全域唯一：預覽有人在動時，AI 的推會互相疊加，落點交錯先想到這條。
+- **要點畫面上某個位置就用 `click_at(x, y)`**（畫面像素，和 `capture_frame`、`read_screen` 的 `at` 同一套座標）：它用相對移動推游標，每移一次就比對前後畫面找出游標實際位置，最多修正 3 次才按下去；第一次會先把游標推到左上角找出來，並量出 BIOS 游標一單位走幾個像素。回 `POINTER_NOT_FOUND`／`POINTER_OFF_TARGET` 表示沒有按，先截圖。不要再自己用 `hid_mouse dx/dy` 一步步推。
 - **Setup 導航仍以鍵盤為主**：高亮項就是游標，鍵盤路徑可重播、不依賴游標位置；滑鼠留給「只有可點控件」或 OS／桌面場景。
 
 ## 3. 鍵盤優先

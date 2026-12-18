@@ -133,6 +133,7 @@ class StableReadTests(unittest.TestCase):
             fixture("text"), ms=5))
         svc = types.SimpleNamespace(video=video, ocr=ocr, last_screen=None,
                                     framediff=types.SimpleNamespace(check=lambda *a, **k: None))
+        svc._settled_frame = lambda *a: Service._settled_frame(svc, *a)
         return svc, reads
 
     def run_read(self, frames, **kw):

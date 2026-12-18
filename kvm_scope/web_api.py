@@ -395,6 +395,12 @@ class Api:
                 a["keys"] for a in (acts if isinstance(acts, list) else [])
                 if isinstance(a, dict) and a.get("type") == "key" and isinstance(a.get("keys"), str)])
             return ok(self.service.kvm.actions(body_str(body, "sut_id"), body.get("actions")))
+        if method == "POST" and path == "/api/hid/click_at":
+            return ok(self.service.click_at(body_str(body, "sut_id"), body_int(body, "x", 0, 0, 7680),
+                                            body_int(body, "y", 0, 0, 4320),
+                                            button=body_opt_str(body, "button") or "left",
+                                            action=body_opt_str(body, "action") or "click",
+                                            tolerance=body_int(body, "tolerance", 4, 1, 40)))
         if method == "POST" and path == "/api/hid/mouse":
             self.service.ai_input(body_str(body, "sut_id"))
             x = body.get("x")

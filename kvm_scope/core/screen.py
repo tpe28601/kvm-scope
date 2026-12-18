@@ -275,10 +275,10 @@ def summary(screen):
 # What the AI can do on each kind of screen; read_screen lists it so the AI
 # does not try BIOS actions on a shell prompt, or typing into BIOS Setup.
 TOOLS = {
-    "bios": ["bios_read_page", "bios_goto", "bios_set", "bios_map_build", "hid_key"],
+    "bios": ["bios_read_page", "bios_goto", "bios_set", "bios_map_build", "hid_key", "click_at"],
     "uefi_shell": ["hid_type", "hid_key", "wait_for_text", "read_screen_text"],
     "post": ["wait_for_text", "hid_key"],
-    "os": ["hid_type", "hid_key", "hid_mouse", "read_screen_text"],
+    "os": ["hid_type", "hid_key", "hid_mouse", "click_at", "read_screen_text"],
 }
 
 

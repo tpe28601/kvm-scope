@@ -20,7 +20,7 @@ import uuid
 from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
-from . import bios_nav, framediff, screen
+from . import bios_nav, cursor, framediff, screen
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -157,6 +157,8 @@ class Service:
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
         self._bios_busy = threading.Lock()     # one BIOS action at a time
+        self._pointer_busy = threading.Lock()
+        self._pointer = {}     # sut_id -> {'tip', 'icon', 'scale'}: what click_at last saw
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
         # with 6 GB working set). Started by the daemon; harmless when not.
         self.stutter = StutterProbe(self.storage.root / "diag", context=self._stutter_context)
@@ -415,7 +417,22 @@ class Service:
             if not self.framediff.check(meta["seq"], jpeg, since=since)["changed"]:
                 return dict(last_out, unchanged=True)   # the page polls; no OCR for the same picture
         began = time.monotonic()
-        deadline = began + max(0, min(int(timeout_ms), 15_000)) / 1000.0
+        meta, jpeg, stable = self._settled_frame(settle_ms, timeout_ms)
+        waited = round((time.monotonic() - began) * 1000)
+        read = self.ocr.read(jpeg, layout=True)
+        self.framediff.check(meta["seq"], jpeg)
+        out = screen.parse(read)
+        out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
+                    "width": read["width"], "height": read["height"], "stable": stable,
+                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out),
+                    "tools": screen.tools_for(out["kind"])})
+        self.last_screen = out
+        return out
+
+    def _settled_frame(self, settle_ms, timeout_ms):
+        """The newest frame once the picture has been the same for ``settle_ms``
+        (at most ``timeout_ms``): (meta, jpeg, stable)."""
+        deadline = time.monotonic() + max(0, min(int(timeout_ms), 15_000)) / 1000.0
         settle = max(0, min(int(settle_ms), 5000)) / 1000.0
         meta, jpeg = self.video.frame(wait_ms=2000)
         last = framediff.shrink(jpeg)
@@ -432,16 +449,108 @@ class Service:
                 last, same_since = grey, time.monotonic()
             elif time.monotonic() - same_since >= settle:
                 stable = True
-        waited = round((time.monotonic() - began) * 1000)
-        read = self.ocr.read(jpeg, layout=True)
-        self.framediff.check(meta["seq"], jpeg)
-        out = screen.parse(read)
-        out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
-                    "width": read["width"], "height": read["height"], "stable": stable,
-                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out),
-                    "tools": screen.tools_for(out["kind"])})
-        self.last_screen = out
+        return meta, jpeg, stable
+
+    # ----- click_at: relative mouse with a look after every move (cursor.py) -----
+    POINTER_TRIES = 3          # corrections after the first move
+    HOME_STEP = 100            # out of the corner by this much to see the pointer
+
+    def _pointer_frame(self):
+        _meta, jpeg, _stable = self._settled_frame(250, 2500)
+        return cursor.grey(jpeg)
+
+    def _pointer_home(self, sut_id):
+        """Push the pointer into the top-left corner, move it out and find it:
+        that gives its tip, its size and how many pixels one unit moves."""
+        self.kvm.mouse(sut_id, dx=-4000, dy=-4000, action="move")
+        g0 = self._pointer_frame()
+        self.kvm.mouse(sut_id, dx=self.HOME_STEP, dy=self.HOME_STEP, action="move")
+        g1 = self._pointer_frame()
+        try:
+            tip, icon = cursor.locate(cursor.blobs(g0[4], g1[4], g1[2], g1[3]),
+                                      (self.HOME_STEP, self.HOME_STEP))
+        except LookupError as exc:
+            raise ToolError("POINTER_NOT_FOUND", f"找不到滑鼠游標：{exc}", 409) from None
+        scale = tuple(t / self.HOME_STEP if 0.25 <= t / self.HOME_STEP <= 4 else 1.0 for t in tip)
+        state = {"tip": tip, "icon": icon, "scale": scale}
+        self._pointer[sut_id] = state
+        return state, g1
+
+    def click_at(self, sut_id, x, y, button="left", action="click", tolerance=4):
+        """Move the pointer to screen pixel (x, y) with relative moves, look where it
+        went after each, correct up to POINTER_TRIES times, then press the button."""
+        if action not in ("click", "double", "move"):
+            raise ToolError("INVALID_REQUEST", "action 必須是 click／double／move。")
+        self.permissions.require(sut_id, "console_hid")
+        if self.guard.status(sut_id)["stopped"]:
+            raise ToolError("SCREEN_NOT_CHANGING", "AI 的鍵鼠操作已經被停下；等操作者在網頁按「讓 AI 繼續」。", 409)
+        self.guard.check(sut_id, [], any_input=False)
+        if not self._pointer_busy.acquire(blocking=False):
+            raise ToolError("POINTER_BUSY", "上一個 click_at 還在跑。", 409)
+        try:
+            return self._click_at(sut_id, int(x), int(y), button, action, max(1, int(tolerance)))
+        finally:
+            self._pointer_busy.release()
+
+    def _click_at(self, sut_id, x, y, button, action, tolerance):
+        state = self._pointer.get(sut_id)
+        homed = state is None
+        g = None
+        if homed:
+            state, g = self._pointer_home(sut_id)
+        else:
+            g = self._pointer_frame()
+        if not (0 <= x < g[0] and 0 <= y < g[1]):
+            raise ToolError("INVALID_REQUEST", f"({x},{y}) 不在畫面內（{g[0]}x{g[1]}）。")
+        moves, rehomed = [], False
+        while True:
+            tip = state["tip"]
+            err = (x - tip[0], y - tip[1])
+            if abs(err[0]) <= tolerance and abs(err[1]) <= tolerance:
+                break
+            if len(moves) > self.POINTER_TRIES:
+                self._event_click(sut_id, x, y, tip, moves, None)
+                raise ToolError("POINTER_OFF_TARGET",
+                                f"修正 {self.POINTER_TRIES} 次後游標在 ({tip[0]},{tip[1]})，離目標 ({x},{y}) "
+                                f"還差 ({err[0]},{err[1]})，沒有按下去。請看截圖。", 409)
+            sx, sy = state["scale"]
+            units = (round(err[0] / sx), round(err[1] / sy))
+            if units == (0, 0):
+                units = (1 if err[0] > 0 else -1 if err[0] < 0 else 0, 1 if err[1] > 0 else -1 if err[1] < 0 else 0)
+            self.kvm.mouse(sut_id, dx=units[0], dy=units[1], action="move")
+            g2 = self._pointer_frame()
+            expect = (round(units[0] * sx), round(units[1] * sy))
+            try:
+                new, icon = cursor.locate(cursor.blobs(g[4], g2[4], g2[2], g2[3]), expect,
+                                          before=tip, icon=state["icon"])
+            except LookupError as exc:
+                if rehomed:
+                    raise ToolError("POINTER_NOT_FOUND", f"找不到滑鼠游標：{exc}", 409) from None
+                rehomed = True
+                state, g = self._pointer_home(sut_id)
+                moves.append({"units": units, "found": None, "why": str(exc)})
+                continue
+            moves.append({"units": units, "found": list(new)})
+            # Learn how far one unit really goes (BIOS pointers need not be 1:1).
+            scale = list(state["scale"])
+            for k in (0, 1):
+                if abs(units[k]) >= 30:
+                    seen = (new[k] - tip[k]) / units[k]
+                    if 0.25 <= seen <= 4:
+                        scale[k] = round(0.5 * scale[k] + 0.5 * seen, 3)
+            state = {"tip": new, "icon": icon or state["icon"], "scale": tuple(scale)}
+            self._pointer[sut_id] = state
+            g = g2
+        if action != "move":
+            self.kvm.mouse(sut_id, button=button, action=action, rel=True)
+        out = {"at": list(state["tip"]), "target": [x, y], "moves": moves, "homed": homed or rehomed,
+               "scale": list(state["scale"]), "action": action}
+        self._event_click(sut_id, x, y, state["tip"], moves, action)
         return out
+
+    def _event_click(self, sut_id, x, y, tip, moves, action):
+        self.storage.append_event(sut_id, "hid.click_at", {"target": [x, y], "at": list(tip),
+                                                           "moves": len(moves), "action": action})
 
     # ----- BIOS Setup actions (bios_nav.py): keys, then a read that checks them -----
     BIOS_ACTIONS = ("read_page", "goto", "set", "map_build")
