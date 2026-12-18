@@ -212,6 +212,7 @@ async function pollState() {
   try {
     lastState = await get("/api/state");
     suts = await get("/api/suts");
+    guardNote();
     $("svc-dot").className = "tb-dot tb-dot--ok";
     $("svc-text").textContent = "服務正常";
     $("svc").title = `背景服務 ${location.host}`;
@@ -342,6 +343,8 @@ function eventView(e) {
     "kvm.start": ["開始操作鍵鼠", "accent"], "kvm.stop": ["結束操作鍵鼠", ""], "kvm.special": [`送出特殊鍵 ${d.name || ""}`, "accent"],
     "kvm.auto_release": ["自動放開所有按鍵", "warn"], "hid.key": [`AI 按鍵 ${d.key || d.keys || ""}`, "accent"],
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
+    "guard.key_blocked": [`擋下 AI 按 ${(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
+    "guard.released": ["讓 AI 繼續操作", ""],
     "sut.registered": ["新增測試機", "ok"], "sut.updated": ["修改測試機", ""], "sut.removed": ["移除測試機", "warn"],
     "dut.registered": ["新增測試機", "ok"], "dut.updated": ["修改測試機", ""], "dut.removed": ["移除測試機", "warn"],  // 0.7.0 and older
   };
@@ -2341,6 +2344,19 @@ async function fillPortList() {
     return ports;
   } catch { return []; }
 }
+/* AI 連續操作畫面都沒變時，服務會擋下它；這裡告訴操作者，並讓他放行。 */
+function guardNote() {
+  const d = curSut();
+  const stopped = !!(d && d.guard && d.guard.stopped);
+  $("guard-note").classList.toggle("tb-hidden", !stopped);
+  if (stopped) $("guard-note-text").textContent =
+    `AI 連續 ${d.guard.stuck_after} 次操作後畫面都沒變，已停下 ${sutName(d)} 的鍵鼠操作。看過畫面後再讓它繼續。`;
+}
+$("guard-go").addEventListener("click", async () => {
+  const d = curSut();
+  if (!d) return;
+  try { await post(`/api/suts/${enc(d.sut_id)}/guard`, {}); toast("AI 可以繼續操作", "ok"); await pollState(); } catch (e) { fail(e); }
+});
 async function openSut(d, presetPort) {
   sutMode = d ? "update" : "create";
   $("sut-dlg-title").textContent = d ? `編輯 ${sutName(d)}` : "新增測試機";
@@ -2355,6 +2371,11 @@ async function openSut(d, presetPort) {
   $("sut-baud").value = log && log.serial ? log.serial.baudrate : 115200;
   $("sut-note").value = d ? d.note || "" : "";
   $("sut-mac").value = d ? d.mac || "" : "";
+  const g = (d && d.guard) || { enabled: true, block_keys: ["Esc", "F10", "Ctrl+Alt+Delete"], stuck_after: 5 };
+  $("sut-guard-on").checked = g.enabled;
+  $("sut-guard-keys").value = g.block_keys.join(", ");
+  $("sut-guard-stuck").value = String(g.stuck_after);
+  if (!$("sut-guard-stuck").value) $("sut-guard-stuck").value = "5";
   $("sut-err").hidden = true;
   $("sut-topology").dispatchEvent(new Event("change"));
   fillPortList();
@@ -2379,10 +2400,12 @@ async function saveSut() {
       : { log: bindingFrom($("sut-log").value, $("sut-baud").value) };
     if (topology === "separate_uart") ports.console = bindingFrom($("sut-console").value, $("sut-baud").value);
     const payload = { name: $("sut-name").value.trim() || id, topology, ports, note: $("sut-note").value };
+    const guard = { enabled: $("sut-guard-on").checked, stuck_after: Number($("sut-guard-stuck").value),
+                    block_keys: $("sut-guard-keys").value.split(/[,，]/).map((k) => k.trim()).filter(Boolean) };
     const mac = $("sut-mac").value.trim();
     if (mac && !/^([0-9a-f]{2}[:.\-\s]?){5}[0-9a-f]{2}$/i.test(mac)) throw new Error("網卡 MAC 要 12 個十六進位數字，例如 00:11:22:33:44:55。");
     if (sutMode === "create") await post("/api/suts", { sut_id: id, ...payload });
-    if (sutMode !== "create" || mac) await post(`/api/suts/${enc(id)}/update`, { ...payload, mac });
+    await post(`/api/suts/${enc(id)}/update`, { ...payload, mac, bios_guard: guard });
     sutDlg.close("ok");
     toast(sutMode === "create" ? `已新增 ${payload.name}` : "已儲存", "ok");
     if (sutMode === "create" && !sutId) setSut(id);

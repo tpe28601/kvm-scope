@@ -26,7 +26,7 @@ import shutil
 import threading
 import time
 
-from . import uart, wol
+from . import bios_guard, uart, wol
 from .errors import ToolError
 from .names import check_sut_id
 from .permissions import LEVELS
@@ -135,6 +135,9 @@ class SutManager:
                 meta[field] = changes[field]
         if changes.get("mac") is not None:
             meta["mac"] = wol.parse_mac(changes["mac"])
+        if changes.get("bios_guard") is not None:
+            meta["bios_guard"] = {**meta.get("bios_guard", {}),
+                                  **bios_guard.check_settings(changes["bios_guard"])}
         if changes.get("topology") is not None:
             if changes["topology"] not in TOPOLOGIES:
                 raise ToolError("INVALID_REQUEST", f"topology 必須是 {TOPOLOGIES}。")

@@ -278,6 +278,13 @@ class Api:
                 body_str(body, "topology"), ports,
                 "readonly", body_opt_str(body, "note") or "")
             return ok(meta, 201)
+        match = re.fullmatch(r"/api/suts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/guard", path)
+        if match:
+            self.service.suts.get(match[1], live=False)  # 404 for an unknown SUT
+            if method == "GET":
+                return ok(self.service.guard.status(match[1]))
+            if method == "POST":
+                return ok(self.service.guard.release(match[1]))
         match = re.fullmatch(r"/api/suts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove|wake)", path)
         if match and method == "POST":
             sut_id = match[1]
@@ -285,7 +292,8 @@ class Api:
                 return ok(self.service.remove_sut(sut_id))
             if match[2] == "wake":
                 return ok(self.service.wake_sut(sut_id))
-            changes = {k: body[k] for k in ("name", "note", "mac", "topology", "ports") if k in body}
+            changes = {k: body[k] for k in ("name", "note", "mac", "topology", "ports", "bios_guard")
+                       if k in body}
             for text_field in ("name", "note", "mac"):
                 if text_field in changes:
                     changes[text_field] = body_str(body, text_field, required=False)
@@ -333,7 +341,10 @@ class Api:
         if method == "GET" and path == "/api/kvm/status":
             return ok(self.service.kvm.status())
         if method == "POST" and path == "/api/kvm/start":
-            return ok(self.service.kvm.start(body_str(body, "sut_id")))
+            sut_id = body_str(body, "sut_id")
+            started = self.service.kvm.start(sut_id)
+            self.service.guard.release(sut_id)  # a person has taken over and looked
+            return ok(started)
         if method == "POST" and path == "/api/kvm/stop":
             return ok(self.service.kvm.stop(body_str(body, "reason", required=False,
                                                       default="operator") or "operator"))
@@ -351,16 +362,23 @@ class Api:
         if method == "GET" and path == "/api/kvm/receipts":
             return ok(self.service.kvm.receipts(qs_int(query, "after", 0), qs_int(query, "limit", 200)))
         if method == "POST" and path == "/api/hid/key":
+            self.service.ai_input(body_str(body, "sut_id"), [body_str(body, "keys")])
             return ok(self.service.kvm.key(body_str(body, "sut_id"), body_str(body, "keys"),
                                            repeat=body_int(body, "repeat", 1, 1, 50),
                                            interval_ms=body_int(body, "interval_ms", 100, 0, 5000)))
         if method == "POST" and path == "/api/hid/type":
+            self.service.ai_input(body_str(body, "sut_id"))
             return ok(self.service.kvm.type_text(body_str(body, "sut_id"), body_str(body, "text"),
                                                  interval_ms=body_int(body, "interval_ms", 0, 0, 1000),
                                                  speed=body_opt_str(body, "speed") or "safe"))
         if method == "POST" and path == "/api/hid/actions":
+            acts = body.get("actions")
+            self.service.ai_input(body_str(body, "sut_id"), [
+                a["keys"] for a in (acts if isinstance(acts, list) else [])
+                if isinstance(a, dict) and a.get("type") == "key" and isinstance(a.get("keys"), str)])
             return ok(self.service.kvm.actions(body_str(body, "sut_id"), body.get("actions")))
         if method == "POST" and path == "/api/hid/mouse":
+            self.service.ai_input(body_str(body, "sut_id"))
             x = body.get("x")
             y = body.get("y")
             return ok(self.service.kvm.mouse(

@@ -29,6 +29,7 @@ from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
+from .bios_guard import BiosGuard
 from .ocr import OcrReader
 from .ocr_setup import OcrSetup
 from .recorder import Recorder
@@ -135,6 +136,9 @@ class Service:
         hid_backend, hid_note = self.hid_config.build()
         self.kvm = KvmManager(self.permissions, self.storage.append_event,
                               backend=hid_backend, config=self.hid_config)
+        self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
+                               self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
+                               self.storage.append_event)
         if hid_note:
             self.storage.append_event("mcp", "hid.fallback",
                                       {"note": hid_note,
@@ -232,6 +236,11 @@ class Service:
         meta = self.suts.register(*args, **kw)
         return self.suts.get(meta["sut_id"])
 
+    def ai_input(self, sut_id, combos=()):
+        """Rules for AI keyboard and mouse input; a person's page input never comes here."""
+        self.permissions.require(sut_id, "console_hid")
+        self.guard.check(sut_id, combos)
+
     def update_sut(self, sut_id, **changes):
         self.suts.update(sut_id, **changes)
         return self.suts.get(sut_id)
@@ -252,7 +261,10 @@ class Service:
         return self.suts.get(sut_id)
 
     def list_suts(self):
-        return self.suts.list()
+        rows = self.suts.list()
+        for row in rows:
+            row["guard"] = self.guard.status(row["sut_id"])
+        return rows
 
     # ----- capture -----
     def start_capture(self, sut_id, kind="log", name="", options=None):

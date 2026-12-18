@@ -201,7 +201,10 @@ TOOLS = {
         "'Down', 'Ctrl+Alt+Delete'. repeat presses it N times (interval_ms apart). Pair with "
         "capture_frame to see the result. Requires the console_hid permission granted by a "
         "local operator; PERMISSION_DENIED otherwise. Backend 'fake' only records the reports, "
-        "so nothing reaches the SUT; check hid_status first.",
+        "so nothing reaches the SUT; check hid_status first. BIOS_KEY_BLOCKED: this SUT does "
+        "not let the AI press that key in BIOS Setup (Esc may restart it, F10 saves); ask the "
+        "operator. SCREEN_NOT_CHANGING (any hid_* tool): several inputs left the screen as it "
+        "was, so input is stopped until the operator lets you go on; look and report.",
         {"sut_id": ID, "keys": {"type": "string", "minLength": 1, "maxLength": 64},
          "repeat": integer(1, 50), "interval_ms": integer(0, 5000)}, ["sut_id", "keys"]),
     "hid_type": tool(

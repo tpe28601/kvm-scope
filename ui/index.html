@@ -114,6 +114,7 @@
         <span class="tb-muted tb-small">Linux</span><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_s" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟</button><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_u" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="b" title="Alt+SysRq+B：不存檔，馬上重開">立即重開</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="reisub" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開</button>
       </div>
       <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>
+      <div class="tb-callout tb-hidden" id="guard-note"><i data-tb-icon="info"></i><div class="tb-row"><span id="guard-note-text"></span><span class="tb-spacer"></span><button class="tb-btn tb-btn--sm" id="guard-go" type="button">讓 AI 繼續</button></div></div>
       <div class="tb-split ba-split" id="bench-split">
         <div class="tb-split__main ba-video-wrap">
           <div class="ba-video" id="vid-box">
@@ -416,6 +417,12 @@
     <datalist id="port-dl"></datalist>
     <div class="tb-field"><label class="tb-field__label" for="sut-mac">網卡 MAC（選填，網路喚醒用）</label><input class="tb-input tb-input--mono" id="sut-mac" placeholder="00:11:22:33:44:55" autocomplete="off"><span class="tb-field__hint">測試機的 BIOS 要開啟 Wake on LAN，並和這台電腦在同一個網段。</span></div>
     <div class="tb-field"><label class="tb-field__label" for="sut-note">備註</label><input class="tb-input" id="sut-note"></div>
+    <div class="tb-field"><span class="tb-field__label">AI 在 BIOS Setup 的防呆</span>
+      <label class="tb-switch"><input type="checkbox" id="sut-guard-on" checked>畫面是 BIOS Setup 時，不讓 AI 按這些鍵</label>
+      <input class="tb-input tb-input--mono" id="sut-guard-keys" aria-label="不讓 AI 按的鍵" placeholder="Esc, F10, Ctrl+Alt+Delete">
+      <span class="tb-field__hint">用逗號分隔。看不出是不是 BIOS（畫面沒開或 OCR 沒裝）時也會擋。你自己在網頁上按不受影響。</span>
+      <label class="tb-field__label" for="sut-guard-stuck">AI 連續幾次操作後畫面都沒變，就停下來</label>
+      <select class="tb-select ba-w-auto" id="sut-guard-stuck"><option value="3">3 次</option><option value="5">5 次</option><option value="10">10 次</option><option value="0">不檢查</option></select></div>
     <div class="tb-field__error" id="sut-err" hidden></div>
   </form>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="sut-save">儲存</button></footer>

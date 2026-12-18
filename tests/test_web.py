@@ -286,6 +286,26 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/console/target?sut_id=sut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
+    def test_bios_guard_routes(self):
+        self.register_sut()
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        # No picture: the screen may be BIOS Setup, so Esc is refused, also inside actions.
+        status, body = self.request("POST", "/api/hid/key", {"sut_id": "sut-a", "keys": "Esc"})
+        self.assertEqual((status, body["error"]["code"]), (403, "BIOS_KEY_BLOCKED"))
+        status, body = self.request("POST", "/api/hid/actions", {"sut_id": "sut-a", "actions": [
+            {"type": "key", "keys": "Down"}, {"type": "key", "keys": "F10"}]})
+        self.assertEqual((status, body["error"]["code"]), (403, "BIOS_KEY_BLOCKED"))
+        status, body = self.request("POST", "/api/suts/sut-a/update", {"bios_guard": {"enabled": False}})
+        self.assertEqual(status, 200, body)
+        status, body = self.request("POST", "/api/hid/key", {"sut_id": "sut-a", "keys": "Esc"})
+        self.assertEqual(status, 200, body)
+        status, body = self.request("POST", "/api/suts/sut-a/update", {"bios_guard": {"stuck_after": 1}})
+        self.assertEqual((status, body["error"]["code"]), (400, "INVALID_REQUEST"))
+        status, body = self.request("GET", "/api/suts", headers={})
+        self.assertEqual(body["result"][0]["guard"]["enabled"], False)
+        self.assertEqual(self.request("POST", "/api/suts/sut-a/guard", {})[0], 200)
+        self.assertEqual(self.request("GET", "/api/suts/nope/guard", headers={})[0], 404)
+
     def test_kvm_routes_end_to_end(self):
         self.register_sut()
         status, body = self.request("POST", "/api/kvm/start", {"sut_id": "sut-a"})

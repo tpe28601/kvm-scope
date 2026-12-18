@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### BIOS 防呆：AI 不能在 Setup 裡按會重開機或存檔的鍵（2026-12-19）
+
+- 畫面是 BIOS Setup 時，AI 按 Esc、F10、Ctrl+Alt+Delete 會被擋下（`BIOS_KEY_BLOCKED`），請操作者自己按。看不出是不是 BIOS（畫面沒開或 OCR 沒裝）時也會擋。判斷方式是用 OCR 找 Setup 畫面才有的字，例如「changes were made」「APPLY CHANGES」「Save & Exit」。
+- AI 連續 5 次鍵鼠操作後畫面都沒變，就停下它的鍵鼠操作（`SCREEN_NOT_CHANGING`）。工作台會顯示提示，按「讓 AI 繼續」或自己開始操作後才放行。
+- 每台測試機在「設定 › 測試機 › 編輯」可以關掉防呆、改要擋的鍵，或改成 3、10 次或不檢查。也可以用 `POST /api/suts/<id>/update` 的 `bios_guard`；`GET`／`POST /api/suts/<id>/guard` 查看狀態、放行。
+- 防呆只管 AI 的 `/api/hid/*`（MCP 的 `hid_*` 工具）；操作者在網頁上按鍵不受影響。
+- 還沒做：擋下滑鼠點「APPLY CHANGES」、監看變更計數器。這兩項要先認得畫面上的按鈕和焦點，排在第 2 批（畫面辨識）。
+
 ### 測試機一律稱為 SUT（2026-12-18）
 
 - 程式、AI 工具、API、文件和給 AI 的說明裡的 DUT 全部改成 SUT。
