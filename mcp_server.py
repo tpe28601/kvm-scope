@@ -181,6 +181,35 @@ TOOLS = {
         "confidence is low, focus is null where you expect one, a value looks wrong, or before "
         "saving, take a capture_frame. 'at' is the label's centre in screen pixels.",
         {"settle_ms": integer(0, 5000)}),
+    "bios_read_page": tool(
+        "BIOS Setup: every option of the current page with its value, scrolling down a long page "
+        "and putting the focus back. Changes nothing. Runs as a task; returns its result when it "
+        "finishes within about 50 s, otherwise poll get_task.",
+        {"sut_id": ID}, ["sut_id"]),
+    "bios_goto": tool(
+        "BIOS Setup: go to a page of the tab bar or the left menu by name (OCR slips are "
+        "tolerated). Presses arrow keys (and Enter where the menu needs it) and checks after "
+        "each step that the page really changed; stops with what it saw when it did not.",
+        {"sut_id": ID, "page": {"type": "string", "minLength": 1, "maxLength": 120}},
+        ["sut_id", "page"]),
+    "bios_set": tool(
+        "BIOS Setup: set one option to a value and check it took: moves the focus to the option, "
+        "changes the value with Space (switches) or +/-, reads the screen after every key and "
+        "stops when the focus moves away, the value does not change, or the value is not among "
+        "those offered (it then lists the ones it saw). Returns before/after and the change "
+        "counter before/after. Give page when the option is not on the current page; without "
+        "it the BIOS map (bios_map_build) is used to find the page. Never saves: saving and "
+        "leaving Setup stay with the operator.",
+        {"sut_id": ID, "option": {"type": "string", "minLength": 1, "maxLength": 120},
+         "value": {"type": "string", "minLength": 1, "maxLength": 120},
+         "page": {"type": "string", "minLength": 1, "maxLength": 120}},
+        ["sut_id", "option", "value"]),
+    "bios_map_build": tool(
+        "BIOS Setup: visit every page of the tab bar or left menu with arrow keys only, read "
+        "each whole, and save the map in memory for this platform and BIOS version (rebuild "
+        "after a BIOS update). Changes no value and opens no sub-page. Takes minutes: returns a "
+        "task; poll get_task.",
+        {"sut_id": ID}, ["sut_id"]),
     "read_screen_text": tool(
         "Read the text on the captured screen (OCR on this computer). Much cheaper than "
         "capture_frame: use it to check where you are, read a value or find what to click. Each "
@@ -341,8 +370,8 @@ TOOLS = {
         "(auto-registration lands in a later phase).",
         {"sut_id": ID, "device_key": TEXT, "project_id": PROJ}),
     "get_ui_map": tool(
-        "UI Memory: captured screen nodes and transitions (BIOS menu map) for a "
-        "platform. Empty until menu-map building (OCR phase) lands; note field says so.",
+        "UI Memory: the BIOS menu map of a platform: one node per page with its options "
+        "(anchors), edges for the key that leads from page to page. bios_map_build fills it.",
         {"platform": TEXT, "bios_version": TEXT, "depth": integer(1, 8),
          "project_id": PROJ}),
     "save_observation": tool(
@@ -944,11 +973,35 @@ class Server:
     def tool_read_screen(self, settle_ms=None):
         out = self._post("/api/screen/read", {} if settle_ms is None else {"settle_ms": settle_ms})
         keep = ("summary", "kind", "style", "stable", "confidence", "title", "page", "changes",
-                "focus", "tabs", "menu", "options", "buttons", "keys", "help", "seq", "width", "height")
+                "focus", "tabs", "menu", "options", "buttons", "keys", "help", "tools", "seq",
+                "width", "height")
         res = {k: out[k] for k in keep if out.get(k) not in (None, [], "")}
         if out.get("kind") != "bios" or out.get("confidence", 0) < 0.5:
             res["text"] = out.get("text", "")
         return res
+
+    def _bios(self, action, sut_id, budget=50.0, **args):
+        body = {"sut_id": sut_id, **{k: v for k, v in args.items() if v is not None}}
+        task = self._post(f"/api/bios/{action}", body)
+        deadline = time.monotonic() + budget
+        while task["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.5)
+            task = self._get(f"/api/tasks/{task['task_id']}")
+        if task["state"] == "running":
+            task["hint"] = "still running; poll get_task(task_id)"
+        return task
+
+    def tool_bios_read_page(self, sut_id):
+        return self._bios("read_page", sut_id)
+
+    def tool_bios_goto(self, sut_id, page):
+        return self._bios("goto", sut_id, page=page)
+
+    def tool_bios_set(self, sut_id, option, value, page=None):
+        return self._bios("set", sut_id, option=option, value=value, page=page)
+
+    def tool_bios_map_build(self, sut_id):
+        return self._bios("map_build", sut_id, budget=5.0)
 
     def tool_read_screen_text(self, region=None):
         out = self._post("/api/video/text", {"region": region} if region else {})

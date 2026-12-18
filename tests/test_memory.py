@@ -372,10 +372,25 @@ class DeviceAndUiMapTests(ManagerCase):
         self.assertEqual(prof["device_key"], "vid:345f-pid:2130")
         self.assertEqual(prof["capabilities"], {"video": True})
 
+    def test_bios_map_is_replaced_per_version(self):
+        pages = [{"name": "Main", "options": [{"label": "BIOS Version", "kind": "text", "value": "1.0"}]},
+                 {"name": "Boot", "options": [{"label": "Fast Boot", "kind": "choice", "value": "Off"}]}]
+        self.assertEqual(self.mem.save_bios_map("DemoBoard", "1.0", pages, "tabs")["pages"], 2)
+        again = self.mem.save_bios_map("DemoBoard", "1.0", pages[:1], "tabs")
+        self.assertEqual(again["replaced"], 2)
+        version, got = self.mem.bios_map("DemoBoard")
+        self.assertEqual((version, [p["name"] for p in got]), ("1.0", ["Main"]))
+        self.mem.save_bios_map("DemoBoard", "1.1", pages, "menu")
+        version, got = self.mem.bios_map("DemoBoard")
+        self.assertEqual((version, got[1]["options"][0]["label"]), ("1.1", "Fast Boot"))
+        ui = self.mem.get_ui_map(platform="DemoBoard", bios_version="1.1")
+        self.assertEqual([e["action"] for e in ui["edges"]], ["Down"])
+        self.assertEqual(self.mem.bios_map("Other"), (None, []))
+
     def test_ui_map_empty_and_filled(self):
         out = self.mem.get_ui_map(platform="DemoBoard")
         self.assertEqual(out["nodes"], [])
-        self.assertIn("Mem-3", out["note"])
+        self.assertIn("bios_map_build", out["note"])
         from kvm_scope.core.storage import now_ms
         for nid, title in (("uin-20261208-aaaa0001", "Main"), ("uin-20261208-aaaa0002", "Security")):
             self.mem._insert("ui_nodes", {

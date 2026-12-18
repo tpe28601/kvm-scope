@@ -925,7 +925,7 @@ class MemoryManager:
     @_guarded
     def get_ui_map(self, platform=None, bios_version=None, depth=3, project_id=None):
         """Return UI nodes and the edges among them (the BIOS menu map).
-        Auto-populated in Mem-3 via OCR; empty until then."""
+        Pages built by bios_map_build have source bios_map."""
         if not self.available():
             raise ToolError("MEMORY_UNAVAILABLE", f"記憶資料庫不可用：{self._error}", 503)
         depth = max(1, min(int(depth), 8))
@@ -953,8 +953,77 @@ class MemoryManager:
                 n["anchors"] = json.loads(n.get("anchors") or "[]")
             except ValueError:
                 pass
-        return {"nodes": nodes, "edges": edges, "depth": depth,
-                "note": "選單地圖由 Mem-3（OCR）建立；目前為空屬正常。"}
+        out = {"nodes": nodes, "edges": edges, "depth": depth}
+        if not nodes:
+            out["note"] = "還沒有地圖：在 BIOS Setup 裡用 bios_map_build 建一份。"
+        return out
+
+    # ----- BIOS map (bios_map_build) ---------------------------------------
+    @_guarded
+    def save_bios_map(self, platform, bios_version, pages, via, project_id=None):
+        """Replace the automatically built map of this platform and BIOS version:
+        one ui_node per page (anchors = its options), one ui_edge per step of the
+        tab bar or left menu. Maps someone saved by hand are left alone."""
+        if not self.available():
+            raise ToolError("MEMORY_UNAVAILABLE", f"記憶資料庫不可用：{self._error}", 503)
+        pid = self._resolve_project(project_id)
+        now = int(time.time() * 1000)
+        key = "Right" if via == "tabs" else "Down"
+        with self._lock:
+            old = [r[0] for r in self._db.execute(
+                "SELECT id FROM ui_nodes WHERE project_id=? AND platform=? AND bios_version=?"
+                " AND source='bios_map'", (pid, platform, bios_version))]
+            if old:
+                marks = ",".join("?" * len(old))
+                self._db.execute(f"DELETE FROM ui_edges WHERE from_node IN ({marks})"
+                                 f" OR to_node IN ({marks})", old + old)
+                self._db.execute(f"DELETE FROM ui_nodes WHERE id IN ({marks})", old)
+            ids = []
+            for page in pages:
+                nid = _new_id("uin")
+                ids.append(nid)
+                anchors = [{"label": o["label"], "kind": o.get("kind"), "value": o.get("value")}
+                           for o in page.get("options", [])]
+                self._db.execute(
+                    "INSERT INTO ui_nodes (id, project_id, platform, bios_version, title, anchors,"
+                    " source, verified, created_utc_ms, updated_utc_ms)"
+                    " VALUES (?,?,?,?,?,?,'bios_map','observed',?,?)",
+                    (nid, pid, platform, bios_version, page["name"],
+                     json.dumps(anchors, ensure_ascii=False), now, now))
+            for a, b in zip(ids, ids[1:]):
+                self._db.execute(
+                    "INSERT INTO ui_edges (id, project_id, from_node, to_node, action, verified,"
+                    " created_utc_ms, updated_utc_ms) VALUES (?,?,?,?,?,'observed',?,?)",
+                    (_new_id("uie"), pid, a, b, key, now, now))
+            self._db.commit()
+        return {"platform": platform, "bios_version": bios_version, "pages": len(ids),
+                "replaced": len(old)}
+
+    @_guarded
+    def bios_map(self, platform, project_id=None):
+        """The newest automatically built map of a platform: (bios_version, pages)."""
+        if not self.available():
+            return None, []
+        pid = self._resolve_project(project_id)
+        with self._lock:
+            row = self._db.execute(
+                "SELECT bios_version FROM ui_nodes WHERE project_id=? AND platform=?"
+                " AND source='bios_map' ORDER BY updated_utc_ms DESC, rowid DESC LIMIT 1",
+                (pid, platform)).fetchone()
+            if row is None:
+                return None, []
+            rows = self._db.execute(
+                "SELECT title, anchors FROM ui_nodes WHERE project_id=? AND platform=?"
+                " AND bios_version IS ? AND source='bios_map' ORDER BY rowid",
+                (pid, platform, row[0])).fetchall()
+        pages = []
+        for title, anchors in rows:
+            try:
+                opts = json.loads(anchors or "[]")
+            except ValueError:
+                opts = []
+            pages.append({"name": title, "options": [o for o in opts if isinstance(o, dict)]})
+        return row[0], pages
 
     # ----- invalidate ------------------------------------------------------
     @_guarded

@@ -270,3 +270,17 @@ def summary(screen):
     if screen["changes"] is not None:
         parts.append(f"變更 {screen['changes']} 項")
     return " · ".join(parts)
+
+
+# What the AI can do on each kind of screen; read_screen lists it so the AI
+# does not try BIOS actions on a shell prompt, or typing into BIOS Setup.
+TOOLS = {
+    "bios": ["bios_read_page", "bios_goto", "bios_set", "bios_map_build", "hid_key"],
+    "uefi_shell": ["hid_type", "hid_key", "wait_for_text", "read_screen_text"],
+    "post": ["wait_for_text", "hid_key"],
+    "os": ["hid_type", "hid_key", "hid_mouse", "read_screen_text"],
+}
+
+
+def tools_for(kind):
+    return TOOLS.get(kind, ["capture_frame", "read_screen_text"])

@@ -1,0 +1,344 @@
+"""High-level BIOS Setup actions: go to a page, read a whole page, set a value.
+
+Each action presses a few keys, reads the screen again (screen.py, after it
+has settled) and checks that the screen moved the way it should. When it did
+not, the action stops and says what it saw instead of pressing on: in BIOS
+Setup a wrong key can change a setting nobody asked for.
+
+Keys used: the arrow keys, Enter, Space, and + / - (numpad first, then the
+main keyboard). Never Esc or F10: Esc may leave Setup or restart the SUT,
+F10 saves. So sub-pages that need Esc to come back from are not walked by
+build_map(); it maps the pages of the tab bar or the left menu.
+
+``read()`` returns a screen.parse() result, ``press(keys, repeat)`` sends one
+key ``repeat`` times. Both come from the service, which keeps this module free
+of hardware and easy to test against a fake setup.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+
+from .errors import ToolError
+
+MAX_STEPS = 60            # key presses per action, a safety stop
+MAX_VALUE_TRIES = 16      # +/- presses while looking for a value
+PLUS = ("NumpadAdd", "Shift+Equal")
+MINUS = ("NumpadSubtract", "Minus")
+TWO_STATE = {"on", "off", "enabled", "disabled", "enable", "disable", "true", "false", "yes", "no"}
+
+
+def squash(text):
+    return re.sub(r"[\s\[\]<>]+", "", str(text or "")).lower()
+
+
+def same(a, b, cutoff=0.86):
+    """OCR-tolerant equality: case, spaces and brackets do not count, and a
+    letter or two may be misread (0/O, 1/l)."""
+    a, b = squash(a), squash(b)
+    if not a or not b:
+        return False
+    return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= cutoff
+
+
+def best(name, names, cutoff=0.86):
+    """Index of the entry that matches ``name`` best, or None."""
+    scored = [(difflib.SequenceMatcher(None, squash(name), squash(n)).ratio(), k)
+              for k, n in enumerate(names)]
+    scored = [s for s in scored if s[0] >= cutoff]
+    return max(scored)[1] if scored else None
+
+
+def focusable(screen):
+    return [o for o in screen.get("options", []) if o.get("kind") != "section"]
+
+
+class Stop(ToolError):
+    """The screen did not move as expected; ``detail`` says what was seen."""
+
+    def __init__(self, code, message, screen=None, **detail):
+        if screen is not None:
+            detail["screen"] = {k: screen.get(k) for k in ("summary", "page", "focus", "changes")
+                                if screen.get(k) is not None}
+        super().__init__(code, message, 409)
+        self.detail = detail
+
+    def to_dict(self):
+        return {**super().to_dict(), **self.detail}
+
+
+class BiosNav:
+    def __init__(self, read, press, cancelled=lambda: False, max_steps=MAX_STEPS):
+        self._read, self._press, self._cancelled = read, press, cancelled
+        self.steps = 0
+        self.max_steps = max_steps
+        self.log = []          # what was pressed and what came of it, for the caller
+
+    # ------------------------------------------------------------------ basics
+    def read(self):
+        if self._cancelled():
+            raise ToolError("CANCELLED", "已取消。", 409)
+        s = self._read()
+        if s.get("kind") != "bios":
+            raise Stop("SCREEN_NOT_BIOS", "目前畫面不是 BIOS Setup，bios_* 動作不適用。", s)
+        return s
+
+    def press(self, keys, repeat=1):
+        if repeat <= 0:
+            return
+        if self.steps + repeat > self.max_steps:
+            raise ToolError("TOO_MANY_STEPS", f"已經按了 {self.steps} 次鍵，先停下來，請看截圖確認。", 409)
+        if self._cancelled():
+            raise ToolError("CANCELLED", "已取消。", 409)
+        self._press(keys, repeat)
+        self.steps += repeat
+        self.log.append(f"{keys}×{repeat}" if repeat > 1 else keys)
+
+    # ------------------------------------------------------------------ focus
+    @staticmethod
+    def focus_index(s):
+        opts = focusable(s)
+        return next((k for k, o in enumerate(opts) if o.get("focused")), None)
+
+    def focus_to(self, label, s=None):
+        """Move the focus to option ``label`` on this page; returns the screen."""
+        s = s or self.read()
+        for _round in range(4):
+            names = [o["label"] for o in focusable(s)]
+            want = best(label, names)
+            if want is None:
+                # Not on screen: it may be further down a long page.
+                if not names:
+                    raise Stop("OPTION_NOT_FOUND", f"這一頁沒有可以選的項目，找不到「{label}」。", s)
+                before = [squash(n) for n in names]
+                self.press("Down", len(names))
+                s = self.read()
+                if [squash(o["label"]) for o in focusable(s)] == before:
+                    break
+                continue
+            last = None
+            for _try in range(4):
+                cur = self.focus_index(s)
+                if cur is None:
+                    s = self.enter_page(s)
+                    cur = self.focus_index(s)
+                names = [o["label"] for o in focusable(s)]
+                want = best(label, names)
+                if want is None:
+                    break
+                if want == cur:
+                    return s
+                if last is not None and (cur, names) == last:
+                    break                   # the last keys moved nothing
+                last = (cur, names)
+                self.press("Down" if want > cur else "Up", abs(want - cur))
+                s = self.read()
+            if want is None:
+                continue                    # scrolled out of sight: look again
+            raise Stop("FOCUS_DID_NOT_MOVE", f"按了方向鍵，焦點還是沒有到「{label}」。", s)
+        raise Stop("OPTION_NOT_FOUND", f"這一頁找不到「{label}」。", s)
+
+    def enter_page(self, s):
+        """Nothing on the page has the focus: with a left menu it is on the menu,
+        so Right (then Enter) moves it onto the page; otherwise Down picks the
+        first item. The page must stay the same."""
+        page = s.get("page")
+        for key in (["Right", "Enter"] if s.get("menu") else ["Down"]):
+            self.press(key)
+            s = self.read()
+            if page and not same(s.get("page"), page):
+                raise Stop("PAGE_CHANGED", f"想把焦點移到頁面上，按 {key} 之後卻換了頁。", s)
+            if self.focus_index(s) is not None:
+                return s
+        raise Stop("NO_FOCUS", "看不出焦點在哪一項（沒有框，也沒有顏色不同的那一列）。", s)
+
+    # ------------------------------------------------------------------ pages
+    def goto(self, page, path=None):
+        """Go to a page of the tab bar or the left menu. ``path`` (from the map)
+        names the top-level page to go through when ``page`` is not one."""
+        s = self.read()
+        if s.get("page") and same(s["page"], page):
+            return s
+        top = path[0] if path else page
+        if s.get("tabs"):
+            s = self._walk(s, "tabs", top, "Right", "Left")
+        elif s.get("menu"):
+            s = self._walk(s, "menu", top, "Down", "Up")
+        else:
+            raise Stop("NO_PAGE_LIST", "這個畫面沒有分頁列，也沒有左側選單，不知道怎麼換頁。", s)
+        for sub in (path or [])[1:]:
+            s = self.focus_to(sub, s)
+            self.press("Enter")
+            s = self.read()
+            if not (s.get("page") and same(s["page"], sub)):
+                raise Stop("PAGE_DID_NOT_OPEN", f"在「{sub}」按 Enter 之後，頁面不是「{sub}」。", s)
+        if not (s.get("page") and same(s["page"], page)):
+            raise Stop("PAGE_NOT_REACHED", f"沒有到「{page}」。", s)
+        return s
+
+    def _walk(self, s, kind, name, fwd, back):
+        names = [t["name"] for t in s[kind]]
+        want = best(name, names)
+        if want is None:
+            raise Stop("PAGE_NOT_FOUND", f"{'分頁' if kind == 'tabs' else '左側選單'}裡沒有「{name}」："
+                       + "、".join(names), s)
+        if kind == "menu" and self.focus_index(s) is not None:
+            # The focus is on the page; Left takes it back to the menu.
+            self.press("Left")
+            s = self.read()
+            if self.focus_index(s) is not None:
+                raise Stop("MENU_NOT_REACHED", "按左鍵後焦點還在右邊的選項上，沒有回到左側選單。", s)
+        last = None
+        for _try in range(4):
+            cur = next((k for k, t in enumerate(s[kind]) if t["selected"]), None)
+            if cur is None:
+                raise Stop("NO_SELECTION", "看不出目前選到哪一個分頁或選單項目。", s)
+            if cur == last:
+                break                       # the last keys moved nothing
+            if cur == want:
+                if kind == "menu" and not (s.get("page") and same(s["page"], name)):
+                    self.press("Enter")       # some setups open the page only on Enter
+                    s = self.read()
+                return s
+            last = cur
+            self.press(fwd if want > cur else back, abs(want - cur))
+            s = self.read()
+        raise Stop("PAGE_DID_NOT_MOVE", f"按了方向鍵，還是沒有到「{name}」。", s)
+
+    def read_page(self):
+        """Every option of the current page, scrolling down if the page is long,
+        then the focus goes back where it was. Values are not touched."""
+        s = self.read()
+        seen, order = {}, []
+        def take(screen):
+            new = 0
+            for o in screen.get("options", []):
+                key = squash(o["label"])
+                if key not in seen:
+                    order.append(key)
+                    new += 1
+                seen[key] = {k: o[k] for k in ("label", "value", "kind")}
+            return new
+        take(s)
+        start = s
+        moved = 0
+        for _round in range(6):
+            count = len(focusable(s))
+            if not count or self.focus_index(s) is None:
+                break
+            self.press("Down", count)
+            moved += count
+            s = self.read()
+            if not take(s):
+                break
+        if moved:
+            self.press("Up", moved)
+            s = self.read()
+            back = self.focus_index(start)
+            if back is not None and start["focus"] and s.get("focus") != start["focus"]:
+                s = self.focus_to(focusable(start)[back]["label"], s)
+        return {"page": start.get("page"), "options": [seen[k] for k in order],
+                "focus": start.get("focus"), "changes": s.get("changes")}
+
+    # ------------------------------------------------------------------ values
+    def set(self, option, value):
+        """Set ``option`` on the current page to ``value`` and check it took."""
+        s = self.focus_to(option)
+        opt = focusable(s)[self.focus_index(s)]
+        before, changes_before = opt.get("value"), s.get("changes")
+        if same(before, value, 0.95):
+            return {"option": opt["label"], "before": before, "after": before, "changed": False,
+                    "changes": [changes_before, changes_before], "note": "已經是這個值，沒有按任何鍵。"}
+        two_state = opt.get("kind") == "switch" or squash(before) in TWO_STATE
+        tries = (["Space", "Enter"] if opt.get("kind") == "switch" else []) + list(PLUS) + list(MINUS)
+        if two_state and opt.get("kind") != "switch":
+            tries = list(PLUS) + ["Space"] + list(MINUS)
+        seen = [before]
+        for key in tries:
+            moved = False
+            for _ in range(MAX_VALUE_TRIES):
+                self.press(key)
+                s = self.read()
+                cur_idx = self.focus_index(s)
+                cur = focusable(s)[cur_idx] if cur_idx is not None else None
+                if cur is None or not same(cur["label"], opt["label"]):
+                    raise Stop("FOCUS_LOST", f"按 {key} 之後焦點不在「{opt['label']}」上了，先停下來。", s)
+                if squash(cur.get("value")) == squash(seen[-1]):
+                    break                       # this key does not change the value
+                moved = True
+                seen.append(cur.get("value"))
+                if same(cur.get("value"), value, 0.95):
+                    return self._done(opt, before, cur.get("value"), changes_before, s)
+                if squash(cur.get("value")) == squash(before):
+                    raise Stop("VALUE_NOT_OFFERED", f"「{opt['label']}」可選的值裡沒有「{value}」："
+                               + "、".join(str(v) for v in dict.fromkeys(seen)), s)
+                if two_state:
+                    break
+            if moved and not two_state:
+                break
+        if len(seen) > 1 and not same(seen[-1], value, 0.95):
+            raise Stop("VALUE_NOT_OFFERED", f"「{opt['label']}」可選的值裡沒有「{value}」："
+                       + "、".join(str(v) for v in dict.fromkeys(seen)), s)
+        raise Stop("VALUE_DID_NOT_CHANGE", f"試了 {'、'.join(tries)}，「{opt['label']}」的值都沒有變，"
+                   "可能要按 Enter 開清單選；請看截圖。", s)
+
+    def _done(self, opt, before, after, changes_before, s):
+        out = {"option": opt["label"], "before": before, "after": after, "changed": True,
+               "changes": [changes_before, s.get("changes")]}
+        if changes_before is not None and s.get("changes") is not None and s["changes"] <= changes_before:
+            out["note"] = "值變了，但變更計數沒有增加；存檔前請確認。"
+        return out
+
+    # ------------------------------------------------------------------ map
+    def build_map(self, on_page=None):
+        """Visit every page of the tab bar or left menu and read it whole.
+        Only arrow keys and Enter; no value is changed."""
+        s = self.read()
+        kind = "tabs" if s.get("tabs") else "menu" if s.get("menu") else None
+        if kind is None:
+            raise Stop("NO_PAGE_LIST", "這個畫面沒有分頁列，也沒有左側選單，沒辦法建地圖。", s)
+        start = next((t["name"] for t in s[kind] if t["selected"]), None)
+        pages = []
+        for name in [t["name"] for t in s[kind]]:
+            self.goto(name)
+            page = self.read_page()
+            page["via"] = kind
+            page["name"] = name
+            pages.append(page)
+            if on_page:
+                on_page(page)
+        if start:
+            self.goto(start)
+        return {"kind": kind, "title": s.get("title"), "pages": pages}
+
+
+def find_page(map_pages, option):
+    """The page of the map that has ``option``: (page name, option) or (None, None)."""
+    for page in map_pages:
+        names = [o["label"] for o in page.get("options", [])]
+        k = best(option, names)
+        if k is not None:
+            return page["name"], page["options"][k]
+    return None, None
+
+
+def map_version(pages):
+    """The BIOS version from a page of the map ("BIOS Version  1.4.2"), or None."""
+    for page in pages:
+        for o in page.get("options", []):
+            if re.search(r"bios\s*(version|revision|ver\b)", o.get("label") or "", re.I) and o.get("value"):
+                return str(o["value"]).strip()
+    return None
+
+
+VERSION = re.compile(r"(?:bios|version|ver\.?|revision)\s*[:：]?\s*v?([0-9][\w.\-]{1,30})", re.I)
+
+
+def bios_version(screen):
+    """A version string shown somewhere on the setup screen, or None."""
+    for text in [screen.get("title") or ""] + (screen.get("text") or "").split("\n"):
+        m = VERSION.search(text)
+        if m:
+            return m.group(1)
+    return None

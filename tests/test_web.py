@@ -292,6 +292,42 @@ class ApiFlowTests(WebCase):
         self.assertEqual((status, body["error"]["code"]), (409, "VIDEO_NOT_OPEN"))
         self.assertEqual(self.request("POST", "/api/screen/read", {"settle_ms": -1})[0], 400)
 
+    def test_bios_actions_run_as_tasks_and_save_the_map(self):
+        import time as _time
+        from tests.test_bios_nav import setup
+        self.register_sut()
+        status, body = self.request("POST", "/api/bios/goto", {"sut_id": "sut-a", "page": "Boot"})
+        self.assertEqual((status, body["error"]["code"]), (403, "PERMISSION_DENIED"))
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        self.assertEqual(self.request("POST", "/api/bios/goto", {"sut_id": "sut-a"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/bios/fly", {"sut_id": "sut-a"})[0], 404)
+        fake = setup()
+        self.service.read_screen = lambda **kw: fake.read()
+        self.service.kvm.key = lambda sut_id, keys, repeat=1, interval_ms=0: fake.press(keys, repeat)
+
+        def run(action, **args):
+            status, body = self.request("POST", f"/api/bios/{action}", {"sut_id": "sut-a", **args})
+            self.assertEqual(status, 200, body)
+            task = body["result"]
+            for _ in range(200):
+                task = self.request("GET", f"/api/tasks/{task['task_id']}")[1]["result"]
+                if task["state"] != "running":
+                    return task
+                _time.sleep(0.02)
+            self.fail("task did not finish")
+
+        built = run("map_build")["result"]
+        self.assertEqual((built["platform"], built["bios_version"], len(built["pages"])), ("A", "1.4.2", 4))
+        self.assertEqual(self.service.memory.bios_map(built["platform"])[0], "1.4.2")
+        # Turbo Mode is not on the Main page: the map says Advanced.
+        done = run("set", option="Turbo Mode", value="Disabled")["result"]
+        self.assertEqual((done["page"], done["after"]), ("Advanced", "Disabled"))
+        failed = run("goto", page="Chipset")
+        self.assertEqual(failed["error"]["code"], "PAGE_NOT_FOUND")
+        self.assertIn("已按", failed["error"]["message"])
+        fake.kind = "os"
+        self.assertEqual(run("read_page")["error"]["code"], "SCREEN_NOT_BIOS")
+
     def test_key_combos_route(self):
         status, body = self.request("GET", "/api/kvm/combos")
         self.assertEqual((status, body["result"]["combos"]), (200, []))

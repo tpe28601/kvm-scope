@@ -20,7 +20,7 @@ import uuid
 from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
-from . import framediff, screen
+from . import bios_nav, framediff, screen
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -156,6 +156,7 @@ class Service:
         self._hid_applied = dict(self.hid_config.requested)
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
+        self._bios_busy = threading.Lock()     # one BIOS action at a time
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
         # with 6 GB working set). Started by the daemon; harmless when not.
         self.stutter = StutterProbe(self.storage.root / "diag", context=self._stutter_context)
@@ -437,8 +438,101 @@ class Service:
         out = screen.parse(read)
         out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
                     "width": read["width"], "height": read["height"], "stable": stable,
-                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out)})
+                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out),
+                    "tools": screen.tools_for(out["kind"])})
         self.last_screen = out
+        return out
+
+    # ----- BIOS Setup actions (bios_nav.py): keys, then a read that checks them -----
+    BIOS_ACTIONS = ("read_page", "goto", "set", "map_build")
+
+    def _sut_platform(self, sut_id):
+        try:
+            prof = self.memory.get_device_profile(sut_id=sut_id)
+            if prof.get("found") and prof.get("platform"):
+                return prof["platform"]
+        except ToolError:
+            pass
+        meta = self.suts.get(sut_id, live=False)
+        return meta.get("name") or sut_id
+
+    def bios_action(self, sut_id, action, page=None, option=None, value=None):
+        """Run one BIOS Setup action as a background task (it takes a few seconds
+        a step: every key is followed by a settled screen read)."""
+        if action not in self.BIOS_ACTIONS:
+            raise ToolError("INVALID_REQUEST", f"不認得的 BIOS 動作：{action}")
+        if action == "goto" and not page:
+            raise ToolError("INVALID_REQUEST", "bios_goto 需要 page。")
+        if action == "set" and not (option and value is not None and str(value).strip()):
+            raise ToolError("INVALID_REQUEST", "bios_set 需要 option 和 value。")
+        self.permissions.require(sut_id, "console_hid")
+        if self.guard.status(sut_id)["stopped"]:
+            raise ToolError("SCREEN_NOT_CHANGING", "AI 的鍵鼠操作已經被停下；等操作者在網頁按「讓 AI 繼續」。", 409)
+        if not self._bios_busy.acquire(blocking=False):
+            raise ToolError("BIOS_BUSY", "另一個 BIOS 動作還在跑；等它做完，或用 cancel_task 取消。", 409)
+
+        def press(keys, repeat):
+            # The stuck-screen counter is for blind key presses; every press here
+            # is checked by the next read, so only the key rules apply.
+            self.guard.check(sut_id, [keys], any_input=False)
+            self.kvm.key(sut_id, keys, repeat=repeat, interval_ms=120)
+
+        def read():
+            return self.read_screen(settle_ms=400, timeout_ms=5000)
+
+        def work(cancel):
+            nav = bios_nav.BiosNav(read, press, cancel.is_set,
+                                   max_steps=600 if action == "map_build" else bios_nav.MAX_STEPS)
+            try:
+                out = self._bios_run(sut_id, nav, action, page, option, value)
+            except ToolError as exc:
+                exc.message += f"（已按：{' '.join(nav.log) or '沒有按鍵'}）"
+                self.storage.append_event(sut_id, f"bios.{action}",
+                                          {"error": exc.code, "keys": nav.log[-40:]})
+                raise
+            finally:
+                self._bios_busy.release()
+            out["keys"] = nav.log
+            self.storage.append_event(sut_id, f"bios.{action}",
+                                      {k: out[k] for k in ("page", "option", "before", "after")
+                                       if out.get(k) is not None} | {"keys": nav.log[-40:]})
+            return out
+
+        try:
+            return self.tasks.submit(f"bios_{action}", work).snapshot()
+        except BaseException:
+            self._bios_busy.release()
+            raise
+
+    def _bios_run(self, sut_id, nav, action, page, option, value):
+        platform = self._sut_platform(sut_id)
+        if action == "read_page":
+            return nav.read_page()
+        if action == "map_build":
+            built = nav.build_map()
+            version = bios_nav.map_version(built["pages"]) or "unknown"
+            saved = self.memory.save_bios_map(platform, version, built["pages"], built["kind"])
+            return {"platform": platform, "bios_version": version, "via": built["kind"],
+                    "pages": [{"name": p["name"], "options": len(p["options"])} for p in built["pages"]],
+                    "saved": saved}
+        map_version, pages = self.memory.bios_map(platform)
+        if action == "goto":
+            s = nav.goto(page)
+            return {"page": s.get("page"), "focus": s.get("focus"), "changes": s.get("changes")}
+        if page:
+            nav.goto(page)
+        else:
+            s = nav.read()
+            here = [o["label"] for o in bios_nav.focusable(s)]
+            if bios_nav.best(option, here) is None and pages:
+                where, _o = bios_nav.find_page(pages, option)
+                if where and not (s.get("page") and bios_nav.same(s["page"], where)):
+                    nav.goto(where)
+                    page = where
+        out = nav.set(option, value)
+        out["page"] = page or (self.last_screen or {}).get("page")
+        if map_version:
+            out["map_bios_version"] = map_version
         return out
 
     def video_wait_text(self, text, gone=False, region=None, timeout_ms=10_000):

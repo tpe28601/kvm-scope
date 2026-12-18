@@ -463,6 +463,14 @@ class Api:
                                                since=body_int(body, "since", 0, 0, 2 ** 53) if since is not None else None))
         if method == "GET" and path == "/api/screen/last":
             return ok(self.service.last_screen)
+        if method == "POST" and path.startswith("/api/bios/") and path[10:] in self.service.BIOS_ACTIONS:
+            for field in ("page", "option", "value"):
+                if len(body_opt_str(body, field) or "") > 120:
+                    raise HttpError(400, "INVALID_REQUEST", f"欄位 {field} 太長。")
+            return ok(self.service.bios_action(body_str(body, "sut_id"), path[10:],
+                                               page=body_opt_str(body, "page"),
+                                               option=body_opt_str(body, "option"),
+                                               value=body_opt_str(body, "value")))
         if method == "POST" and path == "/api/video/text":
             return ok(self.service.video_text(parse_region(body.get("region"))))
         # ----- optional parts (the settings page; on purpose not offered as MCP tools) -----
