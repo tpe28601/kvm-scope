@@ -48,6 +48,15 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-kvm-note { margin: 0; }
 .ba-keypanel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
 .ba-keypanel .tb-muted:not(:first-child) { margin-left: 8px; }
+.ba-mine { display: contents; }
+.ba-mine .tb-btn .tb-muted { margin-left: 4px; }
+.ba-press-sec { width: 5em; flex: none; }
+.ba-press-sec.tb-hidden, .ba-press-note.tb-hidden { display: none; }
+.ba-press-note { flex-basis: 100%; margin: 0; }
+.ba-combo-rec { display: flex; align-items: center; gap: 6px; cursor: text; }
+.ba-combo-rec:focus { outline: 2px solid var(--tb-accent); outline-offset: 1px; }
+.ba-combo-pick { gap: 6px; flex-wrap: wrap; }
+.ba-combo-pick .tb-btn[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
 .ba-split { flex: 1; min-height: 0; --tb-split-w: 460px; }
 
 /* 影像框：黑底不隨主題。符合視窗＝縮小放進框內但不放大（放大會糊）；1:1＝寬度由 app.js 依 naturalWidth÷devicePixelRatio 設定，超出就捲動 */
@@ -126,3 +135,4 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-steps .is-now { color: var(--tb-text); font-weight: 600; }
 .ba-steps .is-now::before { content: "●"; color: var(--tb-accent); }
 .tb-btn[hidden], .tb-dialog .tb-stack[hidden] { display: none; }
+.ba-keypanel .tb-btn[data-held] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }

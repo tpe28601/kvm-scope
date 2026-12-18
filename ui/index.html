@@ -113,6 +113,15 @@
         <span class="tb-muted tb-small">BIOS</span><button class="tb-btn tb-btn--sm" type="button" data-key="F10">F10</button><button class="tb-btn tb-btn--sm" type="button" data-key="F9">F9</button><button class="tb-btn tb-btn--sm" type="button" data-key="Enter">Enter</button>
         <span class="tb-muted tb-small">系統</span><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-special="win">Win</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_tab">Alt+Tab</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_f4">Alt+F4</button><button class="tb-btn tb-btn--sm" type="button" data-special="f11">F11</button><button class="tb-btn tb-btn--sm" type="button" data-special="prtsc">PrtSc</button>
         <span class="tb-muted tb-small">Linux</span><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_s" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟</button><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_u" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="b" title="Alt+SysRq+B：不存檔，馬上重開">立即重開</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="reisub" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開</button>
+        <span class="tb-muted tb-small">我的</span><span class="ba-mine" id="kvm-mine"></span><button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-mine-add" type="button" title="新增自己常用的組合鍵；在按鈕上按右鍵可以改名、排序或刪除">＋ 新增</button>
+        <span class="tb-spacer"></span><span class="tb-muted tb-small">按法</span>
+        <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
+          <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
+          <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>
+          <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="toggle" title="點一下按下，再點一下放開；「全部放開」也會放開">按住不放</button>
+        </div>
+        <input class="tb-input ba-press-sec tb-hidden" id="kvm-press-sec" type="number" min="0.5" max="30" step="0.5" value="2" aria-label="按住幾秒" title="按住幾秒">
+        <p class="tb-muted tb-small ba-press-note tb-hidden" id="kvm-press-note"></p>
       </div>
       <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>
       <div class="tb-callout tb-hidden" id="guard-note"><i data-tb-icon="info"></i><div class="tb-row"><span id="guard-note-text"></span><span class="tb-spacer"></span><button class="tb-btn tb-btn--sm" id="guard-go" type="button">讓 AI 繼續</button></div></div>
@@ -398,6 +407,26 @@
     <div class="tb-field__error" id="paste-err" hidden></div>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>開始輸入</button></footer>
+</dialog>
+
+<dialog class="tb-dialog tb-dialog--sm" id="dlg-combo">
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title" id="combo-title">新增組合鍵</h2></header>
+  <div class="tb-dialog__content tb-stack">
+    <div class="tb-field"><label class="tb-field__label" for="combo-rec">按鍵</label>
+      <div class="tb-input tb-input--mono ba-combo-rec" id="combo-rec" tabindex="0" role="textbox" aria-readonly="true"><span id="combo-show"></span><span class="tb-spacer"></span><span class="tb-small tb-muted">在這裡直接按，或從下面選</span></div></div>
+    <div class="tb-row ba-combo-pick">
+      <button class="tb-btn tb-btn--sm" type="button" data-mod="ControlLeft" aria-pressed="false">Ctrl</button><button class="tb-btn tb-btn--sm" type="button" data-mod="ShiftLeft" aria-pressed="false">Shift</button><button class="tb-btn tb-btn--sm" type="button" data-mod="AltLeft" aria-pressed="false">Alt</button><button class="tb-btn tb-btn--sm" type="button" data-mod="MetaLeft" aria-pressed="false">Win</button>
+      <select class="tb-select ba-w-auto" id="combo-main" aria-label="主鍵"></select>
+    </div>
+    <div class="tb-field"><label class="tb-field__label" for="combo-label">名稱（按鈕上顯示）</label><input class="tb-input" id="combo-label" maxlength="24"></div>
+    <div class="tb-field"><label class="tb-field__label" for="combo-press">按多久</label>
+      <div class="tb-row"><select class="tb-select" id="combo-press"><option value="panel">跟著「按法」</option><option value="hold">固定按住幾秒</option><option value="repeat">連按幾秒（例如開機時一直按 F2）</option></select>
+      <input class="tb-input ba-press-sec tb-hidden" id="combo-sec" type="number" min="0.5" max="30" step="0.5" value="3" aria-label="秒數"><span class="tb-small tb-muted tb-hidden" id="combo-sec-unit">秒</span></div></div>
+    <div class="tb-row tb-hidden" id="combo-order"><span class="tb-small tb-muted">位置</span><button class="tb-btn tb-btn--sm" type="button" id="combo-left">往前</button><button class="tb-btn tb-btn--sm" type="button" id="combo-right">往後</button></div>
+    <div class="tb-small tb-muted">存在這台電腦，每台測試機共用。</div>
+    <div class="tb-field__error" id="combo-err" hidden></div>
+  </div>
+  <footer class="tb-dialog__foot"><button class="tb-btn tb-btn--danger tb-hidden" type="button" id="combo-del">刪除</button><span class="tb-spacer"></span><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>儲存</button></footer>
 </dialog>
 
 <dialog class="tb-dialog tb-dialog--md" id="dlg-text">

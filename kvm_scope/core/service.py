@@ -21,6 +21,7 @@ from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
 from . import framediff
+from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
 from .memory import MemoryManager
@@ -140,6 +141,7 @@ class Service:
         self.kvm = KvmManager(self.permissions, self.storage.append_event,
                               backend=hid_backend, config=self.hid_config)
         self.kvm.set_target_seen(self._sut_shows_picture)
+        self.combos = KeyCombos(self.storage.root)
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
                                self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
                                self.storage.append_event)

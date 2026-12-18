@@ -286,6 +286,18 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/console/target?sut_id=sut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
+    def test_key_combos_route(self):
+        status, body = self.request("GET", "/api/kvm/combos")
+        self.assertEqual((status, body["result"]["combos"]), (200, []))
+        status, body = self.request("POST", "/api/kvm/combos", {"combos": [
+            {"keys": "ControlLeft+AltLeft+F1", "label": "Ctrl+Alt+F1"},
+            {"keys": "F2", "press": "repeat", "seconds": 10}]})
+        self.assertEqual(status, 200)
+        self.assertEqual([c["label"] for c in body["result"]["combos"]], ["Ctrl+Alt+F1", "F2"])
+        status, body = self.request("POST", "/api/kvm/combos", {"combos": [{"keys": "Nope"}]})
+        self.assertEqual(status, 400)
+        self.assertEqual(len(self.request("GET", "/api/kvm/combos")[1]["result"]["combos"]), 2)
+
     def test_hid_recover_needs_ch9329(self):
         status, body = self.request("POST", "/api/hid/recover", {"action": "reset"})
         self.assertEqual((status, body["error"]["code"]), (400, "INVALID_REQUEST"))

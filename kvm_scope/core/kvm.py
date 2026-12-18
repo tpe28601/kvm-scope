@@ -31,6 +31,7 @@ TYPE_STEP_MS = {"safe": 20, "fast": 8}
 MAX_TEXT = 1024
 MAX_ACTIONS = 32
 MAX_ACTIONS_MS = 25_000      # a batch must end well before an MCP client gives up
+MAX_HOLD_MS = 10_000         # hid_key hold_ms: long enough for a power-style press
 SPECIAL_COMBOS = {
     "ctrl_alt_del": ["ControlLeft", "AltLeft", "Delete"],
     "win": ["MetaLeft"],
@@ -213,9 +214,9 @@ class KvmManager:
             return {"released": self.state.release_all(), "reason": reason}
 
     # ------------------------------------------------------------------ AI tools (MCP)
-    def key(self, sut_id, keys, repeat=1, interval_ms=100):
-        """Press a key or combo `repeat` times (hid_key). No UI session needed;
-        the permission gate is the same."""
+    def key(self, sut_id, keys, repeat=1, interval_ms=100, hold_ms=60):
+        """Press a key or combo `repeat` times (hid_key), each held ``hold_ms``.
+        No UI session needed; the permission gate is the same."""
         self.permissions.require(sut_id, "console_hid")
         codes = hid.parse_combo(keys)
         repeat = max(1, min(int(repeat or 1), 50))
@@ -229,12 +230,18 @@ class KvmManager:
             # human's held modifier rides along in these reports -- the shared
             # "single controlling client" limitation, noted in
             # docs/one-kvm-evaluation.md.
+            hold_ms = max(0, min(int(hold_ms if hold_ms is not None else 60), MAX_HOLD_MS))
+            if hold_ms * repeat > MAX_ACTIONS_MS:
+                raise ToolError("INVALID_REQUEST", "hold_ms × repeat 太長，一次最多 25 秒。")
             for i in range(repeat):
-                self.state.tap_combo(codes)
+                self.state.tap_combo(codes, hold_ms)
                 if i + 1 < repeat:
                     time.sleep(max(0, min(int(interval_ms or 0), 5000)) / 1000.0)
-        self._event(sut_id, "hid.key", {"keys": "+".join(codes), "repeat": repeat})
-        return {"keys": codes, "repeat": repeat}
+        info = {"keys": "+".join(codes), "repeat": repeat}
+        if hold_ms != 60:
+            info["hold_ms"] = hold_ms
+        self._event(sut_id, "hid.key", info)
+        return {"keys": codes, "repeat": repeat, "hold_ms": hold_ms}
 
     def type_text(self, sut_id, text, interval_ms=0, speed="safe"):
         """Type ``text``; ``interval_ms`` is an extra pause after each character."""

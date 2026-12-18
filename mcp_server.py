@@ -198,7 +198,8 @@ TOOLS = {
     # ----- HID injection (K1 Web KVM; same console_hid gate as console_send) --
     "hid_key": tool(
         "Press a key or key combo on the SUT through the HID injector, e.g. 'F2', 'Enter', "
-        "'Down', 'Ctrl+Alt+Delete'. repeat presses it N times (interval_ms apart). Pair with "
+        "'Down', 'Ctrl+Alt+Delete'. repeat presses it N times (interval_ms apart); hold_ms keeps "
+        "it down that long each time (default 60, max 10000), for keys that need a long press. Pair with "
         "capture_frame to see the result. Requires the console_hid permission granted by a "
         "local operator; PERMISSION_DENIED otherwise. Backend 'fake' only records the reports, "
         "so nothing reaches the SUT; check hid_status first. BIOS_KEY_BLOCKED: this SUT does "
@@ -206,7 +207,8 @@ TOOLS = {
         "operator. SCREEN_NOT_CHANGING (any hid_* tool): several inputs left the screen as it "
         "was, so input is stopped until the operator lets you go on; look and report.",
         {"sut_id": ID, "keys": {"type": "string", "minLength": 1, "maxLength": 64},
-         "repeat": integer(1, 50), "interval_ms": integer(0, 5000)}, ["sut_id", "keys"]),
+         "repeat": integer(1, 50), "interval_ms": integer(0, 5000),
+         "hold_ms": integer(0, 10000)}, ["sut_id", "keys"]),
     "hid_type": tool(
         "Type ASCII text on the SUT with a US keyboard layout (letters, digits, punctuation, "
         "\\n = Enter, \\t = Tab; max 1024 chars). Only the length is written to the timeline. "
@@ -958,8 +960,10 @@ class Server:
         return self._get("/api/diag/memory")
 
     # ----- HID (K1) -----
-    def tool_hid_key(self, sut_id, keys, repeat=None, interval_ms=None):
+    def tool_hid_key(self, sut_id, keys, repeat=None, interval_ms=None, hold_ms=None):
         body = {"sut_id": sut_id, "keys": keys}
+        if hold_ms is not None:
+            body["hold_ms"] = hold_ms
         if repeat is not None:
             body["repeat"] = repeat
         if interval_ms is not None:

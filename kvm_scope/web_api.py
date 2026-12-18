@@ -374,11 +374,16 @@ class Api:
                                                             default="page") or "page"))
         if method == "GET" and path == "/api/kvm/receipts":
             return ok(self.service.kvm.receipts(qs_int(query, "after", 0), qs_int(query, "limit", 200)))
+        if method == "GET" and path == "/api/kvm/combos":
+            return ok({"combos": self.service.combos.list()})
+        if method == "POST" and path == "/api/kvm/combos":
+            return ok({"combos": self.service.combos.save(body.get("combos"))})
         if method == "POST" and path == "/api/hid/key":
             self.service.ai_input(body_str(body, "sut_id"), [body_str(body, "keys")])
             return ok(self.service.kvm.key(body_str(body, "sut_id"), body_str(body, "keys"),
                                            repeat=body_int(body, "repeat", 1, 1, 50),
-                                           interval_ms=body_int(body, "interval_ms", 100, 0, 5000)))
+                                           interval_ms=body_int(body, "interval_ms", 100, 0, 5000),
+                                           hold_ms=body_int(body, "hold_ms", 60, 0, 10000)))
         if method == "POST" and path == "/api/hid/type":
             self.service.ai_input(body_str(body, "sut_id"))
             return ok(self.service.kvm.type_text(body_str(body, "sut_id"), body_str(body, "text"),

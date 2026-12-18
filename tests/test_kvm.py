@@ -264,6 +264,15 @@ class KvmManagerTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 self.mgr.input(bad)
 
+    def test_ai_key_hold(self):
+        t0 = time.monotonic()
+        out = self.mgr.key("sut1", "Shift+F10", hold_ms=300)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.28)
+        self.assertEqual(out["hold_ms"], 300)
+        self.assertEqual(self.events[-1][2], {"keys": "ShiftLeft+F10", "repeat": 1, "hold_ms": 300})
+        with self.assertRaises(ToolError):
+            self.mgr.key("sut1", "F2", repeat=3, hold_ms=10_000)
+
     def test_ai_key_type_mouse(self):
         self.mgr.key("sut1", "F2", repeat=3, interval_ms=0)
         r = self.mgr.receipts()["receipts"]
