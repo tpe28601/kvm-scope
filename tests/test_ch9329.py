@@ -514,7 +514,7 @@ class HotPlugTests(unittest.TestCase):
         manager = kvm.KvmManager(KvmIntegrationTests.FakePerms(), lambda *a: None,
                                  backend=self.backend(cable))
         self.addCleanup(manager.close)
-        manager.start("dut-1")
+        manager.start("sut-1")
         manager.input([{"t": "kd", "code": "ShiftLeft"}])
         cable.plugged = False
         wait_until(lambda: not manager.backend.connected, what="發現拔線")
@@ -529,7 +529,7 @@ class KvmIntegrationTests(unittest.TestCase):
     """KvmManager driven by the real backend: the whole path, no hardware."""
 
     class FakePerms:
-        def require(self, dut_id, required):
+        def require(self, sut_id, required):
             return required
 
     def setUp(self):
@@ -543,7 +543,7 @@ class KvmIntegrationTests(unittest.TestCase):
 
     def test_hid_key_reaches_the_wire_as_a_tap(self):
         since = len(self.port.requests)
-        self.manager.key("dut-1", "F2")
+        self.manager.key("sut-1", "F2")
         wait_until(lambda: len([p for c, p in self.port.requests[since:] if c == CMD_KB]) >= 2,
                    what="按下與釋放")
         kb = [p for c, p in self.port.requests[since:] if c == CMD_KB]
@@ -552,7 +552,7 @@ class KvmIntegrationTests(unittest.TestCase):
 
     def test_type_text_emits_one_report_pair_per_character(self):
         since = len(self.port.requests)
-        self.manager.type_text("dut-1", "hi", interval_ms=0)
+        self.manager.type_text("sut-1", "hi", interval_ms=0)
         wait_until(lambda: len([p for c, p in self.port.requests[since:] if c == CMD_KB]) >= 4,
                    what="兩個字元的按下與釋放")
         keys = [p for c, p in self.port.requests[since:] if c == CMD_KB and p != bytes(8)]
@@ -564,7 +564,7 @@ class KvmIntegrationTests(unittest.TestCase):
         self.assertTrue(info["connected"])
 
     def test_stopping_a_session_releases_everything_on_the_wire(self):
-        self.manager.start("dut-1")
+        self.manager.start("sut-1")
         since = len(self.port.requests)
         self.manager.input([{"t": "kd", "code": "ShiftLeft"}])
         wait_until(lambda: any(p[0] & 0x02 for c, p in self.port.requests[since:]

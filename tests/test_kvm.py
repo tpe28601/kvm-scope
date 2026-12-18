@@ -18,7 +18,7 @@ class FakePerms:
     def __init__(self, level="console_hid"):
         self.level = level
 
-    def require(self, dut_id, required):
+    def require(self, sut_id, required):
         if self.level != "console_hid":
             raise ToolError("PERMISSION_DENIED", "denied", 403)
         return self.level
@@ -157,7 +157,7 @@ class KvmManagerTests(unittest.TestCase):
     def test_start_requires_permission(self):
         self.perms.level = "readonly"
         with self.assertRaises(ToolError) as ctx:
-            self.mgr.start("dut1")
+            self.mgr.start("sut1")
         self.assertEqual(ctx.exception.code, "PERMISSION_DENIED")
 
     def test_input_requires_session(self):
@@ -166,7 +166,7 @@ class KvmManagerTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "KVM_NOT_ACTIVE")
 
     def test_typing_logged_as_counts_only(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "kd", "code": "KeyP"}, {"t": "ku", "code": "KeyP"},
                         {"t": "kd", "code": "KeyW"}, {"t": "ku", "code": "KeyW"},
                         {"t": "mm", "x": 100, "y": 200}])
@@ -178,9 +178,9 @@ class KvmManagerTests(unittest.TestCase):
         self.assertNotIn("KeyP", str(self.events))
 
     def test_special_key_logged_by_name(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "sp", "name": "ctrl_alt_del"}])
-        self.assertIn(("dut1", "kvm.special", {"name": "ctrl_alt_del",
+        self.assertIn(("sut1", "kvm.special", {"name": "ctrl_alt_del",
                                                "keys": "ControlLeft+AltLeft+Delete"}), self.events)
         r = self.mgr.receipts()["receipts"]
         self.assertEqual(r[2]["mods"], ["ControlLeft", "AltLeft"])
@@ -188,7 +188,7 @@ class KvmManagerTests(unittest.TestCase):
         self.assertFalse(self.mgr.state.held())
 
     def test_sysrq_holds_alt_then_sysrq_before_the_command(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "sp", "name": "sysrq_s"}])
         pressed = [(r["mods"], r["keys"]) for r in self.mgr.receipts()["receipts"] if r.get("keys")]
         self.assertEqual(pressed[:2], [(["AltLeft"], ["PrintScreen"]),
@@ -197,7 +197,7 @@ class KvmManagerTests(unittest.TestCase):
 
     def test_keep_awake_moves_and_returns_then_ends(self):
         self.mgr._last_input -= 100
-        self.mgr.keep_awake("dut1", every_sec=60, hours=1)
+        self.mgr.keep_awake("sut1", every_sec=60, hours=1)
         with self.mgr._lock:
             self.mgr._awake_step()
             self.mgr._awake_step()                       # not due again yet
@@ -210,8 +210,8 @@ class KvmManagerTests(unittest.TestCase):
 
     def test_keep_awake_waits_while_in_use_and_needs_permission(self):
         self.mgr._last_input -= 100
-        self.mgr.key("dut1", "F2")
-        self.mgr.keep_awake("dut1")
+        self.mgr.key("sut1", "F2")
+        self.mgr.keep_awake("sut1")
         with self.mgr._lock:
             self.mgr._awake_step()
             self.assertEqual(self.mgr.status()["awake"]["moves"], 0)
@@ -220,10 +220,10 @@ class KvmManagerTests(unittest.TestCase):
             self.mgr._awake_step()
         self.assertNotIn("awake", self.mgr.status())
         with self.assertRaises(ToolError):
-            self.mgr.keep_awake("dut1")
+            self.mgr.keep_awake("sut1")
 
     def test_permission_revoked_mid_session_stops(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])
         self.perms.level = "readonly"
         with self.assertRaises(ToolError):
@@ -232,15 +232,15 @@ class KvmManagerTests(unittest.TestCase):
         self.assertFalse(self.mgr.state.held())
         self.assertEqual(self.events[-1][2]["reason"], "permission_revoked")
 
-    def test_other_dut_busy(self):
-        self.mgr.start("dut1")
+    def test_other_sut_busy(self):
+        self.mgr.start("sut1")
         with self.assertRaises(ToolError) as ctx:
-            self.mgr.start("dut2")
+            self.mgr.start("sut2")
         self.assertEqual(ctx.exception.code, "KVM_BUSY")
 
     def test_watchdog_releases_stale_keys(self):
         with mock.patch.object(kvm, "STALE_RELEASE_SEC", 0.3):
-            self.mgr.start("dut1")
+            self.mgr.start("sut1")
             self.mgr.input([{"t": "kd", "code": "F2"}])
             deadline = time.monotonic() + 3
             while self.mgr.state.held() and time.monotonic() < deadline:
@@ -250,7 +250,7 @@ class KvmManagerTests(unittest.TestCase):
 
     def test_heartbeat_keeps_key_held(self):
         with mock.patch.object(kvm, "STALE_RELEASE_SEC", 0.6):
-            self.mgr.start("dut1")
+            self.mgr.start("sut1")
             self.mgr.input([{"t": "kd", "code": "F2"}])
             for _ in range(6):
                 time.sleep(0.2)
@@ -258,32 +258,32 @@ class KvmManagerTests(unittest.TestCase):
             self.assertTrue(self.mgr.state.held())
 
     def test_bad_batches_rejected(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         for bad in ([{"t": "zz"}], [{"t": "mm", "x": "1", "y": 2}], "x",
                     [{"t": "hb"}] * (kvm.MAX_BATCH + 1)):
             with self.assertRaises(ToolError):
                 self.mgr.input(bad)
 
     def test_ai_key_type_mouse(self):
-        self.mgr.key("dut1", "F2", repeat=3, interval_ms=0)
+        self.mgr.key("sut1", "F2", repeat=3, interval_ms=0)
         r = self.mgr.receipts()["receipts"]
         self.assertEqual([x["keys"] for x in r], [["F2"], []] * 3)
-        self.mgr.type_text("dut1", "Ab!", interval_ms=0)
-        self.assertEqual(self.events[-1], ("dut1", "hid.type", {"chars": 3}))
-        pos = self.mgr.mouse("dut1", x=4095, y=0, button="right", action="click")
+        self.mgr.type_text("sut1", "Ab!", interval_ms=0)
+        self.assertEqual(self.events[-1], ("sut1", "hid.type", {"chars": 3}))
+        pos = self.mgr.mouse("sut1", x=4095, y=0, button="right", action="click")
         self.assertEqual((pos["x"], pos["y"], pos["buttons"]), (4095, 0, 0))
         with self.assertRaises(ToolError):
-            self.mgr.type_text("dut1", "密碼")
+            self.mgr.type_text("sut1", "密碼")
         self.perms.level = "readonly"
         with self.assertRaises(ToolError):
-            self.mgr.key("dut1", "Enter")
+            self.mgr.key("sut1", "Enter")
 
     def test_ai_key_does_not_release_human_held_key(self):
         # One-KVM rule: an injection touches only its own keys. The removed
         # release_all() used to lift a human's held F2 silently.
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "kd", "code": "F2"}])
-        self.mgr.key("dut1", "Enter", interval_ms=0)
+        self.mgr.key("sut1", "Enter", interval_ms=0)
         r = self.mgr.receipts()["receipts"]
         self.assertEqual(r[-1]["keys"], ["F2"])     # F2 still down after the tap
         self.assertTrue(self.mgr.state.held())
@@ -291,36 +291,36 @@ class KvmManagerTests(unittest.TestCase):
         self.assertFalse(self.mgr.state.held())
 
     def test_ai_type_text_keeps_held_modifier_pressed(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "kd", "code": "ShiftLeft"}])
-        self.mgr.type_text("dut1", "ab", interval_ms=0)
+        self.mgr.type_text("sut1", "ab", interval_ms=0)
         r = self.mgr.receipts()["receipts"]
         self.assertEqual(r[-1]["mods"], ["ShiftLeft"])  # human's Shift survives
         self.assertEqual(r[-1]["keys"], [])
         self.assertTrue(self.mgr.state.held())
 
     def test_shifted_character_is_two_reports(self):
-        self.mgr.type_text("dut1", "A", speed="fast")
+        self.mgr.type_text("sut1", "A", speed="fast")
         r = self.mgr.receipts()["receipts"]
         self.assertEqual([(x["mods"], x["keys"]) for x in r],
                          [(["ShiftLeft"], ["KeyA"]), ([], [])])
 
     def test_repeated_character_is_released_in_between(self):
-        self.mgr.type_text("dut1", "aa", speed="fast")
+        self.mgr.type_text("sut1", "aa", speed="fast")
         self.assertEqual([x["keys"] for x in self.mgr.receipts()["receipts"]],
                          [["KeyA"], [], ["KeyA"], []])
 
     def test_typing_keeps_reports_apart(self):
         for speed, step in kvm.TYPE_STEP_MS.items():
             t0 = time.perf_counter()
-            self.mgr.type_text("dut1", "abcde", speed=speed)
+            self.mgr.type_text("sut1", "abcde", speed=speed)
             # ten reports, nine gaps; sleep() never returns early
             self.assertGreaterEqual(time.perf_counter() - t0, 9 * step / 1000 * 0.95, speed)
         with self.assertRaises(ToolError):
-            self.mgr.type_text("dut1", "a", speed="warp")
+            self.mgr.type_text("sut1", "a", speed="warp")
 
     def test_paste_event_types_and_rejects_before_sending(self):
-        self.mgr.start("dut1")
+        self.mgr.start("sut1")
         self.mgr.input([{"t": "tx", "text": "aB"}])
         self.assertEqual(len(self.mgr.receipts()["receipts"]), 4)
         for bad in ("", "x" * 33, "a中", 5):
@@ -329,7 +329,7 @@ class KvmManagerTests(unittest.TestCase):
         self.assertEqual(len(self.mgr.receipts()["receipts"]), 4)
 
     def test_actions_run_in_order(self):
-        out = self.mgr.actions("dut1", [
+        out = self.mgr.actions("sut1", [
             {"type": "text", "text": "ls", "speed": "fast"}, {"type": "key", "keys": "Enter"},
             {"type": "wait", "ms": 1}, {"type": "mouse", "x": 10, "y": 20}])
         self.assertEqual(out, {"done": 4})
@@ -346,19 +346,19 @@ class KvmManagerTests(unittest.TestCase):
                     {"type": "mouse", "rel": 1}, {"type": "key", "keys": "F2", "repeat": "3"},
                     {"type": "key", "keys": "F2", "speed": "fast"}, {"type": "boom"}, "x"):
             with self.assertRaises(ToolError, msg=str(bad)):
-                self.mgr.actions("dut1", [good, bad])
+                self.mgr.actions("sut1", [good, bad])
         for batch in ([], "x", [good] * (kvm.MAX_ACTIONS + 1), [{"type": "wait", "ms": 5000}] * 6):
             with self.assertRaises(ToolError):
-                self.mgr.actions("dut1", batch)
+                self.mgr.actions("sut1", batch)
         self.assertEqual(self.mgr.receipts()["receipts"], [])
         self.perms.level = "readonly"
         with self.assertRaises(ToolError):
-            self.mgr.actions("dut1", [good])
+            self.mgr.actions("sut1", [good])
 
     def test_actions_say_how_far_they_got(self):
         with mock.patch.object(self.mgr, "key", side_effect=ToolError("HID_DISCONNECTED", "斷線", 503)):
             with self.assertRaises(ToolError) as cm:
-                self.mgr.actions("dut1", [{"type": "text", "text": "a"}, {"type": "key", "keys": "Enter"}])
+                self.mgr.actions("sut1", [{"type": "text", "text": "a"}, {"type": "key", "keys": "Enter"}])
         self.assertEqual(cm.exception.code, "HID_DISCONNECTED")
         self.assertIn("前面 1 個已經送出", cm.exception.message)
 

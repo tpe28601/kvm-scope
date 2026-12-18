@@ -4,7 +4,7 @@ Levels (increasing capability):
 
     readonly     observe/capture/log query only (default)
     console_hid  may send Console TX bytes / inject HID (later)
-    power        may toggle power / reset the DUT (later)
+    power        may toggle power / reset the SUT (later)
     flash        may flash BIOS images (later)
 
 Grants live in a single local file (`permissions.json`) next to the data root.
@@ -45,27 +45,27 @@ class PermissionStore:
         except (OSError, ValueError):
             return {}
 
-    def level(self, dut_id: str) -> str:
-        raw = self._read().get(dut_id, "readonly")
+    def level(self, sut_id: str) -> str:
+        raw = self._read().get(sut_id, "readonly")
         return raw if raw in _RANK else "readonly"
 
-    def set_level(self, dut_id: str, level: str, actor: str = "local") -> str:
+    def set_level(self, sut_id: str, level: str, actor: str = "local") -> str:
         """Local-operator only. Callers from MCP must not reach this."""
         if level not in _RANK:
             raise ToolError("INVALID_REQUEST", f"未知權限等級：{level!r}")
         with self._lock:
             data = self._read()
-            data[dut_id] = level
+            data[sut_id] = level
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, ensure_ascii=False, indent=1)
             os.replace(tmp, self.path)
         return level
 
-    def require(self, dut_id: str, required: str) -> str:
-        granted = self.level(dut_id)
+    def require(self, sut_id: str, required: str) -> str:
+        granted = self.level(sut_id)
         if not at_least(granted, required):
             raise ToolError("PERMISSION_DENIED",
-                            f"{dut_id} 目前權限為 {granted}，此操作需要 {required}；"
+                            f"{sut_id} 目前權限為 {granted}，此操作需要 {required}；"
                             "請由本機操作者在 Web UI／CLI 明確授權。", 403)
         return granted

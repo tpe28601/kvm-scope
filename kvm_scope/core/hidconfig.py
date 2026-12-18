@@ -6,7 +6,7 @@ port and builds the new backend (``Service.hid_config_save``).
     { "backend": "ch9329", "port": "vid:1a86-pid:7523-sn:...", "baud": 9600 }
 
 ``port`` takes a COM name or, better, a stable ``uart.device_key`` so a re-plug
-that changes the COM number still resolves (same rule as DUT port bindings).
+that changes the COM number still resolves (same rule as SUT port bindings).
 ``save()`` turns a COM name into that key when the adapter has a serial number.
 
 Environment overrides win over the file, which keeps a one-off bench run or a

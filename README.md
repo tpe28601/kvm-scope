@@ -83,7 +83,7 @@ CLI 與 MCP 共用同一組工具與參數檢查（daemon 沒跑時自動拉起�
 ```bat
 Run-CLI.bat tools                                    :: 列出工具與參數
 Run-CLI.bat status                                   :: Core Service 狀態
-Run-CLI.bat list_duts
+Run-CLI.bat list_suts
 Run-CLI.bat tail_log session_id=<id> max_bytes=4096  :: key=value，值能解析成 JSON 就當 JSON
 Run-CLI.bat wait_for_log --args "{\"session_id\":\"<id>\",\"pattern\":\"Shell>\"}"
 Run-CLI.bat capture_frame --out shot.jpg

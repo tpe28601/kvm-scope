@@ -75,8 +75,8 @@ class SoakTest(unittest.TestCase):
         self.addCleanup(self._restore, patch)
 
         svc = Service(root)
-        svc.register_dut("dut-soak", "Soak", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:SOAK"}})
-        meta = svc.start_capture("dut-soak", "log", "soak", {"rotation_bytes": 256 * 1024})
+        svc.register_sut("sut-soak", "Soak", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:SOAK"}})
+        meta = svc.start_capture("sut-soak", "log", "soak", {"rotation_bytes": 256 * 1024})
         sid = meta["session_id"]
         deadline = time.time() + 5.0
         while time.time() < deadline and svc.capture_status(sid).get("state") != "running":

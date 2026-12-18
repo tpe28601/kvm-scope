@@ -8,7 +8,7 @@ Design notes:
 - DTR/RTS are kept de-asserted unless explicitly requested.
 - Device re-identification: adapters are keyed by USB VID/PID/serial (with the
   bus location as fallback), so a re-plug that changes the COM number can
-  still be matched back to the same DUT binding.
+  still be matched back to the same SUT binding.
 """
 
 from dataclasses import dataclass, field

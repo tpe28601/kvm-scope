@@ -36,16 +36,16 @@ class BriefTests(ManagerCase):
 
     def test_brief_lists_active_tasks_and_verified_procedures(self):
         for i in range(7):
-            self.mem.update_session_state(f"dut-{i}", goal=f"goal {i} " + "x" * 300,
+            self.mem.update_session_state(f"sut-{i}", goal=f"goal {i} " + "x" * 300,
                                           next_step=["a", "b", "c", "d"],
                                           current={"screen": "Setup"})
-        self.mem.update_session_state("dut-done", goal="finished", status="done")
+        self.mem.update_session_state("sut-done", goal="finished", status="done")
         self.mem.save_verified_procedure(name="Secure Boot Verification", steps=STEPS,
                                          evidence=EVID)
         b = self.mem.brief()
         self.assertEqual(len(b["tasks"]), 5)
         self.assertEqual(b["tasks_total"], 7)
-        self.assertNotIn("dut-done", [t["dut_id"] for t in b["tasks"]])
+        self.assertNotIn("sut-done", [t["sut_id"] for t in b["tasks"]])
         self.assertLessEqual(len(b["tasks"][0]["goal"]), 160)
         self.assertEqual(len(b["tasks"][0]["next"]), 3)
         self.assertEqual([p["name"] for p in b["procedures"]], ["Secure Boot Verification"])
@@ -56,7 +56,7 @@ class BriefTests(ManagerCase):
         svc = Service(svc_root)
         self.addCleanup(svc.memory.close)
         for i in range(10):
-            svc.session_update(f"dut-{i}", goal="很長的目標" * 100, next_step=["步驟" * 80] * 5)
+            svc.session_update(f"sut-{i}", goal="很長的目標" * 100, next_step=["步驟" * 80] * 5)
         out = svc.memory_brief()
         self.assertIn("目前專案", out["text"])
         self.assertIn("search_memory", out["text"])
@@ -90,11 +90,11 @@ class CheckpointRecentEventsTests(unittest.TestCase):
         self.addCleanup(self.svc.memory.close)
 
     def test_recent_events_attached_and_audit_skipped(self):
-        self.svc.session_update("dut-a", goal="g")
+        self.svc.session_update("sut-a", goal="g")
         for i in range(15):
-            self.svc.storage.append_event("dut-a", "uart.line", {"i": i, "text": "y" * 400})
-        self.svc.storage.append_event("dut-a", "mcp.tool_call", {"tool": "get_session_state"})
-        out = self.svc.session_get(dut_id="dut-a")
+            self.svc.storage.append_event("sut-a", "uart.line", {"i": i, "text": "y" * 400})
+        self.svc.storage.append_event("sut-a", "mcp.tool_call", {"tool": "get_session_state"})
+        out = self.svc.session_get(sut_id="sut-a")
         events = out["recent_events"]
         self.assertEqual(len(events), 10)
         self.assertNotIn("mcp.tool_call", [e["type"] for e in events])
@@ -102,24 +102,24 @@ class CheckpointRecentEventsTests(unittest.TestCase):
         self.assertFalse(out["stale"])
 
     def test_stale_when_events_much_newer(self):
-        self.svc.session_update("dut-a", goal="g")
-        ev = self.svc.storage.append_event("dut-a", "video.opened", {})
-        before = self.svc.memory.get_session_state(dut_id="dut-a")
+        self.svc.session_update("sut-a", goal="g")
+        ev = self.svc.storage.append_event("sut-a", "video.opened", {})
+        before = self.svc.memory.get_session_state(sut_id="sut-a")
         # push the checkpoint 11 minutes into the past
         with self.svc.memory._lock:
             self.svc.memory._db.execute(
                 "UPDATE session_state SET updated_utc_ms=? WHERE task_id=?",
                 (ev["t"] - 11 * 60 * 1000, before["task_id"]))
             self.svc.memory._db.commit()
-        out = self.svc.session_get(dut_id="dut-a")
+        out = self.svc.session_get(sut_id="sut-a")
         self.assertTrue(out["stale"])
         self.assertIn("recent_events", out["stale_hint"])
         # read-only: the checkpoint was not rewritten
         self.assertEqual(out["updated_utc_ms"], ev["t"] - 11 * 60 * 1000)
 
     def test_none_and_list_shapes_untouched(self):
-        self.assertNotIn("recent_events", self.svc.session_get(dut_id="dut-z"))
-        self.svc.session_update("dut-a", goal="g")
+        self.assertNotIn("recent_events", self.svc.session_get(sut_id="sut-z"))
+        self.svc.session_update("sut-a", goal="g")
         listing = self.svc.session_get()
         self.assertEqual(listing["state"], "list")
         self.assertNotIn("recent_events", listing)

@@ -9,6 +9,7 @@
 from http.client import HTTPConnection
 from pathlib import Path
 import base64
+import hashlib
 import io
 import json
 import re
@@ -26,7 +27,7 @@ sys.path.insert(0, str(REPO))
 from kvm_scope import web  # noqa: E402
 from kvm_scope.core import memory  # noqa: E402
 from kvm_scope.core.errors import ToolError  # noqa: E402
-from kvm_scope.core.memory import MemoryManager  # noqa: E402
+from kvm_scope.core.memory import MemoryManager, SCHEMA_VERSION  # noqa: E402
 from kvm_scope.core.service import Service  # noqa: E402
 from kvm_scope.core.storage import Storage  # noqa: E402
 from kvm_scope.web_api import Api  # noqa: E402
@@ -107,10 +108,10 @@ class ProjectLifecycleTests(ProjectCase):
 
     def test_session_state_scoped_per_project(self):
         self.mem.create_project(project_id="a", name="A")
-        cp = self.mem.update_session_state("dut-x", goal="A 的任務", project_id="a")
+        cp = self.mem.update_session_state("sut-x", goal="A 的任務", project_id="a")
         self.assertEqual(cp["project_id"], "a")
-        # 同 DUT 在別的專案是另一條任務（各專案各自追蹤）
-        cp2 = self.mem.update_session_state("dut-x", goal="default 的任務")
+        # 同 SUT 在別的專案是另一條任務（各專案各自追蹤）
+        cp2 = self.mem.update_session_state("sut-x", goal="default 的任務")
         self.assertNotEqual(cp2["task_id"], cp["task_id"])
         listed = self.mem.get_session_state()
         self.assertEqual([t["task_id"] for t in listed["tasks"]], [cp2["task_id"]])
@@ -165,9 +166,9 @@ class MigrationTests(unittest.TestCase):
         db.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '1')")
         db.execute("INSERT INTO observations (id, kind, summary, created_utc_ms,"
                    " updated_utc_ms) VALUES ('obs-old', 'debug', '舊觀察 LEGACY', 1, 1)")
-        db.execute("INSERT INTO session_state (task_id, dut_id, goal, status,"
+        db.execute("INSERT INTO session_state (task_id, sut_id, goal, status,"
                    " created_utc_ms, updated_utc_ms)"
-                   " VALUES ('task-old', 'dut-a', '舊任務', 'active', 1, 1)")
+                   " VALUES ('task-old', 'sut-a', '舊任務', 'active', 1, 1)")
         db.commit()
         db.close()
 
@@ -180,7 +181,7 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(cp["project_id"], "default")
         with sqlite3.connect(db_path) as db2:
             self.assertEqual(db2.execute("SELECT value FROM meta"
-                                         " WHERE key='schema_version'").fetchone()[0], "2")
+                                         " WHERE key='schema_version'").fetchone()[0], str(SCHEMA_VERSION))
 
     def test_newer_schema_still_refused(self):
         root = tempfile.mkdtemp(prefix="ba-mig2-")
@@ -238,6 +239,26 @@ class ExportImportTests(ProjectCase):
         self.assertEqual(proc["imported_from"], obs["imported_from"])
         # 來源機不受影響
         self.assertEqual(self.mem.search("PKG1", verified_only=False)["count"], 1)
+
+    def test_import_old_package_with_dut_id(self):
+        self.mem.save_observation("debug", "OLDPKG", sut_id="bench-a")
+        blob, _ = self.mem.export_project()
+        src, out = zipfile.ZipFile(io.BytesIO(blob)), io.BytesIO()
+        manifest = json.loads(src.read("manifest.json"))
+        manifest["schema_version"] = 2
+        with zipfile.ZipFile(out, "w") as zf:
+            for name in src.namelist():
+                data = src.read(name)
+                if name == "memory/observations.jsonl":
+                    data = data.replace(b'"sut_id"', b'"dut_id"')
+                    manifest["files"][name]["sha256"] = hashlib.sha256(data).hexdigest()
+                if name != "manifest.json":
+                    zf.writestr(name, data)
+            zf.writestr("manifest.json", json.dumps(manifest))
+        other = self.make_manager()
+        self.assertEqual(other.import_package(out.getvalue())["inserted"].get("observations"), 1)
+        row = other._db.execute("SELECT sut_id FROM observations WHERE summary='OLDPKG'").fetchone()
+        self.assertEqual(row[0], "bench-a")
 
     def test_import_into_named_target_project(self):
         blob, _ = self.seed()
@@ -413,7 +434,7 @@ class ExportImportTests(ProjectCase):
         self.assertIsNotNone(other._evidence_file(dict(row)))
 
     def test_session_export_flag_and_no_hijack(self):
-        self.mem.update_session_state("dut-a", goal="進行中任務")
+        self.mem.update_session_state("sut-a", goal="進行中任務")
         blob_without, _ = self.mem.export_project()
         self.assertNotIn("memory/session_state.jsonl",
                          zipfile.ZipFile(io.BytesIO(blob_without)).namelist())
@@ -640,7 +661,7 @@ class ProjectApiTests(unittest.TestCase):
 
     def test_project_id_flows_through_session_route(self):
         resp, data = self.request("POST", "/api/memory/session",
-                                  {"dut_id": "dut-a", "goal": "跨專案",
+                                  {"sut_id": "sut-a", "goal": "跨專案",
                                    "project_id": "ghost"})
         self.assertEqual(resp.status, 404)
         self.assertEqual(json.loads(data)["error"]["code"], "PROJECT_NOT_FOUND")

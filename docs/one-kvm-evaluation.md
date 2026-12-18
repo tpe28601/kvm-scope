@@ -96,7 +96,7 @@
 - [x] 量測 `/api/video/stream` 端到端延遲：2026-12-17 以影格自帶的 `X-Captured-Utc-Ms` 比對，daemon 收到擷取卡 → 本機客戶端中位數 17.9 ms（不節流 60.5 fps；`?fps=30` 為 30.0 fps），瀏覽器端顯示延遲 7～19 ms。擷取卡內部（HDMI 進 → USB 出）那一段量不到。**判定：不需要 WebRTC。**
 - [x] 量測「動手 → 看到」的分解：HTTP 到 daemon 收下 1 ms；指標移動到影格裡看到變化中位 79 ms，其中約 70 ms 是擷取卡 HDMI 進 → USB 出的固有成本（MJPG 79 ms 對 NV12 80 ms，換格式無效）；9600 線路容量 74 條/秒（掃動 2 秒送出 3833 次移動，只有 155 條真的寫入）。
 - [x] 決定是否把 CH9329 鮑率改到 115200：2026-12-17 已執行（`SET` 腳有拉出來、救援路徑成立後才動手）。寫入成功、讀回 `115200`、`hid.json` 同步；指標端到端中位 79 → 46 ms。寫入後另發現晶片 400 條/秒的吞吐 Cliff，以寫入節拍修正，細節見 `docs/ch9329-baud.md`。
-- [x] 確認擷取卡有無音頻回傳：**有**（2026-12-17 Windows 裝置樹：UGREEN `VID_345F PID_2130` 除視訊外並暴露 UAC 介面，本機出現音訊端點 `Digital Audio Interface (UGREEN HDMI Capture)`，Status OK——DUT 經 HDMI 輸出的音效會進到這台 PC 的可錄取輸入；實際錄製/串出屬後續功能，尚未實作）。CH9329 模組已確認：FT232R `COM10` → CH9329 韌體 `V3.4`。
+- [x] 確認擷取卡有無音頻回傳：**有**（2026-12-17 Windows 裝置樹：UGREEN `VID_345F PID_2130` 除視訊外並暴露 UAC 介面，本機出現音訊端點 `Digital Audio Interface (UGREEN HDMI Capture)`，Status OK——SUT 經 HDMI 輸出的音效會進到這台 PC 的可錄取輸入；實際錄製/串出屬後續功能，尚未實作）。CH9329 模組已確認：FT232R `COM10` → CH9329 韌體 `V3.4`。
 - [ ] 決定是否實作電源控制（優先序最高：重開機與強制關機是 BIOS 測試高頻需求）。2026-12-17 更新：KVM 主機經裝置樹確認是 vPro（`Intel(R) Active Management Technology - SOL (COM3)` 在列）；**若 SUT 也是 vPro 且 AMT 已佈署，AMT 的 CIM BootService（16992）可做開機／硬重置／關機，順帶 SOL 文字**——探 SUT 的 16992/16994 再決定要不要買繼電器板。
 - [x] 確認 `_ensure_free()` 的人機互斥語意：2026-12-17 照 One-KVM 修正，AI 注入不再 `release_all()` 鬆人類的鍵（詳見上節「審查發現」）。
 

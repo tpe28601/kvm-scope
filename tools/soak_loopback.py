@@ -86,7 +86,7 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--minutes", type=float, default=5.0, help="依鮑率折算傳送時長")
     ap.add_argument("--bytes", type=int, help="直接指定總 bytes（覆蓋 --minutes）")
-    ap.add_argument("--dut", default="dut-soak")
+    ap.add_argument("--sut", default="sut-soak")
     args = ap.parse_args()
 
     base = daemon_url()
@@ -96,18 +96,18 @@ def main():
         sys.exit("量太小。")
     total_records = total // RECORD
 
-    # Operator script: (re)register the DUT and grant console_hid locally.
+    # Operator script: (re)register the SUT and grant console_hid locally.
     try:
-        call(base, f"/api/duts/{urllib.parse.quote(args.dut)}/remove", "POST", {})
+        call(base, f"/api/suts/{urllib.parse.quote(args.sut)}/remove", "POST", {})
     except SystemExit:
         pass
-    call(base, "/api/duts", "POST", {
-        "dut_id": args.dut, "name": "loopback soak", "topology": "shared_uart",
+    call(base, "/api/suts", "POST", {
+        "sut_id": args.sut, "name": "loopback soak", "topology": "shared_uart",
         "ports": {"log": {"device_hint": args.com, "serial": {"baudrate": args.baud}}}})
-    call(base, "/api/permission", "POST", {"dut_id": args.dut, "level": "console_hid"})
+    call(base, "/api/permission", "POST", {"sut_id": args.sut, "level": "console_hid"})
 
     meta = call(base, "/api/captures/start", "POST",
-                {"dut_id": args.dut, "kind": "log", "name": "loopback-soak",
+                {"sut_id": args.sut, "kind": "log", "name": "loopback-soak",
                  "options": {"rotation_bytes": max(256 * 1024, min(1 << 30, total // 4))}})
     sid = meta["session_id"]
     print(f"daemon {base} · session {sid} · 目標 {total} bytes（{total_records} records @ {args.baud} 8N1）")
@@ -133,7 +133,7 @@ def main():
         while sent < total:
             blob = make_records(sent // RECORD, min(pace_bytes_per_req, total - sent) // RECORD)
             call(base, "/api/console/send", "POST",
-                 {"dut_id": args.dut, "data": blob.hex(), "newline": False})
+                 {"sut_id": args.sut, "data": blob.hex(), "newline": False})
             sent += len(blob)
             ahead = max(0.0, (sent / (args.baud / 10)) - (time.monotonic() - t0))
             time.sleep(ahead)  # pace to baud so the echo does not overrun buffers
@@ -149,7 +149,7 @@ def main():
             time.sleep(0.5)
     finally:
         call(base, "/api/captures/stop", "POST", {"session_id": sid})
-        call(base, "/api/permission", "POST", {"dut_id": args.dut, "level": "readonly"})
+        call(base, "/api/permission", "POST", {"sut_id": args.sut, "level": "readonly"})
     stop = call(base, f"/api/captures/{sid}")  # finished run snapshot: has gaps + raw_files
 
     verify = call(base, f"/api/log/verify?session_id={sid}")

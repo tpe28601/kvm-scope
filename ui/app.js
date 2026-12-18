@@ -83,13 +83,13 @@ const LOG_RULES = [
 const fmtLine = (l) => `${fmtLogTime(l.t_ms)}  ${l.text}`;
 
 /* ---------- 共用狀態 ---------- */
-let duts = [];          // /api/duts
+let suts = [];          // /api/suts
 let lastState = null;   // /api/state
 let sutId = lsGet("ba.sut") || "";
 let health = {};
 
-const curSut = () => duts.find((d) => d.dut_id === sutId) || null;
-const sutName = (d) => (d ? d.name || d.dut_id : "");
+const curSut = () => suts.find((d) => d.sut_id === sutId) || null;
+const sutName = (d) => (d ? d.name || d.sut_id : "");
 const activeSession = (d, kind) => d && d.sessions ? d.sessions.find((s) => s.state === "active" && (!kind || s.kind === kind)) : null;
 function portLabel(p) { return p ? (p.current_device || p.device_hint || (p.configured_key ? "未接上" : "—")) : "—"; }
 function sutStatus(d) {
@@ -104,7 +104,7 @@ function sutStatus(d) {
  * ===================================================================== */
 const PAGES = ["overview", "bench", "records", "memory", "settings"];
 const LEGACY = { log: ["records", "rec-log"], activity: ["records", "rec-ai"], console: ["bench"], video: ["bench"],
-                 duts: ["settings", "set-sut"], reserved: ["settings", "set-modules"] };
+                 suts: ["settings", "set-sut"], reserved: ["settings", "set-modules"] };
 let curPage = null;
 let recTabs = null, setNav = null;
 
@@ -171,19 +171,19 @@ document.addEventListener("tb-theme-change", syncThemeIcon);
 function fillCtx() {
   const sel = $("ctx");
   if (document.activeElement === sel) return;  // 使用者正在選，不要重畫
-  if (!duts.length) {
+  if (!suts.length) {
     sel.replaceChildren(el("option", "", "還沒有測試機"));
     sel.options[0].value = "";
     $("ctx-dot").className = "tb-dot";
     if (sutId) setSut("");
     return;
   }
-  if (!duts.some((d) => d.dut_id === sutId)) setSut(duts[0].dut_id, true);
-  sel.replaceChildren(...duts.map((d) => {
+  if (!suts.some((d) => d.sut_id === sutId)) setSut(suts[0].sut_id, true);
+  sel.replaceChildren(...suts.map((d) => {
     // A kvm_only SUT has no wire, so "未收集" would be a lie; say what it is instead.
     const o = el("option", "", `${sutName(d)}（${d.topology === "kvm_only" ? "畫面＋鍵鼠"
       : `${portLabel(d.ports.log)}${activeSession(d) ? "" : "，未收集"}`}）`);
-    o.value = d.dut_id;
+    o.value = d.sut_id;
     return o;
   }));
   sel.value = sutId;
@@ -201,7 +201,7 @@ function setSut(id, quiet) {
   if (!quiet) fillCtx();
   if (curPage === "bench") { benchSync(true); refreshConsoleTarget(); }
   if (curPage === "overview") renderOverview();
-  const act = $("act-dut");
+  const act = $("act-sut");
   if (act && sutId && [...act.options].some((o) => o.value === sutId)) { act.value = sutId; if (curPage === "records") refreshActivity(true); }
 }
 
@@ -211,7 +211,7 @@ function setSut(id, quiet) {
 async function pollState() {
   try {
     lastState = await get("/api/state");
-    duts = await get("/api/duts");
+    suts = await get("/api/suts");
     $("svc-dot").className = "tb-dot tb-dot--ok";
     $("svc-text").textContent = "服務正常";
     $("svc").title = `背景服務 ${location.host}`;
@@ -222,7 +222,7 @@ async function pollState() {
     return;
   }
   fillCtx();
-  fillActivityDutSelect();
+  fillActivitySutSelect();
   if (curPage === "overview") renderOverview();
   if (curPage === "bench") { benchSync(false); updateConsoleUi(); }
   if (curPage === "settings") renderSutTable(false);
@@ -236,17 +236,17 @@ function renderOverview() {
   const st = lastState;
   if (!st) return;
   const caps = st.captures.filter((c) => c.state === "running" || c.state === "reconnecting");
-  const names = [...new Set(caps.map((c) => sutName(duts.find((d) => d.dut_id === c.dut_id)) || c.dut_id))];
+  const names = [...new Set(caps.map((c) => sutName(suts.find((d) => d.sut_id === c.sut_id)) || c.sut_id))];
   const video = st.service.video_opened;
   $("ov-sub").textContent = (names.length ? `${names.join("、")} 正在收集 UART log` : "目前沒有在收集 UART log")
     + (video ? "，擷取畫面已開啟。" : "。");
 
   // 開始使用（全部完成或按過「先隱藏」就不顯示）
   const steps = [
-    { title: "註冊測試機", done: duts.length > 0, desc: duts.length ? `${duts.map(sutName).join("、")} 已註冊` : "接上序列埠後到設定新增", go: ["settings", "set-sut"], act: "到設定新增" },
+    { title: "註冊測試機", done: suts.length > 0, desc: suts.length ? `${suts.map(sutName).join("、")} 已註冊` : "接上序列埠後到設定新增", go: ["settings", "set-sut"], act: "到設定新增" },
     { title: "收集 UART log", done: caps.length > 0, desc: caps.length ? names.join("、") : "在設定 › 測試機按「開始收集」", go: ["settings", "set-sut"], act: "去開始收集" },
     { title: "開啟擷取畫面", done: !!video || lsGet("ba.vidEverOpened") === "1", desc: video ? "擷取卡已開啟" : "工作台按「開啟畫面」", go: ["bench"], act: "打開工作台" },
-    { title: "給 AI 權限", done: duts.some((d) => canOperate(d.effective_permission)), desc: "讓 AI 能送 Console 指令和鍵鼠", go: ["settings", "set-sut"], act: "到設定調整" },
+    { title: "給 AI 權限", done: suts.some((d) => canOperate(d.effective_permission)), desc: "讓 AI 能送 Console 指令和鍵鼠", go: ["settings", "set-sut"], act: "到設定調整" },
   ];
   const doneN = steps.filter((s) => s.done).length;
   const showGuide = doneN < steps.length && lsGet("ba.guideHidden") !== "1";
@@ -276,8 +276,8 @@ function renderOverview() {
     m.querySelector(".tb-metric__sub").textContent = sub;
   };
   setMetric("m-cap", caps.length, names.join("、") || "沒有在收集", caps.length ? "ok" : "");
-  const offline = duts.filter((d) => d.ports.log && d.ports.log.present === false).length;
-  setMetric("m-sut", duts.length, duts.length ? (offline ? `${offline} 台找不到序列埠` : "序列埠都接得上") : "還沒有註冊", offline ? "warn" : "");
+  const offline = suts.filter((d) => d.ports.log && d.ports.log.present === false).length;
+  setMetric("m-sut", suts.length, suts.length ? (offline ? `${offline} 台找不到序列埠` : "序列埠都接得上") : "還沒有註冊", offline ? "warn" : "");
   setMetric("m-video", video ? "開啟中" : "關閉", video ? "到工作台看畫面" : "到工作台開啟", video ? "ok" : "");
   const tasks = (st.tasks || []).filter((t) => t.state === "running");
   setMetric("m-task", tasks.length, "等 log 出現特定內容", tasks.length ? "accent" : "");
@@ -286,16 +286,16 @@ function renderOverview() {
   const rows = st.captures.filter((c) => c.state !== "stopped" && c.state !== "error");
   if (!rows.length) list.replaceChildren(el("div", "ba-empty", "目前沒有進行中的收集。到 設定 › 測試機 按「開始收集」。"));
   else list.replaceChildren(...rows.map((c) => {
-    const d = duts.find((x) => x.dut_id === c.dut_id);
+    const d = suts.find((x) => x.sut_id === c.sut_id);
     const sess = d && d.sessions.find((s) => s.session_id === c.session_id);
     const item = el("div", "tb-list__item");
     item.append(el("span", "tb-dot tb-dot--" + (c.state === "running" ? "ok" : "warn")));
     const main = el("div", "tb-list__main");
-    main.append(el("div", "tb-list__title", `${sutName(d) || c.dut_id} · ${sess && sess.kind === "console" ? "Console" : "UART log"}${c.state === "running" ? "" : "（重新連線中）"}`));
+    main.append(el("div", "tb-list__title", `${sutName(d) || c.sut_id} · ${sess && sess.kind === "console" ? "Console" : "UART log"}${c.state === "running" ? "" : "（重新連線中）"}`));
     main.append(el("div", "tb-list__sub tb-mono", `${sess ? sess.port.device : ""} · ${fmtBytes(c.bytes_captured)}` + (c.gaps ? ` · 中斷 ${c.gaps} 次` : "") + (c.tx_count ? ` · 送出 ${c.tx_count} 次` : "")));
     item.append(main,
-      btn("打開工作台", "tb-btn--sm", () => go("bench", { sut: c.dut_id })),
-      btn("停止", "tb-btn--sm tb-btn--danger", () => stopCapture(c.session_id, sutName(d) || c.dut_id)));
+      btn("打開工作台", "tb-btn--sm", () => go("bench", { sut: c.sut_id })),
+      btn("停止", "tb-btn--sm tb-btn--danger", () => stopCapture(c.session_id, sutName(d) || c.sut_id)));
     return item;
   }));
   renderIcons(list);
@@ -310,13 +310,13 @@ async function stopCapture(sessionId, name) {
 }
 
 async function refreshOverviewEvents() {
-  const targets = [...duts.map((d) => d.dut_id), "mcp"].slice(0, 6);
+  const targets = [...suts.map((d) => d.sut_id), "mcp"].slice(0, 6);
   const all = [];
   for (const d of targets) {
     try {
-      const ev = await get(`/api/events?dut_id=${enc(d)}&limit=8&tail=1`);
-      for (const e of ev.events) all.push({ ...e, dut_id: d });
-    } catch { /* dut may vanish mid-poll */ }
+      const ev = await get(`/api/events?sut_id=${enc(d)}&limit=8&tail=1`);
+      for (const e of ev.events) all.push({ ...e, sut_id: d });
+    } catch { /* sut may vanish mid-poll */ }
   }
   all.sort((a, b) => (b.t || 0) - (a.t || 0));
   renderTimeline($("ov-events"), all.slice(0, 10), "還沒有事件。");
@@ -332,7 +332,7 @@ function eventCategory(type) {
 }
 function eventView(e) {
   const d = e.data || {};
-  const who = sutName(duts.find((x) => x.dut_id === e.dut_id)) || (e.dut_id === "mcp" ? "" : e.dut_id || "");
+  const who = sutName(suts.find((x) => x.sut_id === e.sut_id)) || (e.sut_id === "mcp" ? "" : e.sut_id || "");
   const T = {
     "mcp.tool_call": [`AI 呼叫 ${d.tool || "工具"}`, d.outcome && d.outcome !== "ok" ? "danger" : "accent"],
     "capture.started": ["開始收集", "ok"], "capture.stopped": ["停止收集", ""], "capture.port_open": ["序列埠已開啟", "ok"],
@@ -342,7 +342,8 @@ function eventView(e) {
     "kvm.start": ["開始操作鍵鼠", "accent"], "kvm.stop": ["結束操作鍵鼠", ""], "kvm.special": [`送出特殊鍵 ${d.name || ""}`, "accent"],
     "kvm.auto_release": ["自動放開所有按鍵", "warn"], "hid.key": [`AI 按鍵 ${d.key || d.keys || ""}`, "accent"],
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
-    "dut.registered": ["新增測試機", "ok"], "dut.updated": ["修改測試機", ""], "dut.removed": ["移除測試機", "warn"],
+    "sut.registered": ["新增測試機", "ok"], "sut.updated": ["修改測試機", ""], "sut.removed": ["移除測試機", "warn"],
+    "dut.registered": ["新增測試機", "ok"], "dut.updated": ["修改測試機", ""], "dut.removed": ["移除測試機", "warn"],  // 0.7.0 and older
   };
   const [title, kind] = T[e.type] || [e.type, e.type.includes("error") ? "danger" : ""];
   const bits = [who, d.outcome && d.outcome !== "ok" ? `結果：${d.outcome}` : "", d.message ? String(d.message).slice(0, 80) : ""].filter(Boolean);
@@ -430,14 +431,14 @@ document.querySelectorAll("#bench-src [data-src]").forEach((b) => b.addEventList
   benchSync(true);
 }));
 
-async function startCapture(dutId, kind) {
-  try { await post("/api/captures/start", { dut_id: dutId, kind }); toast("開始收集", "ok"); await pollState(); } catch (err) { fail(err); }
+async function startCapture(sutId, kind) {
+  try { await post("/api/captures/start", { sut_id: sutId, kind }); toast("開始收集", "ok"); await pollState(); } catch (err) { fail(err); }
 }
 
 async function refreshConsoleTarget() {
   const d = curSut();
   if (!d || d.topology === "log_only") { conTarget = null; updateConsoleUi(); return; }
-  try { conTarget = await get(`/api/console/target?dut_id=${enc(d.dut_id)}`); } catch { conTarget = null; }
+  try { conTarget = await get(`/api/console/target?sut_id=${enc(d.sut_id)}`); } catch { conTarget = null; }
   updateConsoleUi();
 }
 function updateConsoleUi() {
@@ -464,7 +465,7 @@ $("con-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const value = $("con-text").value;
   if (!sutId || !value) return;
-  const body = { dut_id: sutId, newline: conOpts.newline };
+  const body = { sut_id: sutId, newline: conOpts.newline };
   if (conOpts.hex) body.data = value.replace(/\s+/g, ""); else body.text = value;
   try {
     const res = await post("/api/console/send", body);
@@ -1216,7 +1217,7 @@ async function kvmRefresh() {
       : chip && chip.usb_connected === false ? "CH9329 有連上電腦，但測試機尚未列舉（測試機可能關機），按鍵不會生效"
       : `介面：${st.hid.backend}${chip && chip.version ? ` ${chip.version}` : ""}`;
     const note = $("kvm-note");
-    if (st.active && !kvmActive) { note.textContent = `${st.dut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
+    if (st.active && !kvmActive) { note.textContent = `${st.sut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
     else if (kvmActive) {
       kvmAway = away;
       note.classList.add("tb-hidden");
@@ -1308,7 +1309,7 @@ async function kvmStart() {
   const d = curSut();
   if (!d) { toast("先到設定新增測試機", "warn"); return; }
   if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › 測試機 改成「可操作」`, "warn", 5000); return; }
-  try { await post("/api/kvm/start", { dut_id: d.dut_id }); } catch (err) { fail(err); return; }
+  try { await post("/api/kvm/start", { sut_id: d.sut_id }); } catch (err) { fail(err); return; }
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmAway = false; kvmErr = "";
   kvmSetUi(true);
@@ -1912,12 +1913,12 @@ async function fillSessionSelect() {
     return;
   }
   sel.replaceChildren(...rows.map((r) => {
-    const d = duts.find((x) => x.dut_id === r.dut_id);
-    const o = el("option", "", `${sutName(d) || r.dut_id} · ${r.kind === "console" ? "Console" : "log"} · ${fmtStamp(Date.parse(r.created_utc))} 起${r.state === "active" ? "（收集中）" : ""}`);
+    const d = suts.find((x) => x.sut_id === r.sut_id);
+    const o = el("option", "", `${sutName(d) || r.sut_id} · ${r.kind === "console" ? "Console" : "log"} · ${fmtStamp(Date.parse(r.created_utc))} 起${r.state === "active" ? "（收集中）" : ""}`);
     o.value = r.session_id;
     return o;
   }));
-  const mine = rows.find((r) => r.dut_id === sutId && r.state === "active");
+  const mine = rows.find((r) => r.sut_id === sutId && r.state === "active");
   sel.value = cur && rows.some((r) => r.session_id === cur) ? cur : (mine || rows[0]).session_id;
   if (sel.value !== histSid) histReset(sel.value);
 }
@@ -2006,23 +2007,23 @@ let actCursor = 0;
 let actEvents = [];
 const actChips = tbChips("#act-chips", { mode: "multi" });
 $("act-chips").addEventListener("click", () => setTimeout(renderActivity, 0));
-function fillActivityDutSelect() {
-  const sel = $("act-dut");
+function fillActivitySutSelect() {
+  const sel = $("act-sut");
   if (document.activeElement === sel) return;
   const current = sel.value || sutId || "mcp";
-  const opts = [...duts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.dut_id; return o; })];
+  const opts = [...suts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.sut_id; return o; })];
   const m = el("option", "", "AI（不分測試機）"); m.value = "mcp"; opts.push(m);
   sel.replaceChildren(...opts);
   sel.value = opts.some((o) => o.value === current) ? current : opts[0].value;
 }
 async function refreshActivity(reset) {
-  const dut = $("act-dut").value;
-  if (!dut) return;
+  const sut = $("act-sut").value;
+  if (!sut) return;
   if (reset) { actCursor = 0; actEvents = []; }
   try {
-    const res = await get(`/api/events?dut_id=${enc(dut)}&after_index=${actCursor}&limit=200`);
+    const res = await get(`/api/events?sut_id=${enc(sut)}&after_index=${actCursor}&limit=200`);
     if (res.events.length || reset) {
-      actEvents = actEvents.concat(res.events.map((e) => ({ ...e, dut_id: dut }))).slice(-1000);
+      actEvents = actEvents.concat(res.events.map((e) => ({ ...e, sut_id: sut }))).slice(-1000);
       actCursor = res.next_index !== undefined ? res.next_index : actCursor + res.events.length;
       renderActivity();
     }
@@ -2033,11 +2034,11 @@ function renderActivity() {
   const rows = actEvents.filter((e) => !want.length || want.includes(eventCategory(e.type))).slice().reverse().slice(0, 300);
   renderTimeline($("act-list"), rows, want.length ? "沒有符合篩選的活動。" : "還沒有活動。");
 }
-$("act-dut").addEventListener("change", () => refreshActivity(true));
+$("act-sut").addEventListener("change", () => refreshActivity(true));
 
 function recordsEnter() {
   fillSessionSelect().then(() => { if (histSid && !histRange) { hist.stop(); hist.start(); } });
-  fillActivityDutSelect();
+  fillActivitySutSelect();
   if (recTabs && recTabs.current() === "rec-ai") refreshActivity(true);
 }
 
@@ -2069,7 +2070,7 @@ async function memRefresh(first) {
       const s = t.state || {};
       const kv = el("dl", "tb-kv ba-mt-s");
       const add = (k, v) => { if (v) kv.append(el("dt", "", k), el("dd", "", v)); };
-      add("測試機", sutName(duts.find((d) => d.dut_id === t.dut_id)) || t.dut_id);
+      add("測試機", sutName(suts.find((d) => d.sut_id === t.sut_id)) || t.sut_id);
       add("已完成", s.progress && s.progress.length ? s.progress.map(String).join("；") : "");
       add("下一步", s.next && s.next.length ? s.next.map(String).join("；") : "");
       add("最後驗證", t.last_verified || "");
@@ -2212,20 +2213,20 @@ function settingsEnter() {
   refreshDiag();
 }
 function renderSutTable(force) {
-  const sig = JSON.stringify(duts.map((d) => [d.dut_id, d.name, d.topology, d.effective_permission, portLabel(d.ports.log), portLabel(d.ports.console), d.ports.log && d.ports.log.present, (d.sessions || []).filter((s) => s.state === "active").map((s) => s.kind)]));
+  const sig = JSON.stringify(suts.map((d) => [d.sut_id, d.name, d.topology, d.effective_permission, portLabel(d.ports.log), portLabel(d.ports.console), d.ports.log && d.ports.log.present, (d.sessions || []).filter((s) => s.state === "active").map((s) => s.kind)]));
   const tbody = $("sut-rows");
   if (!force && (sig === sutSig || tbody.contains(document.activeElement))) return;
   sutSig = sig;
-  if (!duts.length) {
+  if (!suts.length) {
     const td = el("td", "ba-empty", "還沒有測試機。按「新增測試機」，選它接的序列埠。"); td.colSpan = 6;
     const tr = el("tr"); tr.append(td); tbody.replaceChildren(tr);
     return;
   }
-  tbody.replaceChildren(...duts.map((d) => {
+  tbody.replaceChildren(...suts.map((d) => {
     const tr = el("tr");
     const name = el("td", "ba-sut-name");
     name.append(el("b", "", sutName(d)));
-    if (d.name && d.name !== d.dut_id) name.append(el("small", "tb-mono", d.dut_id));
+    if (d.name && d.name !== d.sut_id) name.append(el("small", "tb-mono", d.sut_id));
     const ports = el("td", "ba-port");
     const baud = d.ports.log && d.ports.log.serial ? ` · ${d.ports.log.serial.baudrate}` : "";
     if (d.topology === "kvm_only") {
@@ -2248,7 +2249,7 @@ function renderSutTable(force) {
       sel.append(o);
     }
     sel.addEventListener("change", async () => {
-      try { await post("/api/permission", { dut_id: d.dut_id, level: sel.value }); toast(`${sutName(d)} 改成「${PERM_LABEL[sel.value]}」`, "ok"); await pollState(); renderSutTable(true); }
+      try { await post("/api/permission", { sut_id: d.sut_id, level: sel.value }); toast(`${sutName(d)} 改成「${PERM_LABEL[sel.value]}」`, "ok"); await pollState(); renderSutTable(true); }
       catch (err) { fail(err); renderSutTable(true); }
     });
     perm.append(sel);
@@ -2257,17 +2258,17 @@ function renderSutTable(force) {
     const logSess = activeSession(d, "log");
     wrap.append(logSess
       ? btn("停止收集", "tb-btn--sm", () => stopCapture(logSess.session_id, sutName(d)))
-      : btn("開始收集", "tb-btn--sm tb-btn--primary", () => startCapture(d.dut_id, "log")));
+      : btn("開始收集", "tb-btn--sm tb-btn--primary", () => startCapture(d.sut_id, "log")));
     const more = btn("", "tb-btn--sm tb-btn--ghost tb-btn--icon", null, "ellipsis");
     more.title = "更多"; more.setAttribute("aria-label", "更多");
     const items = [{ label: "編輯", icon: "pencil", onClick: () => openSut(d) }];
     if (d.topology === "separate_uart") {
       const cs = activeSession(d, "console");
       items.push(cs ? { label: "停止收 Console", icon: "square", onClick: () => stopCapture(cs.session_id, sutName(d) + " Console") }
-                    : { label: "開始收 Console", icon: "play", onClick: () => startCapture(d.dut_id, "console") });
+                    : { label: "開始收 Console", icon: "play", onClick: () => startCapture(d.sut_id, "console") });
     }
     if (d.mac) items.push({ label: "網路喚醒", icon: "power", onClick: () => wakeSut(d) });
-    items.push({ label: "打開工作台", icon: "monitor", onClick: () => go("bench", { sut: d.dut_id }) }, "-",
+    items.push({ label: "打開工作台", icon: "monitor", onClick: () => go("bench", { sut: d.sut_id }) }, "-",
       { label: "移除", icon: "x", danger: true, onClick: () => removeSut(d) });
     tbMenu(more, items, { align: "end" });
     wrap.append(more);
@@ -2278,7 +2279,7 @@ function renderSutTable(force) {
   renderIcons(tbody);
 }
 async function wakeSut(d) {
-  try { await post(`/api/duts/${enc(d.dut_id)}/wake`, {}); toast(`喚醒封包已送給 ${sutName(d)}，有沒有醒來請看畫面`, "", 6000); }
+  try { await post(`/api/suts/${enc(d.sut_id)}/wake`, {}); toast(`喚醒封包已送給 ${sutName(d)}，有沒有醒來請看畫面`, "", 6000); }
   catch (err) { fail(err); }
 }
 
@@ -2287,8 +2288,8 @@ var awakeOn = false;
 async function awakeRefresh() {
   const sel = $("awake-sut"), keep = sel.value || sutId;
   if (document.activeElement !== sel) {
-    sel.replaceChildren(...duts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.dut_id; return o; }));
-    if (duts.some((d) => d.dut_id === keep)) sel.value = keep;
+    sel.replaceChildren(...suts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.sut_id; return o; }));
+    if (suts.some((d) => d.sut_id === keep)) sel.value = keep;
   }
   let a;
   try { a = (await get("/api/kvm/status")).awake; } catch { return; }
@@ -2298,11 +2299,11 @@ async function awakeRefresh() {
   $("awake-state").className = "tb-badge" + (a ? " tb-badge--ok" : "");
   $("awake-go").textContent = a ? "停止" : "開始";
   for (const id of ["awake-sut", "awake-every", "awake-hours"]) $(id).disabled = awakeOn;
-  if (a) { sel.value = a.dut_id; $("awake-every").value = String(a.every_sec); }
+  if (a) { sel.value = a.sut_id; $("awake-every").value = String(a.every_sec); }
 }
 $("awake-go").addEventListener("click", async () => {
   try {
-    await post("/api/kvm/awake", awakeOn ? { on: false } : { on: true, dut_id: $("awake-sut").value,
+    await post("/api/kvm/awake", awakeOn ? { on: false } : { on: true, sut_id: $("awake-sut").value,
       every_sec: Number($("awake-every").value), hours: Number($("awake-hours").value) });
   } catch (err) { fail(err); }
   awakeRefresh();
@@ -2311,7 +2312,7 @@ $("awake-go").addEventListener("click", async () => {
 async function removeSut(d) {
   const ok = await tbConfirm({ title: `移除 ${sutName(d)}？`, message: "收集過的 log 和事件紀錄會保留，之後用同一個代號新增會接回來。", accept: "移除", danger: true });
   if (!ok) return;
-  try { await post(`/api/duts/${enc(d.dut_id)}/remove`, {}); toast("已移除", "ok"); await pollState(); renderSutTable(true); } catch (err) { fail(err); }
+  try { await post(`/api/suts/${enc(d.sut_id)}/remove`, {}); toast("已移除", "ok"); await pollState(); renderSutTable(true); } catch (err) { fail(err); }
 }
 
 // 新增／編輯測試機
@@ -2320,7 +2321,7 @@ const sutDlg = tbDialog("#dlg-sut", { onAccept: () => { saveSut(); return false;
 $("sut-topology").addEventListener("change", () => {
   const topo = $("sut-topology").value;
   // kvm_only has no wire at all: hide the serial fields and drop `required`,
-  // otherwise the browser blocks submitting a DUT that legitimately has none.
+  // otherwise the browser blocks submitting a SUT that legitimately has none.
   const noUart = topo === "kvm_only";
   $("sut-console-field").classList.toggle("tb-hidden", topo !== "separate_uart");
   $("sut-log-field").classList.toggle("tb-hidden", noUart);
@@ -2344,11 +2345,11 @@ async function openSut(d, presetPort) {
   sutMode = d ? "update" : "create";
   $("sut-dlg-title").textContent = d ? `編輯 ${sutName(d)}` : "新增測試機";
   $("sut-form").reset();
-  $("sut-id").value = d ? d.dut_id : "";
+  $("sut-id").value = d ? d.sut_id : "";
   $("sut-id").readOnly = !!d;
   $("sut-name").value = d ? d.name || "" : "";
   $("sut-topology").value = d ? d.topology : "shared_uart";
-  const log = d && d.ports ? d.ports.log : null;   // a kvm_only DUT has no binding
+  const log = d && d.ports ? d.ports.log : null;   // a kvm_only SUT has no binding
   $("sut-log").value = log ? log.configured_key || log.current_device || log.device_hint || "" : presetPort || "";
   $("sut-console").value = d && d.ports.console ? d.ports.console.configured_key || d.ports.console.current_device || "" : "";
   $("sut-baud").value = log && log.serial ? log.serial.baudrate : 115200;
@@ -2380,8 +2381,8 @@ async function saveSut() {
     const payload = { name: $("sut-name").value.trim() || id, topology, ports, note: $("sut-note").value };
     const mac = $("sut-mac").value.trim();
     if (mac && !/^([0-9a-f]{2}[:.\-\s]?){5}[0-9a-f]{2}$/i.test(mac)) throw new Error("網卡 MAC 要 12 個十六進位數字，例如 00:11:22:33:44:55。");
-    if (sutMode === "create") await post("/api/duts", { dut_id: id, ...payload });
-    if (sutMode !== "create" || mac) await post(`/api/duts/${enc(id)}/update`, { ...payload, mac });
+    if (sutMode === "create") await post("/api/suts", { sut_id: id, ...payload });
+    if (sutMode !== "create" || mac) await post(`/api/suts/${enc(id)}/update`, { ...payload, mac });
     sutDlg.close("ok");
     toast(sutMode === "create" ? `已新增 ${payload.name}` : "已儲存", "ok");
     if (sutMode === "create" && !sutId) setSut(id);
@@ -2395,7 +2396,7 @@ async function refreshPorts() {
   const box = $("port-list");
   if (!ports.length) { box.replaceChildren(el("div", "ba-empty", "找不到序列埠。接上 USB 轉序列線後按重新整理。")); return; }
   box.replaceChildren(...ports.map((p) => {
-    const user = duts.find((d) => [d.ports.log, d.ports.console].some((x) => x && (x.configured_key === p.key || x.current_device === p.device)));
+    const user = suts.find((d) => [d.ports.log, d.ports.console].some((x) => x && (x.configured_key === p.key || x.current_device === p.device)));
     const item = el("div", "tb-list__item");
     item.append(icon("cable"));
     const main = el("div", "tb-list__main");

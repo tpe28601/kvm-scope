@@ -144,7 +144,7 @@ class McpProtocolTests(unittest.TestCase):
     def test_02_tools_list(self):
         resp = self.mcp.rpc("tools/list")
         names = {t["name"] for t in resp["result"]["tools"]}
-        for required in ("list_ports", "register_dut", "start_log_capture", "search_log",
+        for required in ("list_ports", "register_sut", "start_log_capture", "search_log",
                          "wait_for_log", "get_task", "cancel_task", "console_send", "get_events",
                          "list_video_devices", "open_video_device", "close_video_device",
                          "video_status", "capture_frame",
@@ -152,7 +152,7 @@ class McpProtocolTests(unittest.TestCase):
                          "get_device_profile", "get_ui_map", "save_observation",
                          "save_verified_procedure", "list_procedures", "invalidate_memory",
                           "get_current_project", "list_projects", "hid_actions",
-                          "find_howto", "read_howto", "record_screen", "wake_dut"):
+                          "find_howto", "read_howto", "record_screen", "wake_sut"):
             self.assertIn(required, names)
         # No tool may grant permission or shut the service down.
         for forbidden in ("set_permission", "grant", "shutdown"):
@@ -168,34 +168,43 @@ class McpProtocolTests(unittest.TestCase):
         self.assertFalse(is_err)
         self.assertIsInstance(payload, list)
 
-    def test_04_dut_crud_and_error_mapping(self):
+    def test_03b_old_dut_tool_names(self):
         is_err, meta = self.mcp.call("register_dut", {
-            "dut_id": "dut-m", "name": "M", "topology": "shared_uart",
+            "dut_id": "old-m", "name": "M", "topology": "kvm_only", "ports": {}})
+        self.assertFalse(is_err, meta)
+        is_err, meta = self.mcp.call("get_dut", {"dut_id": "old-m"})
+        self.assertFalse(is_err, meta)
+        self.assertEqual(meta["sut_id"], "old-m")
+        self.assertFalse(self.mcp.call("remove_dut", {"dut_id": "old-m"})[0])
+
+    def test_04_sut_crud_and_error_mapping(self):
+        is_err, meta = self.mcp.call("register_sut", {
+            "sut_id": "sut-m", "name": "M", "topology": "shared_uart",
             "ports": {"log": {"device_hint": "COM-NOPE"}}})
         self.assertFalse(is_err, meta)
         self.assertEqual(meta["permission"], "readonly")
-        is_err, payload = self.mcp.call("start_log_capture", {"dut_id": "dut-m"})
+        is_err, payload = self.mcp.call("start_log_capture", {"sut_id": "sut-m"})
         self.assertTrue(is_err)
         self.assertEqual(payload["code"], "PORT_NOT_FOUND")
-        # readonly DUT: console TX refused by the Core Service.
-        is_err, payload = self.mcp.call("console_send", {"dut_id": "dut-m", "text": "ver"})
+        # readonly SUT: console TX refused by the Core Service.
+        is_err, payload = self.mcp.call("console_send", {"sut_id": "sut-m", "text": "ver"})
         self.assertTrue(is_err)
         self.assertEqual(payload["code"], "PERMISSION_DENIED")
         is_err, payload = self.mcp.call("hid_actions", {
-            "dut_id": "dut-m", "actions": [{"type": "key", "keys": "Enter"}], "return_frame": True})
+            "sut_id": "sut-m", "actions": [{"type": "key", "keys": "Enter"}], "return_frame": True})
         self.assertTrue(is_err)
         self.assertEqual(payload["code"], "PERMISSION_DENIED")
 
     def test_05_argument_validation(self):
         resp = self.mcp.rpc("tools/call", {"name": "console_send",
-                                           "arguments": {"dut_id": "x", "text": {"nope": 1}}})
+                                           "arguments": {"sut_id": "x", "text": {"nope": 1}}})
         self.assertTrue(resp["result"]["isError"])
         self.assertEqual(json.loads(resp["result"]["content"][0]["text"])["code"], "INVALID_ARGUMENTS")
         resp = self.mcp.rpc("tools/call", {"name": "no_such_tool", "arguments": {}})
         self.assertEqual(resp["error"]["code"], -32602)
 
     def test_06_audit_lands_in_timeline(self):
-        is_err, payload = self.mcp.call("get_events", {"dut_id": "dut-m"})
+        is_err, payload = self.mcp.call("get_events", {"sut_id": "sut-m"})
         self.assertFalse(is_err)
         audits = [e for e in payload["events"] if e["type"] == "mcp.tool_call"]
         self.assertTrue(any(a["data"]["tool"] == "console_send" and a["data"]["outcome"] == "PERMISSION_DENIED"
@@ -211,10 +220,10 @@ class McpProtocolTests(unittest.TestCase):
 
     def test_08_memory_session_checkpoint_roundtrip(self):
         is_err, cp = self.mcp.call("update_session_state", {
-            "dut_id": "dut-m", "goal": "memory e2e", "progress": ["step1 done"],
+            "sut_id": "sut-m", "goal": "memory e2e", "progress": ["step1 done"],
             "next": ["step2"], "last_verified": "tools/list ok"})
         self.assertFalse(is_err, cp)
-        is_err, got = self.mcp.call("get_session_state", {"dut_id": "dut-m"})
+        is_err, got = self.mcp.call("get_session_state", {"sut_id": "sut-m"})
         self.assertFalse(is_err, got)
         self.assertEqual(got["task_id"], cp["task_id"])
         self.assertEqual(got["state"]["next"], ["step2"])
@@ -249,7 +258,7 @@ class McpProtocolTests(unittest.TestCase):
 
     def test_10_memory_argument_validation(self):
         resp = self.mcp.rpc("tools/call", {"name": "update_session_state", "arguments":
-                                           {"dut_id": "dut-m", "progress": "not-a-list"}})
+                                           {"sut_id": "sut-m", "progress": "not-a-list"}})
         self.assertTrue(resp["result"]["isError"])
         self.assertEqual(json.loads(resp["result"]["content"][0]["text"])["code"],
                          "INVALID_ARGUMENTS")
@@ -295,8 +304,8 @@ class McpWaitTaskTests(unittest.TestCase):
 
     def test_wait_finds_cross_process(self):
         store = Storage(self.root)
-        # session 不需要 DUT 已註冊；直接建 session meta。
-        meta = store.create_session("dut-w", "log", "cross", {"device": "FAKE"})
+        # session 不需要 SUT 已註冊；直接建 session meta。
+        meta = store.create_session("sut-w", "log", "cross", {"device": "FAKE"})
         sid = meta["session_id"]
 
         def feed_later():
@@ -315,7 +324,7 @@ class McpWaitTaskTests(unittest.TestCase):
 
     def test_wait_timeout_is_reported(self):
         store = Storage(self.root)
-        meta = store.create_session("dut-w", "log", "t", {"device": "FAKE"})
+        meta = store.create_session("sut-w", "log", "t", {"device": "FAKE"})
         w = _RawWriter(store, meta["session_id"], 1 << 20)
         w.append(b"nothing here\n", time.time_ns() // 1_000_000)
         w.close()

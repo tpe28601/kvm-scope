@@ -51,68 +51,84 @@ class SchemaAndStatusTests(ManagerCase):
         self.assertTrue(self.mem.db_path.exists())
 
     def test_reopen_same_db_ok(self):
-        self.mem.update_session_state("dut-a", goal="g")
+        self.mem.update_session_state("sut-a", goal="g")
         self.reopen()
         self.assertTrue(self.mem.available())
-        self.assertEqual(self.mem.get_session_state(dut_id="dut-a")["goal"], "g")
+        self.assertEqual(self.mem.get_session_state(sut_id="sut-a")["goal"], "g")
+
+
+class OldDutColumnTests(ManagerCase):
+    def test_v2_database_with_dut_id_is_renamed(self):
+        self.mem.update_session_state("sut-a", goal="g")
+        self.mem.close()
+        import sqlite3
+        db = sqlite3.connect(str(self.mem.db_path))   # turn it back into a 0.7.0 database
+        for table in ("observations", "session_state"):
+            db.execute(f"ALTER TABLE {table} RENAME COLUMN sut_id TO dut_id")
+        db.execute("UPDATE meta SET value='2' WHERE key='schema_version'")
+        db.commit()
+        db.close()
+        self.mem = MemoryManager(self.storage)
+        self.assertTrue(self.mem.available(), self.mem.unavailable_reason())
+        self.assertEqual(self.mem.get_session_state(sut_id="sut-a")["goal"], "g")
 
 
 class SessionCheckpointTests(ManagerCase):
     def test_create_then_restore_after_restart(self):
         cp = self.mem.update_session_state(
-            "dut-a", goal="Secure Boot 驗證", progress=["開 log 收集"],
+            "sut-a", goal="Secure Boot 驗證", progress=["開 log 收集"],
             next_step=["按 F2 進 Setup"], last_verified="看到 POST done 於 log offset 1200")
         self.assertEqual(cp["status"], "active")
         self.assertEqual(cp["state"]["progress"], ["開 log 收集"])
         self.reopen()
-        got = self.mem.get_session_state(dut_id="dut-a")
+        got = self.mem.get_session_state(sut_id="sut-a")
         self.assertEqual(got["task_id"], cp["task_id"])
         self.assertEqual(got["goal"], "Secure Boot 驗證")
         self.assertEqual(got["state"]["next"], ["按 F2 進 Setup"])
         self.assertIn("POST done", got["last_verified"])
 
     def test_partial_merge_keeps_other_fields(self):
-        cp = self.mem.update_session_state("dut-a", goal="g1", progress=["a"])
-        cp2 = self.mem.update_session_state("dut-a", task_id=cp["task_id"],
+        cp = self.mem.update_session_state("sut-a", goal="g1", progress=["a"])
+        cp2 = self.mem.update_session_state("sut-a", task_id=cp["task_id"],
                                             current={"screen": "Setup Main"})
         self.assertEqual(cp2["goal"], "g1")
         self.assertEqual(cp2["state"]["progress"], ["a"])
         self.assertEqual(cp2["state"]["current"], {"screen": "Setup Main"})
 
-    def test_same_dut_reuses_current_handle(self):
-        cp1 = self.mem.update_session_state("dut-a", goal="g")
-        cp2 = self.mem.update_session_state("dut-a", progress=["x"])
+    def test_same_sut_reuses_current_handle(self):
+        cp1 = self.mem.update_session_state("sut-a", goal="g")
+        cp2 = self.mem.update_session_state("sut-a", progress=["x"])
         self.assertEqual(cp1["task_id"], cp2["task_id"])
 
     def test_done_checkpoint_not_reused_as_current(self):
-        cp1 = self.mem.update_session_state("dut-a", goal="g")
-        self.mem.update_session_state("dut-a", status="done")
-        cp3 = self.mem.update_session_state("dut-a", goal="new task")
+        cp1 = self.mem.update_session_state("sut-a", goal="g")
+        self.mem.update_session_state("sut-a", status="done")
+        cp3 = self.mem.update_session_state("sut-a", goal="new task")
         self.assertNotEqual(cp3["task_id"], cp1["task_id"])
-        self.assertEqual(self.mem.get_session_state(dut_id="dut-a")["task_id"], cp3["task_id"])
+        self.assertEqual(self.mem.get_session_state(sut_id="sut-a")["task_id"], cp3["task_id"])
 
-    def test_task_id_cannot_cross_dut(self):
-        cp = self.mem.update_session_state("dut-a", goal="g")
+    def test_task_id_cannot_cross_sut(self):
+        cp = self.mem.update_session_state("sut-a", goal="g")
         with self.assertRaises(ToolError) as ctx:
-            self.mem.update_session_state("dut-b", task_id=cp["task_id"])
+            self.mem.update_session_state("sut-b", task_id=cp["task_id"])
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
 
     def test_status_enum_and_task_id_shape(self):
         with self.assertRaises(ToolError):
-            self.mem.update_session_state("dut-a", status="frozen")
+            self.mem.update_session_state("sut-a", status="frozen")
         with self.assertRaises(ToolError):
-            self.mem.update_session_state("dut-a", task_id="bad id/../x")
+            self.mem.update_session_state("sut-a", task_id="bad id/../x")
 
     def test_size_caps(self):
         with self.assertRaises(ToolError) as ctx:
-            self.mem.update_session_state("dut-a", progress=["x" * 2000] * 40)
+            self.mem.update_session_state("sut-a", progress=["x" * 2000] * 40)
         self.assertEqual(ctx.exception.code, "MEMORY_TOO_LARGE")
         with self.assertRaises(ToolError):
-            self.mem.update_session_state("dut-a", goal="y" * 3000)
+            self.mem.update_session_state("sut-a", goal="y" * 3000)
 
     def test_get_none_and_list_and_not_found(self):
-        self.assertEqual(self.mem.get_session_state(dut_id="dut-a")["state"], "none")
-        self.mem.update_session_state("dut-a", goal="g")
+        self.assertEqual(self.mem.get_session_state(sut_id="sut-a")["state"], "none")
+        self.mem.update_session_state("sut-a", goal="g")
         listing = self.mem.get_session_state()
         self.assertEqual(listing["state"], "list")
         self.assertEqual(len(listing["tasks"]), 1)
@@ -120,7 +136,7 @@ class SessionCheckpointTests(ManagerCase):
             self.mem.get_session_state(task_id="task-20200101-deadbeef")
         self.assertEqual(ctx.exception.code, "CHECKPOINT_NOT_FOUND")
 
-    def test_bad_dut_id_rejected(self):
+    def test_bad_sut_id_rejected(self):
         with self.assertRaises(ToolError):
             self.mem.update_session_state("CON", goal="g")
 
@@ -151,7 +167,7 @@ class ObservationTests(ManagerCase):
         obs = self.mem.save_observation(
             kind="session_note", summary="F2 熱鍵在 1.2.7 版會跳過 splash",
             verified="observed", evidence=[{"type": "manual", "note": "目視三次"}],
-            dut_id="dut-a", platform="DemoBoardA", bios_version="1.2.7")
+            sut_id="sut-a", platform="DemoBoardA", bios_version="1.2.7")
         self.assertEqual(obs["verified"], "observed")
         self.assertEqual(len(json.loads(obs["evidence"])), 1)
 
@@ -179,7 +195,7 @@ class EvidenceTests(ManagerCase):
 
 
 class ProcedureTests(ManagerCase):
-    GOOD_STEPS = [{"action": "重開 DUT", "expected": "log 出現 BIOS 版本行"},
+    GOOD_STEPS = [{"action": "重開 SUT", "expected": "log 出現 BIOS 版本行"},
                   {"action": "搜尋版本字串", "expected": "抓到 1.2.7"}]
 
     def test_requires_every_step_expected(self):
@@ -340,18 +356,18 @@ class InvalidateTests(ManagerCase):
 
 class DeviceAndUiMapTests(ManagerCase):
     def test_device_profile_missing_and_found(self):
-        self.assertFalse(self.mem.get_device_profile(dut_id="dut-a")["found"])
+        self.assertFalse(self.mem.get_device_profile(sut_id="sut-a")["found"])
         with self.assertRaises(ToolError):
             self.mem.get_device_profile()
         # simulate Mem-2 auto-registration
         from kvm_scope.core.storage import now_ms
         self.mem._insert("devices", {
-            "device_key": "vid:345f-pid:2130", "dut_id": "dut-a", "platform": "DemoBoardA",
+            "device_key": "vid:345f-pid:2130", "sut_id": "sut-a", "platform": "DemoBoardA",
             "bios_version": "1.2.7", "bios_source": "uart_log",
             "capabilities": json.dumps({"video": True}), "ports": json.dumps({"log": "COM10"}),
             "source": "auto", "verified": "observed", "notes": "UGREEN 卡",
             "created_utc_ms": now_ms(), "updated_utc_ms": now_ms()})
-        prof = self.mem.get_device_profile(dut_id="dut-a")
+        prof = self.mem.get_device_profile(sut_id="sut-a")
         self.assertTrue(prof["found"])
         self.assertEqual(prof["device_key"], "vid:345f-pid:2130")
         self.assertEqual(prof["capabilities"], {"video": True})
@@ -391,7 +407,7 @@ class DegradationTests(unittest.TestCase):
         self.assertFalse(mem.available())
         self.assertTrue(mem.unavailable_reason())
         with self.assertRaises(ToolError) as ctx:
-            mem.update_session_state("dut-a", goal="g")
+            mem.update_session_state("sut-a", goal="g")
         self.assertEqual(ctx.exception.code, "MEMORY_UNAVAILABLE")
         self.assertEqual(ctx.exception.http, 503)
         st = mem.status()
@@ -406,7 +422,7 @@ class DegradationTests(unittest.TestCase):
         self.assertFalse(svc.memory.available())
         self.assertEqual(svc.service_status()["session_active"], 0)
         with self.assertRaises(ToolError) as ctx:
-            svc.session_get(dut_id="dut-a")
+            svc.session_get(sut_id="sut-a")
         self.assertEqual(ctx.exception.code, "MEMORY_UNAVAILABLE")
 
     def test_runtime_db_error_maps_to_503_not_500(self):
@@ -458,7 +474,7 @@ class ReviewerGapTests(ManagerCase):
             self.mem.invalidate_memory(ev_id, "try")
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
         self.assertIn("子記錄", ctx.exception.message)
-        cp = self.mem.update_session_state("dut-a", goal="g")
+        cp = self.mem.update_session_state("sut-a", goal="g")
         with self.assertRaises(ToolError) as ctx:
             self.mem.invalidate_memory(cp["task_id"], "try")
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
@@ -466,7 +482,7 @@ class ReviewerGapTests(ManagerCase):
     def test_devices_hit_in_search_uses_device_key_as_id(self):
         from kvm_scope.core.storage import now_ms
         self.mem._insert("devices", {
-            "device_key": "vid:345f-pid:2130", "dut_id": "dut-a",
+            "device_key": "vid:345f-pid:2130", "sut_id": "sut-a",
             "platform": "DemoBoardA", "bios_version": None, "bios_source": "",
             "capabilities": "{}", "ports": "{}", "source": "auto",
             "verified": "verified", "notes": "UGREEN 擷取卡 notes 可搜到此行",
@@ -489,9 +505,9 @@ class ServiceWiringTests(ManagerCase):
         st = svc.service_status()
         self.assertTrue(st["memory_available"])
         self.assertEqual(st["session_active"], 0)
-        svc.session_update("dut-a", goal="g")
+        svc.session_update("sut-a", goal="g")
         self.assertEqual(svc.service_status()["session_active"], 1)
-        events = svc.events("dut-a")["events"]
+        events = svc.events("sut-a")["events"]
         self.assertIn("memory.session_update", [e["type"] for e in events])
 
 
@@ -534,11 +550,11 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["result"]["available"])
         status, body = self.request("POST", "/api/memory/session", {
-            "dut_id": "dut-a", "goal": "boot fail 分析", "progress": ["已收集 log"],
+            "sut_id": "sut-a", "goal": "boot fail 分析", "progress": ["已收集 log"],
             "next": ["比對上次成功 boot"], "last_verified": "找到 ERROR: PCIe link down"})
         self.assertEqual(status, 200)
         task_id = body["result"]["task_id"]
-        status, body = self.request("GET", "/api/memory/session?dut_id=dut-a")
+        status, body = self.request("GET", "/api/memory/session?sut_id=sut-a")
         self.assertEqual(body["result"]["task_id"], task_id)
         self.assertEqual(body["result"]["state"]["next"], ["比對上次成功 boot"])
         status, body = self.request("GET", "/api/memory/session")
@@ -546,10 +562,10 @@ class MemoryApiTests(unittest.TestCase):
 
     def test_session_validation(self):
         status, body = self.request("POST", "/api/memory/session",
-                                    {"dut_id": "dut-a", "progress": "not-a-list"})
+                                    {"sut_id": "sut-a", "progress": "not-a-list"})
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
-        status, body = self.request("POST", "/api/memory/session", {"goal": "no dut"})
+        status, body = self.request("POST", "/api/memory/session", {"goal": "no sut"})
         self.assertEqual(status, 400)
 
     def test_observation_routes(self):
@@ -575,11 +591,11 @@ class MemoryApiTests(unittest.TestCase):
         self.assertGreaterEqual(body["result"]["count"], 1)
 
     def test_brief_route_and_session_recent_events(self):
-        self.request("POST", "/api/memory/session", {"dut_id": "dut-b", "goal": "brief route"})
+        self.request("POST", "/api/memory/session", {"sut_id": "sut-b", "goal": "brief route"})
         status, body = self.request("GET", "/api/memory/brief")
         self.assertEqual(status, 200)
         self.assertIn("brief route", body["result"]["text"])
-        status, body = self.request("GET", "/api/memory/session?dut_id=dut-b")
+        status, body = self.request("GET", "/api/memory/session?sut_id=sut-b")
         self.assertEqual(status, 200)
         self.assertIn("recent_events", body["result"])
         self.assertFalse(body["result"]["stale"])
@@ -607,7 +623,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(body["result"]["procedures"], [])
 
     def test_device_and_uimap_routes_found_false(self):
-        status, body = self.request("GET", "/api/memory/device?dut_id=dut-z")
+        status, body = self.request("GET", "/api/memory/device?sut_id=sut-z")
         self.assertEqual(status, 200)
         self.assertFalse(body["result"]["found"])
         status, body = self.request("GET", "/api/memory/ui_map?platform=DemoBoard")

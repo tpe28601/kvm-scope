@@ -105,9 +105,9 @@ class ServiceCase(unittest.TestCase):
 
 class CaptureThroughService(ServiceCase):
     def test_log_capture_and_tail(self):
-        self.svc.register_dut("dut-a", "A", "log_only",
+        self.svc.register_sut("sut-a", "A", "log_only",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        meta = self.svc.start_capture("dut-a", "log")
+        meta = self.svc.start_capture("sut-a", "log")
         self.ports["COM10"].feed(b"hello boot\nsecond line\n")
         for _ in range(100):
             if self.svc.capture_status(meta["session_id"])["bytes_captured"] >= 22:
@@ -118,76 +118,76 @@ class CaptureThroughService(ServiceCase):
         self.svc.stop_capture(meta["session_id"])
 
     def test_console_send_denied_without_permission(self):
-        self.svc.register_dut("dut-a", "A", "separate_uart",
+        self.svc.register_sut("sut-a", "A", "separate_uart",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"},
                                "console": {"key": "vid:1a86-pid:7523-sn:C1"}})
-        self.svc.start_capture("dut-a", "log")
-        self.svc.start_capture("dut-a", "console")
+        self.svc.start_capture("sut-a", "log")
+        self.svc.start_capture("sut-a", "console")
         with self.assertRaises(ToolError) as ctx:
-            self.svc.console_send("dut-a", text="version\n")
+            self.svc.console_send("sut-a", text="version\n")
         self.assertEqual(ctx.exception.code, "PERMISSION_DENIED")  # default readonly
 
     def test_console_send_routes_to_console_wire(self):
-        self.svc.register_dut("dut-a", "A", "separate_uart",
+        self.svc.register_sut("sut-a", "A", "separate_uart",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"},
                                "console": {"key": "vid:1a86-pid:7523-sn:C1"}})
-        self.svc.start_capture("dut-a", "log")
-        con = self.svc.start_capture("dut-a", "console")
+        self.svc.start_capture("sut-a", "log")
+        con = self.svc.start_capture("sut-a", "console")
         self._wait_running(con["session_id"])
-        self.svc.set_permission("dut-a", "console_hid")
-        res = self.svc.console_send("dut-a", text="help", newline=True)
+        self.svc.set_permission("sut-a", "console_hid")
+        res = self.svc.console_send("sut-a", text="help", newline=True)
         self.assertEqual(res["bytes_sent"], 5)
         self.assertEqual(self.ports["COM11"].writes, [b"help\n"])   # console wire
         self.assertEqual(self.ports["COM10"].writes, [])            # log wire untouched
-        events = self.svc.events("dut-a")["events"]
+        events = self.svc.events("sut-a")["events"]
         self.assertTrue(any(e["type"] == "console.tx" for e in events))
 
     def test_console_send_requires_running_session(self):
-        self.svc.register_dut("dut-a", "A", "separate_uart",
+        self.svc.register_sut("sut-a", "A", "separate_uart",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"},
                                "console": {"key": "vid:1a86-pid:7523-sn:C1"}})
-        self.svc.set_permission("dut-a", "console_hid")
+        self.svc.set_permission("sut-a", "console_hid")
         with self.assertRaises(ToolError) as ctx:
-            self.svc.console_send("dut-a", text="x")
+            self.svc.console_send("sut-a", text="x")
         self.assertEqual(ctx.exception.code, "CONSOLE_NOT_CONNECTED")
 
     def test_console_send_on_kvm_only_points_at_hid(self):
         # No wire at all, so the error must not ask for a capture session.
-        self.svc.register_dut("dut-k", "K", "kvm_only", {})
-        self.svc.set_permission("dut-k", "console_hid")
+        self.svc.register_sut("sut-k", "K", "kvm_only", {})
+        self.svc.set_permission("sut-k", "console_hid")
         with self.assertRaises(ToolError) as ctx:
-            self.svc.console_send("dut-k", text="x")
+            self.svc.console_send("sut-k", text="x")
         self.assertEqual(ctx.exception.code, "TOPOLOGY_NO_CONSOLE")
         self.assertIn("hid_key", ctx.exception.message)
 
     def test_hid_injection_works_without_any_serial_port(self):
         # The reason kvm_only exists: picture plus keyboard/mouse, no log wire.
-        self.svc.register_dut("dut-k", "K", "kvm_only", {})
-        self.svc.set_permission("dut-k", "console_hid")
-        out = self.svc.kvm.key("dut-k", "F2")
+        self.svc.register_sut("sut-k", "K", "kvm_only", {})
+        self.svc.set_permission("sut-k", "console_hid")
+        out = self.svc.kvm.key("sut-k", "F2")
         self.assertEqual(out["keys"], ["F2"])
-        pos = self.svc.kvm.mouse("dut-k", x=1000, y=2000, action="click")
+        pos = self.svc.kvm.mouse("sut-k", x=1000, y=2000, action="click")
         self.assertEqual((pos["x"], pos["y"]), (1000, 2000))
-        events = self.svc.events("dut-k")["events"]
+        events = self.svc.events("sut-k")["events"]
         self.assertIn("hid.key", [e["type"] for e in events])
         self.assertIn("hid.mouse", [e["type"] for e in events])
 
     def test_shared_uart_console_shares_log_wire(self):
-        self.svc.register_dut("dut-a", "A", "shared_uart",
+        self.svc.register_sut("sut-a", "A", "shared_uart",
                               {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        log = self.svc.start_capture("dut-a", "log")
+        log = self.svc.start_capture("sut-a", "log")
         self._wait_running(log["session_id"])
-        self.svc.set_permission("dut-a", "console_hid")
-        target = self.svc.console_target("dut-a")
+        self.svc.set_permission("sut-a", "console_hid")
+        target = self.svc.console_target("sut-a")
         self.assertEqual(target["channel_kind"], "log")  # shared → log session owns wire
-        self.svc.console_send("dut-a", text="p")
+        self.svc.console_send("sut-a", text="p")
         self.assertEqual(self.ports["COM10"].writes, [b"p"])
 
 
 class WaitTaskTests(ServiceCase):
     def test_wait_finds_after_data_arrives(self):
-        self.svc.register_dut("dut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        meta = self.svc.start_capture("dut-a", "log")
+        self.svc.register_sut("sut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
+        meta = self.svc.start_capture("sut-a", "log")
         task = self.svc.wait_for(meta["session_id"], r"READY_TO_BOOT", timeout_ms=4000)
         time.sleep(0.1)
         self.ports["COM10"].feed(b"phase1\nREADY_TO_BOOT\n")
@@ -198,8 +198,8 @@ class WaitTaskTests(ServiceCase):
         self.svc.stop_capture(meta["session_id"])
 
     def test_wait_times_out(self):
-        self.svc.register_dut("dut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        meta = self.svc.start_capture("dut-a", "log")
+        self.svc.register_sut("sut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
+        meta = self.svc.start_capture("sut-a", "log")
         task = self.svc.wait_for(meta["session_id"], r"NEVER", timeout_ms=300)
         snap = self._wait_task(task["task_id"])
         self.assertEqual(snap["state"], "done")
@@ -208,8 +208,8 @@ class WaitTaskTests(ServiceCase):
         self.svc.stop_capture(meta["session_id"])
 
     def test_wait_cancel(self):
-        self.svc.register_dut("dut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        meta = self.svc.start_capture("dut-a", "log")
+        self.svc.register_sut("sut-a", "A", "log_only", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
+        meta = self.svc.start_capture("sut-a", "log")
         task = self.svc.wait_for(meta["session_id"], r"NEVER", timeout_ms=5000)
         self.svc.cancel_task(task["task_id"])
         snap = self._wait_task(task["task_id"])
@@ -225,12 +225,12 @@ class ServiceStatusTests(ServiceCase):
         self.assertEqual({p["device"] for p in ports}, {"COM10", "COM11"})
 
     def test_console_send_rejects_oversize(self):
-        self.svc.register_dut("dut-a", "A", "shared_uart", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
-        log = self.svc.start_capture("dut-a", "log")
+        self.svc.register_sut("sut-a", "A", "shared_uart", {"log": {"key": "vid:0403-pid:6001-sn:L1"}})
+        log = self.svc.start_capture("sut-a", "log")
         self._wait_running(log["session_id"])
-        self.svc.set_permission("dut-a", "console_hid")
+        self.svc.set_permission("sut-a", "console_hid")
         with self.assertRaises(ToolError) as ctx:
-            self.svc.console_send("dut-a", text="x" * 5000)
+            self.svc.console_send("sut-a", text="x" * 5000)
         self.assertEqual(ctx.exception.code, "INVALID_REQUEST")
 
 
@@ -278,7 +278,7 @@ class MemDiagAlertActionTests(ServiceCase):
         self.svc.memdiag._alert = {"reason": "commit grew", "active": False,
                                    "since_ms": 0, "kind": "growth"}
         try:
-            self.svc.start_capture("no-such-dut")
+            self.svc.start_capture("no-such-sut")
         except ToolError as exc:
             self.assertNotEqual(exc.code, "MEM_GUARD")
         try:

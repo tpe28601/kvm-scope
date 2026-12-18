@@ -1,6 +1,6 @@
 """Core Service 模組邊界（M1 起逐步實作）：
 
-- dut_manager   DUT 註冊／UART 拓撲（log_only / shared_uart / separate_uart / kvm_only）
+- sut_manager   SUT 註冊／UART 拓撲（log_only / shared_uart / separate_uart / kvm_only）
 - capture       收集執行緒、rotation、斷線 gap 標記、重連、完整性
 - storage       session 目錄、events.jsonl、設定與 listener.json
 - analysis      tail／搜尋／range／stats／compare／export

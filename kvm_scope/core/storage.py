@@ -6,7 +6,7 @@ default, override with BIOS_AUTOMATION_DATA for tests):
     sessions/<session_id>/meta.json     session metadata (atomic updates)
     sessions/<session_id>/raw-###.bin   received bytes, verbatim, rotated
     sessions/<session_id>/index.jsonl   per-chunk {t,f,p,n,c} + gap/resume marks
-    events/<dut_id>.jsonl               Event Timeline (one line per event)
+    events/<sut_id>.jsonl               Event Timeline (one line per event)
 
 Raw files are the source of truth; the index maps time <-> byte offsets and
 carries CRC-32 per chunk so a session can be verified after the fact.
@@ -25,7 +25,7 @@ import zlib
 from pathlib import Path
 
 from .errors import ToolError
-from .names import check_dut_id
+from .names import check_sut_id
 
 MAX_ROTATION = 64 * 1024 * 1024  # 64 MB per raw file (project default)
 _SESSION_RE = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
@@ -64,6 +64,13 @@ def _atomic_write(path: Path, payload: dict, lock: threading.Lock | None = None)
             write()
 
 
+
+def _old_sut_key(meta):
+    """Sessions recorded by 0.7.0 and older name the test machine dut_id."""
+    if isinstance(meta, dict) and "dut_id" in meta:
+        meta.setdefault("sut_id", meta.pop("dut_id"))
+    return meta
+
 class Storage:
     def __init__(self, root: str | Path | None = None):
         self.root = Path(root) if root else default_data_root()
@@ -74,10 +81,10 @@ class Storage:
         self._event_lock = threading.Lock()
         self._meta_lock = threading.Lock()
 
-    # ----- DUT / paths -----------------------------------------------------
+    # ----- SUT / paths -----------------------------------------------------
 
-    def _check_dut(self, dut_id: str):
-        check_dut_id(dut_id)
+    def _check_sut(self, sut_id: str):
+        check_sut_id(sut_id)
 
     def _session_dir(self, session_id: str) -> Path:
         if not isinstance(session_id, str) or not _SESSION_RE.fullmatch(session_id):
@@ -92,9 +99,9 @@ class Storage:
 
     # ----- sessions --------------------------------------------------------
 
-    def create_session(self, dut_id: str, kind: str, name: str, port_info: dict,
+    def create_session(self, sut_id: str, kind: str, name: str, port_info: dict,
                        rotation_bytes: int = MAX_ROTATION) -> dict:
-        self._check_dut(dut_id)
+        self._check_sut(sut_id)
         if kind not in ("log", "console"):
             raise ToolError("INVALID_REQUEST", f"session kind 必須是 log 或 console，收到 {kind!r}")
         session_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid.uuid4().hex[:6]
@@ -102,7 +109,7 @@ class Storage:
         session_dir.mkdir()
         meta = {
             "session_id": session_id,
-            "dut_id": dut_id,
+            "sut_id": sut_id,
             "kind": kind,
             "name": name or session_id,
             "port": port_info,
@@ -117,7 +124,7 @@ class Storage:
     def session_meta(self, session_id: str) -> dict:
         meta_path = self._session_dir(session_id) / "meta.json"
         try:
-            return json.loads(meta_path.read_text(encoding="utf-8"))
+            return _old_sut_key(json.loads(meta_path.read_text(encoding="utf-8")))
         except (OSError, ValueError) as exc:
             raise ToolError("SESSION_CORRUPT", f"無法讀取 {session_id} 的 meta.json：{exc}", 500)
 
@@ -131,7 +138,7 @@ class Storage:
             _atomic_write(self._session_dir(session_id) / "meta.json", meta)
         return meta
 
-    def list_sessions(self, dut_id: str | None = None) -> list[dict]:
+    def list_sessions(self, sut_id: str | None = None) -> list[dict]:
         rows = []
         for child in sorted(self.sessions_dir.iterdir()):
             if not (child / "meta.json").exists():
@@ -140,7 +147,8 @@ class Storage:
                 meta = json.loads((child / "meta.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 meta = {"session_id": child.name, "state": "corrupt"}
-            if dut_id is None or meta.get("dut_id") == dut_id:
+            _old_sut_key(meta)
+            if sut_id is None or meta.get("sut_id") == sut_id:
                 rows.append(meta)
         return rows
 
@@ -154,13 +162,13 @@ class Storage:
 
     _EVENTS_TRIM_BYTES = 8 * 1024 * 1024  # keep the timeline file bounded on long-running daemons
 
-    def append_event(self, dut_id: str, event_type: str, data: dict | None = None) -> dict:
-        self._check_dut(dut_id)
+    def append_event(self, sut_id: str, event_type: str, data: dict | None = None) -> dict:
+        self._check_sut(sut_id)
         event = {"t": now_ms(), "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "type": event_type, "data": data or {}}
         line = json.dumps(event, ensure_ascii=False)
         with self._event_lock:
-            path = self.events_dir / f"{dut_id}.jsonl"
+            path = self.events_dir / f"{sut_id}.jsonl"
             if path.exists() and path.stat().st_size > self._EVENTS_TRIM_BYTES:
                 self._trim_events(path)
             with open(path, "a", encoding="utf-8") as fh:
@@ -186,7 +194,7 @@ class Storage:
         except OSError:
             pass  # trimming is best-effort; appending must never fail because of it
 
-    def read_events(self, dut_id: str, after_index: int = 0, limit: int = 200,
+    def read_events(self, sut_id: str, after_index: int = 0, limit: int = 200,
                     tail: bool = False) -> dict:
         """Cursor is the absolute line number to start from (0-based).
 
@@ -196,8 +204,8 @@ class Storage:
         the real line count so incremental pollers reset instead of starving.
         tail=True returns the newest `limit` lines (overview "latest events").
         """
-        self._check_dut(dut_id)
-        path = self.events_dir / f"{dut_id}.jsonl"
+        self._check_sut(sut_id)
+        path = self.events_dir / f"{sut_id}.jsonl"
         events = []
         lines = []
         if path.exists():

@@ -1,7 +1,7 @@
 """The Core Service: the single object the Web API, MCP server and CLI share.
 
 Everything that touches hardware or persistent state lives here so all three
-entry points behave identically (same DUT registry, same sessions, same Event
+entry points behave identically (same SUT registry, same sessions, same Event
 Timeline, same permission enforcement). The daemon process (web.py) owns one
 Service instance; the MCP server is a thin HTTP client talking to it.
 
@@ -18,7 +18,7 @@ import uuid
 
 from . import analysis, mf, uart
 from .capture import CaptureManager
-from .dut import DutManager, has_console
+from .sut import SutManager, has_console
 from .memdiag import MemDiag
 from .memory import MemoryManager
 from .hidconfig import BACKENDS, HidConfig
@@ -117,7 +117,7 @@ class Service:
         self.storage = Storage(root)
         self.permissions = PermissionStore(self.storage.root)
         self.capture = CaptureManager(self.storage)
-        self.duts = DutManager(self.storage, self.capture, self.permissions)
+        self.suts = SutManager(self.storage, self.capture, self.permissions)
         self.video = VideoManager()
         self.audio = AudioMonitor()
         self.recorder = Recorder(self.video.wait_frame, self.storage.root)
@@ -173,7 +173,7 @@ class Service:
             return {}
 
     def _memdiag_event(self, name, data):
-        # Same pseudo-DUT audit channel as memory import/export events.
+        # Same pseudo-SUT audit channel as memory import/export events.
         self.storage.append_event("mcp", name, data)
 
     def _memdiag_alert_action(self, alert):
@@ -207,7 +207,7 @@ class Service:
     def service_status(self):
         return {"state": "ok", "pid": __import__("os").getpid(),
                 "uptime_sec": round(time.monotonic() - self._started, 1),
-                "duts": len(self.duts.list()),
+                "suts": len(self.suts.list()),
                 "active_captures": len([r for r in self.capture.list_active()
                                         if r["state"] in ("running", "reconnecting", "starting")]),
                 "video_opened": self.video.status()["state"] != "closed",
@@ -227,45 +227,45 @@ class Service:
                 return row
         raise ToolError("PORT_NOT_FOUND", f"找不到序列埠（device={device}, key={key}）。", 404)
 
-    # ----- DUT -----
-    def register_dut(self, *args, **kw):
-        meta = self.duts.register(*args, **kw)
-        return self.duts.get(meta["dut_id"])
+    # ----- SUT -----
+    def register_sut(self, *args, **kw):
+        meta = self.suts.register(*args, **kw)
+        return self.suts.get(meta["sut_id"])
 
-    def update_dut(self, dut_id, **changes):
-        self.duts.update(dut_id, **changes)
-        return self.duts.get(dut_id)
+    def update_sut(self, sut_id, **changes):
+        self.suts.update(sut_id, **changes)
+        return self.suts.get(sut_id)
 
-    def remove_dut(self, dut_id):
-        return self.duts.remove(dut_id)
+    def remove_sut(self, sut_id):
+        return self.suts.remove(sut_id)
 
-    def wake_dut(self, dut_id):
-        mac = self.duts.get(dut_id, live=False).get("mac")
-        self.permissions.require(dut_id, "console_hid")
+    def wake_sut(self, sut_id):
+        mac = self.suts.get(sut_id, live=False).get("mac")
+        self.permissions.require(sut_id, "console_hid")
         if not mac:
             raise ToolError("WAKE_NO_MAC", "這台測試機還沒填網卡 MAC：到 設定 › 測試機 › 編輯 填寫。", 409)
         sent = wol.send(mac)
-        self.storage.append_event(dut_id, "dut.wake", {"networks": len(sent)})
+        self.storage.append_event(sut_id, "sut.wake", {"networks": len(sent)})
         return {"sent_from": sent}
 
-    def get_dut(self, dut_id):
-        return self.duts.get(dut_id)
+    def get_sut(self, sut_id):
+        return self.suts.get(sut_id)
 
-    def list_duts(self):
-        return self.duts.list()
+    def list_suts(self):
+        return self.suts.list()
 
     # ----- capture -----
-    def start_capture(self, dut_id, kind="log", name="", options=None):
+    def start_capture(self, sut_id, kind="log", name="", options=None):
         # Not memdiag-guarded (2026-12-12): UART is this tool's core job and its
         # memory use is bounded; the known commit leak is the video pipeline,
         # and leaked commit never comes back, so a guard here would block UART
         # until a daemon restart.
         with self.memdiag.op("start_capture", kind=kind):
             if kind == "console":
-                factory, port_info = self.duts.open_console(dut_id)
+                factory, port_info = self.suts.open_console(sut_id)
             else:
-                factory, port_info = self.duts.open_log(dut_id)
-            return self.capture.start(dut_id, kind, name, factory, port_info, options or {})
+                factory, port_info = self.suts.open_log(sut_id)
+            return self.capture.start(sut_id, kind, name, factory, port_info, options or {})
 
     def stop_capture(self, session_id):
         return self.capture.stop(session_id)
@@ -276,8 +276,8 @@ class Service:
     def active_captures(self):
         return self.capture.list_active()
 
-    def list_sessions(self, dut_id=None):
-        return self.storage.list_sessions(dut_id)
+    def list_sessions(self, sut_id=None):
+        return self.storage.list_sessions(sut_id)
 
     # ----- HID config (K2): the local settings page for hid.json -----
     def hid_config_get(self):
@@ -435,19 +435,19 @@ class Service:
     CHECKPOINT_STALE_MS = 10 * 60 * 1000
     CHECKPOINT_RECENT_EVENTS = 10
 
-    def session_get(self, dut_id=None, task_id=None, project_id=None):
-        result = self.memory.get_session_state(dut_id=dut_id, task_id=task_id,
+    def session_get(self, sut_id=None, task_id=None, project_id=None):
+        result = self.memory.get_session_state(sut_id=sut_id, task_id=task_id,
                                                project_id=project_id)
-        # A single checkpoint gets the DUT's newest timeline events attached, so
+        # A single checkpoint gets the SUT's newest timeline events attached, so
         # an agent resuming after compaction sees what happened after the last
         # checkpoint write. Read-only: the checkpoint itself is never rewritten.
-        if isinstance(result, dict) and result.get("task_id") and result.get("dut_id"):
+        if isinstance(result, dict) and result.get("task_id") and result.get("sut_id"):
             self._attach_recent_events(result)
         return result
 
     def _attach_recent_events(self, checkpoint):
         try:
-            raw = self.storage.read_events(checkpoint["dut_id"], tail=True, limit=60)["events"]
+            raw = self.storage.read_events(checkpoint["sut_id"], tail=True, limit=60)["events"]
         except (ToolError, OSError, ValueError):
             return
         events = [e for e in raw if e.get("type") not in self._CHECKPOINT_EVENT_SKIP]
@@ -467,7 +467,7 @@ class Service:
         checkpoint["stale"] = stale
         if stale:
             checkpoint["stale_hint"] = (
-                "這個 checkpoint 比 DUT 最新事件舊了 %d 分鐘以上：先看 recent_events 與目前畫面／log"
+                "這個 checkpoint 比 SUT 最新事件舊了 %d 分鐘以上：先看 recent_events 與目前畫面／log"
                 " 確認實際狀態，再用 update_session_state 更新。" % (self.CHECKPOINT_STALE_MS // 60000))
 
     def memory_brief(self, project_id=None):
@@ -484,7 +484,7 @@ class Service:
         if tasks:
             lines.append("進行中的工作（共 %d，最新 %d 筆）：" % (brief.get("tasks_total", len(tasks)), len(tasks)))
             for t in tasks:
-                line = "- [%s] %s @ %s：%s" % (t["status"], t["task_id"], t["dut_id"], t["goal"] or "（未填目標）")
+                line = "- [%s] %s @ %s：%s" % (t["status"], t["task_id"], t["sut_id"], t["goal"] or "（未填目標）")
                 if t.get("next"):
                     line += "；下一步：" + "／".join(t["next"])
                 lines.append(line)
@@ -495,18 +495,18 @@ class Service:
             lines.append("已驗證的 procedure（共 %d，最新 %d 筆）：%s" % (
                 brief.get("procedures_total", len(procs)), len(procs),
                 "、".join(p["name"] for p in procs)))
-        lines.append("開始任務前：先 get_session_state（有 dut_id 就帶上）接續進度，"
-                     "再用 search_memory 找相關經驗；重用 procedure 前先確認目前 DUT 與畫面。")
+        lines.append("開始任務前：先 get_session_state（有 sut_id 就帶上）接續進度，"
+                     "再用 search_memory 找相關經驗；重用 procedure 前先確認目前 SUT 與畫面。")
         return "\n".join(lines)
 
-    def session_update(self, dut_id, task_id=None, goal=None, status=None,
+    def session_update(self, sut_id, task_id=None, goal=None, status=None,
                        progress=None, current=None, next_step=None, last_verified=None,
                        project_id=None):
         result = self.memory.update_session_state(
-            dut_id, task_id=task_id, goal=goal, status=status, progress=progress,
+            sut_id, task_id=task_id, goal=goal, status=status, progress=progress,
             current=current, next_step=next_step, last_verified=last_verified,
             project_id=project_id)
-        self.storage.append_event(dut_id, "memory.session_update",
+        self.storage.append_event(sut_id, "memory.session_update",
                                   {"task_id": result["task_id"], "status": result["status"]})
         return result
 
@@ -570,20 +570,20 @@ class Service:
         return out
 
     # ----- console TX (permission enforced here) -----
-    def console_send(self, dut_id, text=None, data=None, newline=False):
+    def console_send(self, sut_id, text=None, data=None, newline=False):
         # 1) permission gate — AI has no tool to raise this; local operator only.
-        self.permissions.require(dut_id, "console_hid")
-        meta = self.duts.get(dut_id, live=False)
+        self.permissions.require(sut_id, "console_hid")
+        meta = self.suts.get(sut_id, live=False)
         topology = meta["topology"]
         if not has_console(topology):
             raise ToolError("TOPOLOGY_NO_CONSOLE",
-                            f"{dut_id} 是 {topology} 拓撲，沒有 console 線；請用 hid_key／hid_mouse 操作。", 409)
+                            f"{sut_id} 是 {topology} 拓撲，沒有 console 線；請用 hid_key／hid_mouse 操作。", 409)
         # 2) resolve which running session owns the console wire
         kind = "console" if topology == "separate_uart" else "log"
-        active = self.capture.find_active(dut_id, kind)
+        active = self.capture.find_active(sut_id, kind)
         if active is None:
             raise ToolError("CONSOLE_NOT_CONNECTED",
-                            f"{dut_id} 尚未開始 {kind} 收集，無法送字節；請先 start_log_capture。", 409)
+                            f"{sut_id} 尚未開始 {kind} 收集，無法送字節；請先 start_log_capture。", 409)
         # 3) build bytes
         if data is not None and text is None:
             payload = bytes.fromhex(data) if isinstance(data, str) else bytes(data)
@@ -596,22 +596,22 @@ class Service:
         if len(payload) > 4096:
             raise ToolError("INVALID_REQUEST", "單次 console 送出上限 4096 bytes。")
         written = self.capture.write_to_session(active["session_id"], payload)
-        self.storage.append_event(dut_id, "console.tx",
+        self.storage.append_event(sut_id, "console.tx",
                                   {"session_id": active["session_id"], "bytes": written,
                                    "preview": payload[:120].decode("utf-8", "replace")})
         return {"session_id": active["session_id"], "bytes_sent": written}
 
-    def console_target(self, dut_id):
-        """Which running session a console read/TX maps to for this DUT."""
-        meta = self.duts.get(dut_id, live=False)
+    def console_target(self, sut_id):
+        """Which running session a console read/TX maps to for this SUT."""
+        meta = self.suts.get(sut_id, live=False)
         if meta["topology"] == "log_only":
-            raise ToolError("TOPOLOGY_NO_CONSOLE", f"{dut_id} 沒有 console 通道。", 409)
+            raise ToolError("TOPOLOGY_NO_CONSOLE", f"{sut_id} 沒有 console 通道。", 409)
         kind = "console" if meta["topology"] == "separate_uart" else "log"
-        active = self.capture.find_active(dut_id, kind)
+        active = self.capture.find_active(sut_id, kind)
         return {"topology": meta["topology"], "channel_kind": kind,
                 "session_id": active["session_id"] if active else None,
                 "connected": active is not None,
-                "permission": self.permissions.level(dut_id)}
+                "permission": self.permissions.level(sut_id)}
 
     # ----- async wait tasks -----
     def wait_for(self, session_id, pattern, timeout_ms=30000, from_cursor=0,
@@ -646,12 +646,12 @@ class Service:
         return self.tasks.list()
 
     # ----- event timeline -----
-    def events(self, dut_id, after_index=0, limit=200, tail=False):
-        return self.storage.read_events(dut_id, after_index, limit, tail=tail)
+    def events(self, sut_id, after_index=0, limit=200, tail=False):
+        return self.storage.read_events(sut_id, after_index, limit, tail=tail)
 
     # ----- permission (local operator path only; NOT exposed as an MCP tool) -----
-    def set_permission(self, dut_id, level):
-        self.duts.get(dut_id, live=False)  # ensure exists
-        level = self.permissions.set_level(dut_id, level)
-        self.storage.append_event(dut_id, "permission.changed", {"level": level})
-        return {"dut_id": dut_id, "permission": level}
+    def set_permission(self, sut_id, level):
+        self.suts.get(sut_id, live=False)  # ensure exists
+        level = self.permissions.set_level(sut_id, level)
+        self.storage.append_event(sut_id, "permission.changed", {"level": level})
+        return {"sut_id": sut_id, "permission": level}

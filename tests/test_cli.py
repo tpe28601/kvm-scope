@@ -106,10 +106,10 @@ class CliTests(unittest.TestCase):
         self.assertEqual(doc["result"]["service"]["state"], "ok")
 
     def test_key_value_arguments_and_audit(self):
-        code, out, _ = run_cli(self.root, "--json", "register_dut", "dut_id=cli-a",
+        code, out, _ = run_cli(self.root, "--json", "register_sut", "sut_id=cli-a",
                                "topology=log_only", 'ports={"log": {"device_hint": "COM99"}}')
         self.assertEqual(code, 0, out)
-        code, out, _ = run_cli(self.root, "--json", "get_events", "dut_id=cli-a")
+        code, out, _ = run_cli(self.root, "--json", "get_events", "sut_id=cli-a")
         self.assertEqual(code, 0, out)
         self.assertIn("cli.tool_call", out)
 
@@ -117,9 +117,9 @@ class CliTests(unittest.TestCase):
         code, out, _ = run_cli(self.root, "--json", "no_such_tool")
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(out)["error"]["code"], "UNKNOWN_TOOL")
-        code, out, _ = run_cli(self.root, "--json", "get_dut", "nope")
+        code, out, _ = run_cli(self.root, "--json", "get_sut", "nope")
         self.assertEqual(code, 3)
-        code, out, _ = run_cli(self.root, "--json", "get_dut", "dut_id=a", "extra=1")
+        code, out, _ = run_cli(self.root, "--json", "get_sut", "sut_id=a", "extra=1")
         self.assertEqual(code, 3)
         code, _, err = run_cli(self.root, "tail_log")
         self.assertEqual(code, 3)

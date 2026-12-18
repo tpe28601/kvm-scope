@@ -18,7 +18,7 @@ checks. Calls are recorded in the Event Timeline as cli.tool_call.
 
 Values are read as JSON when they parse (5000, true, {"a": 1}) and as text
 otherwise; use --args for exact JSON. --json prints the Dev-Toolbox result
-envelope. Like MCP, there is no command that grants DUT permissions or stops
+envelope. Like MCP, there is no command that grants SUT permissions or stops
 the service: those stay in the local Web UI. Project switching is also Web
 UI-only; export/import move memory packages between machines (plan §12.10).
 """

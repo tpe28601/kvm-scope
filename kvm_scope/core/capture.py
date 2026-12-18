@@ -92,13 +92,13 @@ class _RawWriter:
 
 
 class _Run(threading.Thread):
-    def __init__(self, manager: "CaptureManager", session_id: str, dut_id: str,
+    def __init__(self, manager: "CaptureManager", session_id: str, sut_id: str,
                  port_factory, options: dict):
         super().__init__(daemon=True, name=f"capture-{session_id}")
         self._manager = manager
         self.storage: Storage = manager.storage
         self.session_id = session_id
-        self.dut_id = dut_id
+        self.sut_id = sut_id
         self._port_factory = port_factory
         self._stop_event = threading.Event()  # NOT self._stop: shadows Thread._stop()
         self._read_chunk = options.get("read_chunk", 4096)
@@ -123,7 +123,7 @@ class _Run(threading.Thread):
     # ----- status ----
     def snapshot(self) -> dict:
         with self._lock:
-            return {"session_id": self.session_id, "dut_id": self.dut_id, "state": self._state,
+            return {"session_id": self.session_id, "sut_id": self.sut_id, "state": self._state,
                     "error_code": self._error_code, "error_message": self._error_message,
                     "bytes_captured": self._bytes, "chunks": self._chunks, "gaps": self._gaps,
                     "reconnects": self._reconnects, "last_data_utc_ms": self._last_data_ms,
@@ -170,7 +170,7 @@ class _Run(threading.Thread):
                         break  # stopped while opening: never overwrite "stopping"
                     if self._reconnects or self._gaps:
                         self._writer.mark({"resume": True, "t": now_ms()})
-                    self.storage.append_event(self.dut_id, "capture.port_open",
+                    self.storage.append_event(self.sut_id, "capture.port_open",
                                               {"session_id": self.session_id})
                     with self._lock:
                         self._port = port
@@ -240,7 +240,7 @@ class _Run(threading.Thread):
                 if final == "error":
                     self.storage.set_session_state(self.session_id, "error",
                                                    {"error": self._error_code})
-                    self.storage.append_event(self.dut_id, "capture.error",
+                    self.storage.append_event(self.sut_id, "capture.error",
                                               {"session_id": self.session_id, "code": self._error_code,
                                                "message": self._error_message})
                 elif final in ("stopping", "stopped") or self._stop_event.is_set():
@@ -248,7 +248,7 @@ class _Run(threading.Thread):
                     # without this the session meta would stay "active" forever.
                     self._set(state="stopped")
                     self.storage.set_session_state(self.session_id, "stopped")
-                    self.storage.append_event(self.dut_id, "capture.stopped",
+                    self.storage.append_event(self.sut_id, "capture.stopped",
                                               {"session_id": self.session_id, "bytes": self._bytes})
             except Exception:
                 pass
@@ -259,7 +259,7 @@ class _Run(threading.Thread):
         if self.snapshot()["state"] != "stopping":  # a stop request outranks reconnect display
             self._set(state="reconnecting", error_code=code, error_message=message)
         if attempt == 0:
-            self.storage.append_event(self.dut_id, "capture.reconnect_wait",
+            self.storage.append_event(self.sut_id, "capture.reconnect_wait",
                                       {"session_id": self.session_id, "code": code})
         if self._max_reconnects is not None and self._reconnects >= self._max_reconnects:
             self._set(state="error", error_code="RECONNECT_GAVE_UP",
@@ -278,7 +278,7 @@ class _Run(threading.Thread):
             self._writer.mark({"gap": True, "t": now_ms(), "why": reason[:200]})
         except OSError:
             pass
-        self.storage.append_event(self.dut_id, "capture.gap",
+        self.storage.append_event(self.sut_id, "capture.gap",
                                   {"session_id": self.session_id, "reason": reason[:200]})
 
     def _fail(self, code, message):
@@ -321,7 +321,7 @@ class CaptureManager:
         self._runs: dict[str, _Run] = {}
         self._lock = threading.Lock()
 
-    def start(self, dut_id: str, kind: str, name: str, port_factory, port_info: dict,
+    def start(self, sut_id: str, kind: str, name: str, port_factory, port_info: dict,
               options: dict | None = None) -> dict:
         options = dict(options or {})
         rotation = validate_rotation(options.get("rotation_bytes", 64 * 1024 * 1024))
@@ -331,20 +331,20 @@ class CaptureManager:
             for run in self._runs.values():
                 if run.snapshot()["state"] in ("stopped", "error"):
                     continue
-                if run.dut_id == dut_id and self._kind_of(run.session_id) == kind:
+                if run.sut_id == sut_id and self._kind_of(run.session_id) == kind:
                     raise ToolError("CAPTURE_ACTIVE",
-                                    f"{dut_id} 已有進行中的 {kind} 收集（{run.session_id}），先停止它。", 409)
+                                    f"{sut_id} 已有進行中的 {kind} 收集（{run.session_id}），先停止它。", 409)
                 # Different kinds must not open the same physical wire (shared_uart).
                 if new_device and self._run_device(run) == new_device:
                     raise ToolError("PORT_BUSY",
-                                    f"{new_device} 已被 {dut_id} 的 {self._kind_of(run.session_id)} 收集占用；"
+                                    f"{new_device} 已被 {sut_id} 的 {self._kind_of(run.session_id)} 收集占用；"
                                     "同一實體埠不能同時開兩個 session。", 409)
-            meta = self.storage.create_session(dut_id, kind, name, port_info, rotation)
-            run = _Run(self, meta["session_id"], dut_id, port_factory, options)
+            meta = self.storage.create_session(sut_id, kind, name, port_info, rotation)
+            run = _Run(self, meta["session_id"], sut_id, port_factory, options)
             self._runs[meta["session_id"]] = run
             self._prune_finished_locked()
             run.start()
-        self.storage.append_event(dut_id, "capture.started",
+        self.storage.append_event(sut_id, "capture.started",
                                   {"session_id": meta["session_id"], "kind": kind,
                                    "port": port_info.get("device")})
         return meta
@@ -401,12 +401,12 @@ class CaptureManager:
             runs = list(self._runs.values())
         return [run.snapshot() for run in runs]
 
-    def find_active(self, dut_id: str, kind: str) -> dict | None:
-        """The running capture session snapshot for a DUT's given channel kind, if any."""
+    def find_active(self, sut_id: str, kind: str) -> dict | None:
+        """The running capture session snapshot for a SUT's given channel kind, if any."""
         with self._lock:
             runs = list(self._runs.values())
         for run in runs:
-            if run.dut_id != dut_id:
+            if run.sut_id != sut_id:
                 continue
             snap = run.snapshot()
             if snap["state"] in ("stopped", "error"):
@@ -442,7 +442,7 @@ class CaptureManager:
             if meta.get("state") == "active":
                 self.storage.set_session_state(meta["session_id"], "interrupted",
                                                {"error": "DAEMON_RESTART"})
-                self.storage.append_event(meta["dut_id"], "capture.interrupted",
+                self.storage.append_event(meta["sut_id"], "capture.interrupted",
                                           {"session_id": meta["session_id"],
                                            "reason": "Core Service 曾異常終止，session 標記為 interrupted"})
                 recovered.append(meta["session_id"])

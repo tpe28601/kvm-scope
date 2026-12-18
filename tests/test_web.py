@@ -80,25 +80,35 @@ class WebCase(unittest.TestCase):
         return resp.status, parsed
 
     # ----- helpers -----
-    def register_dut(self, dut_id="dut-a", topology="log_only", extra_headers=None):
-        return self.request("POST", "/api/duts", {
-            "dut_id": dut_id, "name": "A", "topology": topology,
+    def register_sut(self, sut_id="sut-a", topology="log_only", extra_headers=None):
+        return self.request("POST", "/api/suts", {
+            "sut_id": sut_id, "name": "A", "topology": topology,
             "ports": {"log": {"device_hint": "COM-NOPE"}}}, headers=extra_headers)
 
 
 class WakeTests(WebCase):
     def test_wake_needs_permission_and_a_mac(self):
-        self.register_dut()
-        self.assertEqual(self.request("POST", "/api/duts/dut-a/wake", {})[0], 403)
-        self.request("POST", "/api/permission", {"dut_id": "dut-a", "level": "console_hid"})
-        status, body = self.request("POST", "/api/duts/dut-a/wake", {})
+        self.register_sut()
+        self.assertEqual(self.request("POST", "/api/suts/sut-a/wake", {})[0], 403)
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        status, body = self.request("POST", "/api/suts/sut-a/wake", {})
         self.assertEqual((status, body["error"]["code"]), (409, "WAKE_NO_MAC"))
-        self.assertEqual(self.request("POST", "/api/duts/dut-a/update", {"mac": "12"})[0], 400)
-        status, body = self.request("POST", "/api/duts/dut-a/update", {"mac": "00-11-22-33-44-55"})
+        self.assertEqual(self.request("POST", "/api/suts/sut-a/update", {"mac": "12"})[0], 400)
+        status, body = self.request("POST", "/api/suts/sut-a/update", {"mac": "00-11-22-33-44-55"})
         self.assertEqual(body["result"]["mac"], "00:11:22:33:44:55")
 
 
 class HealthAndStaticTests(WebCase):
+    def test_old_dut_path_and_parameter(self):
+        status, body = self.request("POST", "/api/duts", body={
+            "dut_id": "old-a", "name": "A", "topology": "kvm_only", "ports": {}})[:2]
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["result"]["sut_id"], "old-a")
+        status, body = self.request("GET", "/api/duts")[:2]
+        self.assertEqual([m["sut_id"] for m in body["result"]], ["old-a"])
+        status, body = self.request("GET", "/api/events?dut_id=old-a")[:2]
+        self.assertEqual(status, 200, body)
+
     def test_health(self):
         status, body = self.request("GET", "/api/health", headers={})
         self.assertEqual(status, 200)
@@ -137,17 +147,17 @@ class HealthAndStaticTests(WebCase):
             self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
 
     def test_audit_type_and_size_guards(self):
-        status, body = self.request("POST", "/api/audit", {"dut_id": "dut-a", "type": "evil.type"})
+        status, body = self.request("POST", "/api/audit", {"sut_id": "sut-a", "type": "evil.type"})
         self.assertEqual(status, 400)
         status, body = self.request("POST", "/api/audit", {"type": "mcp.tool_call",
                                                            "data": {"x": "y" * 5000}})
         self.assertEqual(status, 400)
-        status, body = self.request("POST", "/api/audit", {"dut_id": "dut-a", "type": "mcp.tool_call",
+        status, body = self.request("POST", "/api/audit", {"sut_id": "sut-a", "type": "mcp.tool_call",
                                                            "data": {"tool": "ok"}})
         self.assertEqual(status, 200)
-        events = self.service.storage.read_events("dut-a", 0, 10)["events"]
+        events = self.service.storage.read_events("sut-a", 0, 10)["events"]
         self.assertTrue(any(e["type"] == "mcp.tool_call" for e in events))
-        # No dut_id (or an invalid one) audits to the pseudo-DUT "mcp".
+        # No sut_id (or an invalid one) audits to the pseudo-SUT "mcp".
         status, body = self.request("POST", "/api/audit", {"type": "mcp.tool_call",
                                                            "data": {"tool": "list_ports"}})
         self.assertEqual(status, 200)
@@ -161,27 +171,27 @@ class HealthAndStaticTests(WebCase):
             self.assertEqual(status, 404, sneaky)
             self.assertEqual(body["error"]["code"], "ROUTE_NOT_FOUND")
 
-    def test_update_dut_type_checks_and_mcp_reserved(self):
+    def test_update_sut_type_checks_and_mcp_reserved(self):
         # Reviewer round 2: update passed untyped ports/topology straight into
-        # dut.py (TypeError -> HTTP 500); "mcp" must stay reserved for the
+        # sut.py (TypeError -> HTTP 500); "mcp" must stay reserved for the
         # global audit timeline.
-        status, body = self.request("POST", "/api/duts", {
-            "dut_id": "dut-upd", "topology": "log_only",
+        status, body = self.request("POST", "/api/suts", {
+            "sut_id": "sut-upd", "topology": "log_only",
             "ports": {"log": {"device_hint": "COM-X"}}})
         self.assertEqual(status, 201)
         for bad in ({"ports": 5}, {"topology": 7}, {"topology": ["log_only"]}):
-            status, body = self.request("POST", "/api/duts/dut-upd/update", bad)
+            status, body = self.request("POST", "/api/suts/sut-upd/update", bad)
             self.assertEqual(status, 400, bad)
             self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
-        status, body = self.request("POST", "/api/duts", {
-            "dut_id": "mcp", "topology": "log_only", "ports": {}})
+        status, body = self.request("POST", "/api/suts", {
+            "sut_id": "mcp", "topology": "log_only", "ports": {}})
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "INVALID_REQUEST")
 
     def test_events_tail_via_api(self):
         for i in range(3):
-            self.service.storage.append_event("dut-tail", "ui.ping", {"i": i})
-        status, body = self.request("GET", "/api/events?dut_id=dut-tail&limit=2&tail=1",
+            self.service.storage.append_event("sut-tail", "ui.ping", {"i": i})
+        status, body = self.request("GET", "/api/events?sut_id=sut-tail&limit=2&tail=1",
                                     headers={})
         self.assertEqual(status, 200)
         self.assertEqual([e["data"]["i"] for e in body["result"]["events"]], [1, 2])
@@ -203,18 +213,18 @@ class HealthAndStaticTests(WebCase):
 
 class SecurityMiddlewareTests(WebCase):
     def test_post_requires_toolbox_header(self):
-        status, body = self.register_dut(extra_headers={"Content-Type": "application/json"})
+        status, body = self.register_sut(extra_headers={"Content-Type": "application/json"})
         self.assertEqual(status, 403)
         self.assertEqual(body["error"]["code"], "MISSING_TOOLBOX_HEADER")
 
     def test_post_rejects_bad_content_type(self):
         status, body = self.request(
-            "POST", "/api/duts", {"dut_id": "dut-a"},
+            "POST", "/api/suts", {"sut_id": "sut-a"},
             headers={"X-Toolbox-Request": "1", "Content-Type": "text/plain"})
         self.assertEqual(status, 415)
 
     def test_post_rejects_foreign_origin(self):
-        status, body = self.register_dut(
+        status, body = self.register_sut(
             extra_headers={"X-Toolbox-Request": "1", "Content-Type": "application/json",
                            "Origin": "http://evil.example"})
         self.assertEqual(status, 403)
@@ -226,62 +236,62 @@ class SecurityMiddlewareTests(WebCase):
         self.assertEqual(body["error"]["code"], "FORBIDDEN_HOST")
 
     def test_rejects_oversized_body(self):
-        status, body = self.request("POST", "/api/duts", "x" * (web.MAX_BODY + 10))
+        status, body = self.request("POST", "/api/suts", "x" * (web.MAX_BODY + 10))
         self.assertEqual(status, 413)
 
     def test_rejects_nan_in_json(self):
-        status, body = self.request("POST", "/api/duts", '{"dut_id": NaN}')
+        status, body = self.request("POST", "/api/suts", '{"sut_id": NaN}')
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "BAD_JSON")
 
 
 class ApiFlowTests(WebCase):
     def test_register_and_list(self):
-        status, body = self.register_dut()
+        status, body = self.register_sut()
         self.assertEqual(status, 201, body)
-        self.assertEqual(body["result"]["dut_id"], "dut-a")
-        status, body = self.request("GET", "/api/duts", headers={})
+        self.assertEqual(body["result"]["sut_id"], "sut-a")
+        status, body = self.request("GET", "/api/suts", headers={})
         self.assertEqual(len(body["result"]), 1)
         # PermissionStore is the single truth after register.
-        self.assertEqual(self.service.permissions.level("dut-a"), "readonly")
+        self.assertEqual(self.service.permissions.level("sut-a"), "readonly")
 
     def test_register_duplicate_and_bad_id(self):
-        self.register_dut()
-        status, body = self.register_dut()
+        self.register_sut()
+        status, body = self.register_sut()
         self.assertEqual(status, 409)
-        self.assertEqual(body["error"]["code"], "DUT_EXISTS")
-        status, body = self.register_dut(dut_id="CON")
+        self.assertEqual(body["error"]["code"], "SUT_EXISTS")
+        status, body = self.register_sut(sut_id="CON")
         self.assertEqual(status, 400)
-        self.assertEqual(body["error"]["code"], "DUT_ID_INVALID")
+        self.assertEqual(body["error"]["code"], "SUT_ID_INVALID")
 
     def test_start_capture_missing_port_maps_404(self):
-        self.register_dut()
-        status, body = self.request("POST", "/api/captures/start", {"dut_id": "dut-a"})
+        self.register_sut()
+        status, body = self.request("POST", "/api/captures/start", {"sut_id": "sut-a"})
         self.assertEqual(status, 404)
         self.assertEqual(body["error"]["code"], "PORT_NOT_FOUND")
 
     def test_permission_grant_then_console_routes(self):
-        self.register_dut(topology="shared_uart")
+        self.register_sut(topology="shared_uart")
         status, body = self.request("POST", "/api/console/send",
-                                    {"dut_id": "dut-a", "text": "ver"})
+                                    {"sut_id": "sut-a", "text": "ver"})
         self.assertEqual(status, 403)  # readonly
         self.assertEqual(body["error"]["code"], "PERMISSION_DENIED")
         status, body = self.request("POST", "/api/permission",
-                                    {"dut_id": "dut-a", "level": "console_hid"})
+                                    {"sut_id": "sut-a", "level": "console_hid"})
         self.assertEqual(status, 200)
         status, body = self.request("POST", "/api/console/send",
-                                    {"dut_id": "dut-a", "text": "ver"})
+                                    {"sut_id": "sut-a", "text": "ver"})
         self.assertEqual(status, 409)  # now allowed, but no running session
         self.assertEqual(body["error"]["code"], "CONSOLE_NOT_CONNECTED")
-        status, body = self.request("GET", "/api/console/target?dut_id=dut-a", headers={})
+        status, body = self.request("GET", "/api/console/target?sut_id=sut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
     def test_kvm_routes_end_to_end(self):
-        self.register_dut()
-        status, body = self.request("POST", "/api/kvm/start", {"dut_id": "dut-a"})
+        self.register_sut()
+        status, body = self.request("POST", "/api/kvm/start", {"sut_id": "sut-a"})
         self.assertEqual(status, 403)  # readonly
-        self.request("POST", "/api/permission", {"dut_id": "dut-a", "level": "console_hid"})
-        status, body = self.request("POST", "/api/kvm/start", {"dut_id": "dut-a"})
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        status, body = self.request("POST", "/api/kvm/start", {"sut_id": "sut-a"})
         self.assertEqual(status, 200, body)
         self.assertTrue(body["result"]["active"])
         status, body = self.request("POST", "/api/kvm/input", {"events": [
@@ -293,26 +303,26 @@ class ApiFlowTests(WebCase):
         kinds = [r["kind"] for r in body["result"]["receipts"]]
         self.assertEqual(kinds.count("mouse"), 1)
         self.assertEqual(body["result"]["receipts"][0]["frame"][:5], "57 ab")
-        status, body = self.request("POST", "/api/hid/key", {"dut_id": "dut-a", "keys": "F2", "repeat": 2})
+        status, body = self.request("POST", "/api/hid/key", {"sut_id": "sut-a", "keys": "F2", "repeat": 2})
         self.assertEqual(status, 200, body)
         status, body = self.request("POST", "/api/hid/mouse",
-                                    {"dut_id": "dut-a", "x": 10, "y": 20, "action": "move"})
+                                    {"sut_id": "sut-a", "x": 10, "y": 20, "action": "move"})
         self.assertEqual(body["result"]["x"], 10)
-        status, body = self.request("POST", "/api/hid/actions", {"dut_id": "dut-a", "actions": [
+        status, body = self.request("POST", "/api/hid/actions", {"sut_id": "sut-a", "actions": [
             {"type": "text", "text": "A"}, {"type": "key", "keys": "Enter"}]})
         self.assertEqual((status, body["result"]), (200, {"done": 2}))
-        status, body = self.request("POST", "/api/hid/actions", {"dut_id": "dut-a", "actions": "x"})
+        status, body = self.request("POST", "/api/hid/actions", {"sut_id": "sut-a", "actions": "x"})
         self.assertEqual(status, 400)
         status, body = self.request("POST", "/api/kvm/stop", {})
         self.assertFalse(body["result"]["active"])
-        types = [e["type"] for e in self.service.events("dut-a")["events"]]
+        types = [e["type"] for e in self.service.events("sut-a")["events"]]
         for t in ("kvm.start", "kvm.special", "hid.key", "hid.mouse", "kvm.stop"):
             self.assertIn(t, types)
         status, body = self.request("POST", "/api/kvm/input", {"events": [{"t": "hb"}]})
         self.assertEqual(body["error"]["code"], "KVM_NOT_ACTIVE")
 
     def test_tail_and_search_over_http(self):
-        meta = self.service.storage.create_session("dut-a", "log", "t", {"device": "FAKE"})
+        meta = self.service.storage.create_session("sut-a", "log", "t", {"device": "FAKE"})
         writer = _RawWriter(self.service.storage, meta["session_id"], 1 << 20)
         writer.append(b"boot start\nERROR: something\nboot done\n", 1_000)
         writer.close()
@@ -326,7 +336,7 @@ class ApiFlowTests(WebCase):
         self.assertTrue(body["result"]["ok"])
 
     def test_wait_task_lifecycle_and_404(self):
-        meta = self.service.storage.create_session("dut-a", "log", "t", {"device": "FAKE"})
+        meta = self.service.storage.create_session("sut-a", "log", "t", {"device": "FAKE"})
         status, body = self.request("POST", "/api/wait",
                                     {"session_id": meta["session_id"], "pattern": "X",
                                      "timeout_ms": 600})
@@ -340,8 +350,8 @@ class ApiFlowTests(WebCase):
 
     def test_log_compare_route(self):
         store = self.service.storage
-        meta_a = store.create_session("dut-a", "log", "a", {"device": "FAKE"})
-        meta_b = store.create_session("dut-a", "log", "b", {"device": "FAKE"})
+        meta_a = store.create_session("sut-a", "log", "a", {"device": "FAKE"})
+        meta_b = store.create_session("sut-a", "log", "b", {"device": "FAKE"})
         w = _RawWriter(store, meta_a["session_id"], 1 << 20)
         w.append(b"boot\nREADY\n", 1)
         w.close()
@@ -361,11 +371,11 @@ class ApiFlowTests(WebCase):
         self.assertEqual(status, 200)
 
     def test_events_timeline(self):
-        self.register_dut()
-        status, body = self.request("GET", "/api/events?dut_id=dut-a", headers={})
+        self.register_sut()
+        status, body = self.request("GET", "/api/events?sut_id=sut-a", headers={})
         self.assertEqual(status, 200)
         types = [e["type"] for e in body["result"]["events"]]
-        self.assertIn("dut.registered", types)
+        self.assertIn("sut.registered", types)
 
 
 class ParentAliveTests(unittest.TestCase):

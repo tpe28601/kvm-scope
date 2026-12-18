@@ -50,17 +50,17 @@ class StorageTests(unittest.TestCase):
         self.store = Storage(self.root)
 
     def test_create_and_list(self):
-        meta = self.store.create_session("dut-a", "log", "boot", {"device": "COM9"})
+        meta = self.store.create_session("sut-a", "log", "boot", {"device": "COM9"})
         self.assertEqual(meta["kind"], "log")
-        rows = self.store.list_sessions("dut-a")
+        rows = self.store.list_sessions("sut-a")
         self.assertEqual([r["session_id"] for r in rows], [meta["session_id"]])
 
-    def test_bad_dut_id_and_kind(self):
-        for bad in ("", "../evil", "a b", "x" * 65, "dut/../.."):
+    def test_bad_sut_id_and_kind(self):
+        for bad in ("", "../evil", "a b", "x" * 65, "sut/../.."):
             with self.assertRaises(ToolError):
                 self.store.create_session(bad, "log", "n", {})
         with self.assertRaises(ToolError):
-            self.store.create_session("dut-a", "tty", "n", {})
+            self.store.create_session("sut-a", "tty", "n", {})
 
     def test_session_path_escape_rejected(self):
         for sneaky in ("../../Windows", "2026x", "../etc"):
@@ -70,18 +70,18 @@ class StorageTests(unittest.TestCase):
 
     def test_events_pagination(self):
         for i in range(5):
-            self.store.append_event("dut-a", "ping", {"i": i})
-        page1 = self.store.read_events("dut-a", after_index=0, limit=2)
+            self.store.append_event("sut-a", "ping", {"i": i})
+        page1 = self.store.read_events("sut-a", after_index=0, limit=2)
         self.assertEqual([e["data"]["i"] for e in page1["events"]], [0, 1])
-        page2 = self.store.read_events("dut-a", after_index=page1["next_index"], limit=10)
+        page2 = self.store.read_events("sut-a", after_index=page1["next_index"], limit=10)
         self.assertEqual([e["data"]["i"] for e in page2["events"]], [2, 3, 4])
 
     def test_events_tail_returns_newest(self):
         # Regression (reviewer round 2): the overview panel used after_index=0
         # and got the OLDEST events forever instead of the latest ones.
         for i in range(6):
-            self.store.append_event("dut-a", "ping", {"i": i})
-        tail = self.store.read_events("dut-a", limit=3, tail=True)
+            self.store.append_event("sut-a", "ping", {"i": i})
+        tail = self.store.read_events("sut-a", limit=3, tail=True)
         self.assertEqual([e["data"]["i"] for e in tail["events"]], [3, 4, 5])
         self.assertEqual(tail["next_index"], 6)   # resume point == end of file
         self.assertEqual(tail["total"], 6)
@@ -90,16 +90,16 @@ class StorageTests(unittest.TestCase):
         # A cursor stranded past a _trim_events() shrink must reset to the real
         # line count, not skip every future event until the file regrows.
         for i in range(4):
-            self.store.append_event("dut-a", "ping", {"i": i})
-        stranded = self.store.read_events("dut-a", after_index=9999)
+            self.store.append_event("sut-a", "ping", {"i": i})
+        stranded = self.store.read_events("sut-a", after_index=9999)
         self.assertEqual(stranded["events"], [])
         self.assertEqual(stranded["next_index"], 4)
-        self.store.append_event("dut-a", "ping", {"i": 4})
-        nxt = self.store.read_events("dut-a", after_index=stranded["next_index"])
+        self.store.append_event("sut-a", "ping", {"i": 4})
+        nxt = self.store.read_events("sut-a", after_index=stranded["next_index"])
         self.assertEqual([e["data"]["i"] for e in nxt["events"]], [4])
 
     def test_state_update(self):
-        meta = self.store.create_session("dut-a", "log", "n", {})
+        meta = self.store.create_session("sut-a", "log", "n", {})
         upd = self.store.set_session_state(meta["session_id"], "stopped")
         self.assertEqual(upd["state"], "stopped")
 
@@ -136,7 +136,7 @@ class CaptureTests(_EngineCase):
     def test_round_trip_known_sequence_and_crc(self):
         payload = bytes(range(256)) * 20  # 5120 bytes, known content
         port = FakePort([payload[i:i + 64] for i in range(0, len(payload), 64)])
-        meta = self.mgr.start("dut-a", "log", "seq", lambda: port, {"device": "FAKE"})
+        meta = self.mgr.start("sut-a", "log", "seq", lambda: port, {"device": "FAKE"})
         sid = meta["session_id"]
         self._drain(sid, len(payload))
         self.mgr.stop(sid)
@@ -149,7 +149,7 @@ class CaptureTests(_EngineCase):
     def test_rotation_creates_multiple_files(self):
         payload = b"x" * 1000
         port = FakePort([payload[i:i + 100] for i in range(0, 1000, 100)])
-        meta = self.mgr.start("dut-a", "log", "rot", lambda: port, {"device": "FAKE"},
+        meta = self.mgr.start("sut-a", "log", "rot", lambda: port, {"device": "FAKE"},
                               {"rotation_bytes": 250})
         sid = meta["session_id"]
         self._drain(sid, 1000)
@@ -169,7 +169,7 @@ class CaptureTests(_EngineCase):
                 return FakePort([b"AAAA"], drop_after=1)  # reads AAAA then drops
             return FakePort([b"BBBB"])
 
-        meta = self.mgr.start("dut-a", "log", "gap", factory, {"device": "FAKE"},
+        meta = self.mgr.start("sut-a", "log", "gap", factory, {"device": "FAKE"},
                               {"backoff_max": 0.05})
         sid = meta["session_id"]
         self._drain(sid, 8)
@@ -189,18 +189,18 @@ class ResilienceTests(_EngineCase):
     def test_stop_during_port_open_lands_stopped(self):
         # Regression: request_stop() while the thread was still opening the port
         # got overwritten by _set("running"), stranding session meta as "active"
-        # forever (zombie run holding the DUT and the physical port).
+        # forever (zombie run holding the SUT and the physical port).
         def slow_factory():
             time.sleep(0.4)
             return FakePort([b"data"])
 
-        meta = self.mgr.start("dut-a", "log", "race", slow_factory, {"device": "FAKE"})
+        meta = self.mgr.start("sut-a", "log", "race", slow_factory, {"device": "FAKE"})
         sid = meta["session_id"]
         time.sleep(0.05)  # thread is inside slow_factory here
         self.mgr.stop(sid, timeout=5.0)
         self.assertEqual(self.store.session_meta(sid)["state"], "stopped")
-        self.assertIsNone(self.mgr.find_active("dut-a", "log"))
-        kinds = [e["type"] for e in self.store.read_events("dut-a")["events"]]
+        self.assertIsNone(self.mgr.find_active("sut-a", "log"))
+        kinds = [e["type"] for e in self.store.read_events("sut-a")["events"]]
         self.assertIn("capture.stopped", kinds)
 
     def test_stop_after_error_does_not_regress_to_stopping(self):
@@ -212,7 +212,7 @@ class ResilienceTests(_EngineCase):
             def read(self, n):
                 raise OSError("device vanished")
 
-        meta = self.mgr.start("dut-a", "log", "err", lambda: DeadPort([]), {"device": "FAKE"},
+        meta = self.mgr.start("sut-a", "log", "err", lambda: DeadPort([]), {"device": "FAKE"},
                               {"max_reconnects": 1, "backoff_max": 0.01})
         sid = meta["session_id"]
         self._wait_state(sid, ("error",), timeout=5)
@@ -223,7 +223,7 @@ class ResilienceTests(_EngineCase):
         self.assertEqual(run.snapshot()["state"], "error")
         # Channel is immediately reusable again (no CAPTURE_ACTIVE).
         port = FakePort([b"zz"])
-        meta2 = self.mgr.start("dut-a", "log", "again", lambda: port, {"device": "FAKE"})
+        meta2 = self.mgr.start("sut-a", "log", "again", lambda: port, {"device": "FAKE"})
         self.assertNotEqual(meta2["session_id"], sid)
 
     def test_disk_full_stops_with_marker(self):
@@ -234,21 +234,21 @@ class ResilienceTests(_EngineCase):
         _RawWriter.append = boom
         try:
             port = FakePort([b"data"] * 50)
-            meta = self.mgr.start("dut-a", "log", "full", lambda: port, {"device": "FAKE"})
+            meta = self.mgr.start("sut-a", "log", "full", lambda: port, {"device": "FAKE"})
             sid = meta["session_id"]
             snap = self._wait_state(sid, {"error"}, timeout=3.0)
             self.assertEqual(snap["error_code"], "DISK_FULL")
         finally:
             _RawWriter.append = original
         self.assertEqual(self.store.session_meta(meta["session_id"])["state"], "error")
-        events = self.store.read_events("dut-a", 0, 100)["events"]
+        events = self.store.read_events("sut-a", 0, 100)["events"]
         self.assertIn("capture.error", [e["type"] for e in events])
 
     def test_reconnect_gives_up(self):
         def factory():
             raise ToolError("PORT_NOT_FOUND", "gone")
 
-        meta = self.mgr.start("dut-a", "log", "gone", factory, {"device": "FAKE"},
+        meta = self.mgr.start("sut-a", "log", "gone", factory, {"device": "FAKE"},
                               {"max_reconnects": 2, "backoff_max": 0.02})
         sid = meta["session_id"]
         snap = self._wait_state(sid, {"error"}, timeout=3.0)
@@ -256,22 +256,22 @@ class ResilienceTests(_EngineCase):
 
     def test_duplicate_capture_rejected(self):
         port = FakePort([None] * 1000)
-        meta = self.mgr.start("dut-a", "log", "a", lambda: port, {"device": "FAKE"})
+        meta = self.mgr.start("sut-a", "log", "a", lambda: port, {"device": "FAKE"})
         with self.assertRaises(ToolError) as ctx:
-            self.mgr.start("dut-a", "log", "b", lambda: FakePort([]), {"device": "FAKE"})
+            self.mgr.start("sut-a", "log", "b", lambda: FakePort([]), {"device": "FAKE"})
         self.assertEqual(ctx.exception.code, "CAPTURE_ACTIVE")
         # 不同 kind 不應被擋
-        meta2 = self.mgr.start("dut-a", "console", "c", lambda: FakePort([]), {"device": "FAKE2"})
+        meta2 = self.mgr.start("sut-a", "console", "c", lambda: FakePort([]), {"device": "FAKE2"})
         self.assertNotEqual(meta2["session_id"], meta["session_id"])
         self.mgr.stop(meta["session_id"])
         self.mgr.stop(meta2["session_id"])
 
     def test_recover_interrupted(self):
-        meta = self.store.create_session("dut-a", "log", "orphan", {})
+        meta = self.store.create_session("sut-a", "log", "orphan", {})
         recovered = self.mgr.recover_interrupted()
         self.assertIn(meta["session_id"], recovered)
         self.assertEqual(self.store.session_meta(meta["session_id"])["state"], "interrupted")
-        events = self.store.read_events("dut-a", 0, 100)["events"]
+        events = self.store.read_events("sut-a", 0, 100)["events"]
         self.assertIn("capture.interrupted", [e["type"] for e in events])
 
 

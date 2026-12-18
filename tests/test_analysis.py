@@ -16,9 +16,9 @@ from kvm_scope.core.errors import ToolError  # noqa: E402
 from kvm_scope.core.storage import Storage  # noqa: E402
 
 
-def seed(storage, text, dut="dut-a", ts0=1_000_000, line_step=1000, chunk_lines=3):
+def seed(storage, text, sut="sut-a", ts0=1_000_000, line_step=1000, chunk_lines=3):
     """Write a session with known content; each line gets its own ts/gap-free chunk."""
-    meta = storage.create_session(dut, "log", "seed", {"device": "FAKE"})
+    meta = storage.create_session(sut, "log", "seed", {"device": "FAKE"})
     sid = meta["session_id"]
     writer = _RawWriter(storage, sid, rotation_bytes=1 << 20)
     ts = ts0
@@ -129,7 +129,7 @@ class StatsTests(AnalysisCase):
 
     def test_stats_counts_across_rotation(self):
         body = "\n".join(f"E{i} ERROR" if i % 2 else f"i{i} INFO" for i in range(100))
-        meta = self.store.create_session("dut-a", "log", "rot", {"device": "FAKE"})
+        meta = self.store.create_session("sut-a", "log", "rot", {"device": "FAKE"})
         sid = meta["session_id"]
         w = _RawWriter(self.store, sid, rotation_bytes=120)  # force many files
         for i, ln in enumerate(body.split("\n")):
@@ -143,8 +143,8 @@ class StatsTests(AnalysisCase):
 
 class CompareExportTests(AnalysisCase):
     def test_compare_identical_and_diff(self):
-        a = seed(self.store, "x\ny\nz", dut="a")
-        b = seed(self.store, "x\nY\nz", dut="b")
+        a = seed(self.store, "x\ny\nz", sut="a")
+        b = seed(self.store, "x\nY\nz", sut="b")
         same = analysis.compare(self.store, a, a)
         self.assertTrue(same["identical"])
         diff = analysis.compare(self.store, a, b)

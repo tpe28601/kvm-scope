@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 測試機一律稱為 SUT（2026-12-18）
+
+- 程式、AI 工具、API、文件和給 AI 的說明裡的 DUT 全部改成 SUT。
+- AI 工具改名：`list_suts`、`get_sut`、`register_sut`、`update_sut`、`wake_sut`、`remove_sut`，參數 `dut_id` 改成 `sut_id`。API 改成 `/api/suts`。
+- 舊名稱 `list_duts` 等、舊參數 `dut_id` 和舊路徑 `/api/duts` 到 0.9.0 前都還能用，但工具清單只列新名稱。回應裡的欄位只有 `sut_id`。
+- 測試機資料夾 `duts/` 在第一次啟動時搬到 `suts/`，搬之前先複製到 `backup/duts-<時間>/`。記憶資料庫自動升級（schema 3）；0.7.0 以前匯出的記憶封包照樣能匯入。0.7.0 以前的版本不能開升級後的資料庫，也不能匯入新版匯出的封包。
+
 ## [0.7.0] - 2026-12-18
 
 ### OCR 改成獨立套件，可以線上或離線安裝（2026-12-18）

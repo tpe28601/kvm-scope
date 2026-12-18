@@ -9,7 +9,7 @@ AI 操作實體測試機的標準流程。原語在 MCP 工具（`capture_frame`
 
 ## 0. 開工檢查（每次）
 
-1. `get_dut`：拓撲與權限。`effective_permission` 不含 `console_hid` → 停，請操作者授權（授權只能由人給）。
+1. `get_sut`：拓撲與權限。`effective_permission` 不含 `console_hid` → 停，請操作者授權（授權只能由人給）。
 2. `hid_status`：`ready` 要是 `true`，`backend` 要是 `ch9329`。`ready:false` 看 `reason`；模組接回或測試機上電後會自動恢復，不用重啟服務。`backend:"fake"` 代表按鍵不會送到測試機，停下來回報。
 3. 人機互斥：`_ensure_free()` 會擋「注入到別人正在操作的另一台 SUT」；同一台人機共存時，**人類按住 modifier 期間不要打字**（報告是疊加值，會變組合鍵）。
 4. 影格沒開 → `open_video_device`（該機參數看 device profile，見 §8）。

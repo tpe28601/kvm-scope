@@ -26,6 +26,19 @@ EXPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,120}\.(?:txt|json)")
 AUDIT_TYPE_RE = re.compile(r"(?:mcp|ui|cli)\.[a-z0-9_.]{1,40}")
 
 
+
+def old_sut_names(path, query, body):
+    """Until 0.9.0, also take what 0.7.0 and older sent: /api/duts and dut_id."""
+    if path == "/api/duts" or path.startswith("/api/duts/"):
+        path = "/api/suts" + path[len("/api/duts"):]
+    if isinstance(query, dict) and "dut_id" in query and "sut_id" not in query:
+        query = dict(query)
+        query["sut_id"] = query.pop("dut_id")
+    if isinstance(body, dict) and "dut_id" in body and "sut_id" not in body:
+        body = dict(body)
+        body["sut_id"] = body.pop("dut_id")
+    return path, query, body
+
 class HttpError(Exception):
     def __init__(self, status, code, message, detail=None):
         super().__init__(message)
@@ -212,6 +225,7 @@ class Api:
 
     # ------------------------------------------------------------------
     def route(self, method, path, query, body):
+        path, query, body = old_sut_names(path, query, body)
         try:
             return self.dispatch(method, path, query, body)
         except ToolError as exc:
@@ -247,30 +261,30 @@ class Api:
                        "captures": self.service.active_captures(),
                        "tasks": self.service.list_tasks()})
 
-        # ----- DUT registry -----
-        if method == "GET" and path == "/api/duts":
-            return ok(self.service.list_duts())
-        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})", path)
+        # ----- SUT registry -----
+        if method == "GET" and path == "/api/suts":
+            return ok(self.service.list_suts())
+        match = re.fullmatch(r"/api/suts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})", path)
         if match and method == "GET":
-            return ok(self.service.get_dut(match[1]))
-        if method == "POST" and path == "/api/duts":
+            return ok(self.service.get_sut(match[1]))
+        if method == "POST" and path == "/api/suts":
             ports = body.get("ports")
             if not isinstance(ports, dict):
                 raise HttpError(400, "INVALID_REQUEST", "ports 必須是物件。")
             # permission is deliberately not accepted here: granting goes only
             # through POST /api/permission (the single local operator path).
-            meta = self.service.register_dut(
-                body_str(body, "dut_id"), body_opt_str(body, "name") or "",
+            meta = self.service.register_sut(
+                body_str(body, "sut_id"), body_opt_str(body, "name") or "",
                 body_str(body, "topology"), ports,
                 "readonly", body_opt_str(body, "note") or "")
             return ok(meta, 201)
-        match = re.fullmatch(r"/api/duts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove|wake)", path)
+        match = re.fullmatch(r"/api/suts/([A-Za-z0-9][A-Za-z0-9._-]{0,63})/(update|remove|wake)", path)
         if match and method == "POST":
-            dut_id = match[1]
+            sut_id = match[1]
             if match[2] == "remove":
-                return ok(self.service.remove_dut(dut_id))
+                return ok(self.service.remove_sut(sut_id))
             if match[2] == "wake":
-                return ok(self.service.wake_dut(dut_id))
+                return ok(self.service.wake_sut(sut_id))
             changes = {k: body[k] for k in ("name", "note", "mac", "topology", "ports") if k in body}
             for text_field in ("name", "note", "mac"):
                 if text_field in changes:
@@ -279,11 +293,11 @@ class Api:
                 changes["topology"] = body_str(body, "topology")
             if "ports" in changes and not isinstance(changes["ports"], dict):
                 raise HttpError(400, "INVALID_REQUEST", "ports 必須是物件。")
-            return ok(self.service.update_dut(dut_id, **changes))
+            return ok(self.service.update_sut(sut_id, **changes))
 
         # ----- permission grant (local operator only, never via MCP) -----
         if method == "POST" and path == "/api/permission":
-            return ok(self.service.set_permission(body_str(body, "dut_id"),
+            return ok(self.service.set_permission(body_str(body, "sut_id"),
                                                   body_str(body, "level")))
 
         # ----- capture -----
@@ -296,7 +310,7 @@ class Api:
             options = body.get("options") or {}
             if not isinstance(options, dict):
                 raise HttpError(400, "INVALID_REQUEST", "options 必須是物件。")
-            return ok(self.service.start_capture(body_str(body, "dut_id"), kind,
+            return ok(self.service.start_capture(body_str(body, "sut_id"), kind,
                                                  body.get("name", ""), options), 201)
         if method == "POST" and path == "/api/captures/stop":
             return ok(self.service.stop_capture(body_str(body, "session_id")))
@@ -304,29 +318,29 @@ class Api:
         if match and method == "GET":
             return ok(self.service.capture_status(match[1]))
         if method == "GET" and path == "/api/sessions":
-            dut_id = query.get("dut_id", [None])[0]
-            return ok(self.service.list_sessions(dut_id))
+            sut_id = query.get("sut_id", [None])[0]
+            return ok(self.service.list_sessions(sut_id))
 
         # ----- console -----
         if method == "GET" and path == "/api/console/target":
-            return ok(self.service.console_target(qs_dut(query)))
+            return ok(self.service.console_target(qs_sut(query)))
         if method == "POST" and path == "/api/console/send":
             return ok(self.service.console_send(
-                body_str(body, "dut_id"), text=body_opt_str(body, "text"),
+                body_str(body, "sut_id"), text=body_opt_str(body, "text"),
                 data=body_opt_str(body, "data"), newline=body_bool(body, "newline")))
 
         # ----- Web KVM / HID (K1; console_hid permission enforced in KvmManager) -----
         if method == "GET" and path == "/api/kvm/status":
             return ok(self.service.kvm.status())
         if method == "POST" and path == "/api/kvm/start":
-            return ok(self.service.kvm.start(body_str(body, "dut_id")))
+            return ok(self.service.kvm.start(body_str(body, "sut_id")))
         if method == "POST" and path == "/api/kvm/stop":
             return ok(self.service.kvm.stop(body_str(body, "reason", required=False,
                                                       default="operator") or "operator"))
         if method == "POST" and path == "/api/kvm/awake":
             if body.get("on") is not True:
                 return ok(self.service.kvm.keep_awake(None))
-            return ok(self.service.kvm.keep_awake(body_str(body, "dut_id"),
+            return ok(self.service.kvm.keep_awake(body_str(body, "sut_id"),
                                                   body_int(body, "every_sec", 60, 10, 600),
                                                   body_int(body, "hours", 2, 1, 24)))
         if method == "POST" and path == "/api/kvm/input":
@@ -337,20 +351,20 @@ class Api:
         if method == "GET" and path == "/api/kvm/receipts":
             return ok(self.service.kvm.receipts(qs_int(query, "after", 0), qs_int(query, "limit", 200)))
         if method == "POST" and path == "/api/hid/key":
-            return ok(self.service.kvm.key(body_str(body, "dut_id"), body_str(body, "keys"),
+            return ok(self.service.kvm.key(body_str(body, "sut_id"), body_str(body, "keys"),
                                            repeat=body_int(body, "repeat", 1, 1, 50),
                                            interval_ms=body_int(body, "interval_ms", 100, 0, 5000)))
         if method == "POST" and path == "/api/hid/type":
-            return ok(self.service.kvm.type_text(body_str(body, "dut_id"), body_str(body, "text"),
+            return ok(self.service.kvm.type_text(body_str(body, "sut_id"), body_str(body, "text"),
                                                  interval_ms=body_int(body, "interval_ms", 0, 0, 1000),
                                                  speed=body_opt_str(body, "speed") or "safe"))
         if method == "POST" and path == "/api/hid/actions":
-            return ok(self.service.kvm.actions(body_str(body, "dut_id"), body.get("actions")))
+            return ok(self.service.kvm.actions(body_str(body, "sut_id"), body.get("actions")))
         if method == "POST" and path == "/api/hid/mouse":
             x = body.get("x")
             y = body.get("y")
             return ok(self.service.kvm.mouse(
-                body_str(body, "dut_id"),
+                body_str(body, "sut_id"),
                 x=body_int(body, "x", 0, 0, 4095) if x is not None else None,
                 y=body_int(body, "y", 0, 0, 4095) if y is not None else None,
                 button=body_opt_str(body, "button"),
@@ -505,7 +519,7 @@ class Api:
                 target_project=body_opt_str(body, "target_project")))
         if method == "GET" and path == "/api/memory/session":
             return ok(self.service.session_get(
-                dut_id=query.get("dut_id", [None])[0] or None,
+                sut_id=query.get("sut_id", [None])[0] or None,
                 task_id=query.get("task_id", [None])[0] or None,
                 project_id=query.get("project_id", [None])[0] or None))
         if method == "POST" and path == "/api/memory/session":
@@ -519,7 +533,7 @@ class Api:
             if last_verified is not None and not isinstance(last_verified, (str, dict)):
                 raise HttpError(400, "INVALID_REQUEST", "欄位 last_verified 必須是字串或物件。")
             return ok(self.service.session_update(
-                body_str(body, "dut_id"), task_id=body_opt_str(body, "task_id"),
+                body_str(body, "sut_id"), task_id=body_opt_str(body, "task_id"),
                 goal=body_opt_str(body, "goal"), status=body_opt_str(body, "status"),
                 progress=body.get("progress"), current=body.get("current"),
                 next_step=body.get("next"), last_verified=last_verified,
@@ -541,7 +555,7 @@ class Api:
                 cross_projects=qs_int(query, "cross_projects", 0) != 0))
         if method == "GET" and path == "/api/memory/device":
             return ok(self.service.device_profile(
-                dut_id=query.get("dut_id", [None])[0] or None,
+                sut_id=query.get("sut_id", [None])[0] or None,
                 device_key=query.get("device_key", [None])[0] or None,
                 project_id=query.get("project_id", [None])[0] or None))
         if method == "GET" and path == "/api/memory/ui_map":
@@ -560,7 +574,7 @@ class Api:
             return ok(self.service.observation_save(
                 kind=body_str(body, "kind"), summary=body_str(body, "summary"),
                 payload=body.get("payload"), applies_when=body.get("applies_when"),
-                evidence=evidence, dut_id=body_opt_str(body, "dut_id"),
+                evidence=evidence, sut_id=body_opt_str(body, "sut_id"),
                 platform=body_opt_str(body, "platform"),
                 bios_version=body_opt_str(body, "bios_version"),
                 verified=body.get("verified", "candidate"),
@@ -644,15 +658,15 @@ class Api:
         if method == "GET" and path == "/api/events":
             after = max(0, qs_int(query, "after_index", 0))
             limit = min(500, max(1, qs_int(query, "limit", 200)))  # same cap as the MCP tool
-            return ok(self.service.events(qs_dut(query), after, limit,
+            return ok(self.service.events(qs_sut(query), after, limit,
                                           tail=qs_int(query, "tail", 0) != 0))
 
         # ----- audit (MCP server records every tool call here) -----
         if method == "POST" and path == "/api/audit":
-            from kvm_scope.core.names import is_valid_dut_id
-            dut_id = body.get("dut_id")
-            if not isinstance(dut_id, str) or not is_valid_dut_id(dut_id):
-                dut_id = "mcp"  # global tools audit to a pseudo-DUT timeline
+            from kvm_scope.core.names import is_valid_sut_id
+            sut_id = body.get("sut_id")
+            if not isinstance(sut_id, str) or not is_valid_sut_id(sut_id):
+                sut_id = "mcp"  # global tools audit to a pseudo-SUT timeline
             audit_type = body_str(body, "type")
             if not AUDIT_TYPE_RE.fullmatch(audit_type):
                 raise HttpError(400, "INVALID_REQUEST",
@@ -662,7 +676,7 @@ class Api:
             # local caller can inflate it without bound.
             if len(json.dumps(data, ensure_ascii=False, default=str)) > 4096:
                 raise HttpError(400, "INVALID_REQUEST", "audit data 序列化後超過 4096 字元。")
-            self.service.storage.append_event(dut_id, audit_type, data)
+            self.service.storage.append_event(sut_id, audit_type, data)
             return ok({})
 
         raise HttpError(404, "ROUTE_NOT_FOUND", f"沒有這個 API 路徑：{path}")
@@ -686,5 +700,5 @@ def qs_str(query, field):
     return raw
 
 
-def qs_dut(query):
-    return qs_str(query, "dut_id")
+def qs_sut(query):
+    return qs_str(query, "sut_id")

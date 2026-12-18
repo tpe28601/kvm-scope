@@ -335,7 +335,7 @@ def export(storage, session_id, fmt="txt", out_name=None):
     exports_dir = os.path.abspath(os.path.join(str(storage.root), "exports"))
     os.makedirs(exports_dir, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", out_name or f"{meta['dut_id']}_{session_id}")
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", out_name or f"{meta['sut_id']}_{session_id}")
     out_path = os.path.abspath(os.path.join(exports_dir, f"{stamp}_{safe}.{fmt}"))
     # Path guard: exports must stay under <root>/exports.
     if os.path.commonpath([out_path, exports_dir]) != exports_dir:
