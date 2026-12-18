@@ -50,6 +50,8 @@ class KvmManager:
         self.permissions = permissions
         self._event = append_event
         self.backend = backend or hid.FakeHid()
+        self.target_seen = None   # does the SUT show a picture? lets the chip be reset
+        self._hand_target_seen()
         # HidConfig: which backend was asked for, and why a different one is in
         # use. Read-only here; a change arrives through swap_backend().
         self.config = config
@@ -80,6 +82,22 @@ class KvmManager:
                             "keys": s["keys"], "mouse": s["mouse"], "specials": s["specials"]})
             return out
 
+    def set_target_seen(self, fn):
+        self.target_seen = fn
+        self._hand_target_seen()
+
+    def _hand_target_seen(self):
+        if hasattr(self.backend, "target_seen"):
+            self.backend.target_seen = self.target_seen
+
+    def recover(self, action):
+        """A person asks the HID module to reset its chip or reopen its port."""
+        fn = {"reset": getattr(self.backend, "reset_chip", None),
+              "reopen": getattr(self.backend, "reopen", None)}.get(action)
+        if fn is None:
+            raise ToolError("INVALID_REQUEST", "只有 CH9329 可以重設（action 為 reset 或 reopen）。")
+        return fn()
+
     def swap_backend(self, build):
         """Replace the backend after a settings change. The running session is
         ended and everything released first; the old port closes before
@@ -91,6 +109,7 @@ class KvmManager:
                 self.state.release_all()
             self.backend.close()
             self.backend = build()
+            self._hand_target_seen()
             self.state = hid.HidState(self.backend)
 
     # ------------------------------------------------------------------ session

@@ -277,6 +277,13 @@
               <div class="tb-row"><button class="tb-btn tb-btn--primary" id="hid-save" type="button"><i data-tb-icon="check"></i>儲存設定</button></div>
               <div class="tb-field__error" id="hid-err" hidden></div>
               <span class="tb-field__hint">鮑率要和 CH9329 晶片裡存的值一致，兩邊不同會連線失敗、退回模擬裝置（改晶片用 <code>tools/ch9329_baud.py</code>，見 <code>docs/ch9329-baud.md</code>）。這裡只改這台電腦存的 <code>hid.json</code>，不碰晶片。</span>
+              <div class="tb-stack tb-hidden" id="hid-recover">
+                <div class="tb-row"><b>卡住時</b><span class="tb-spacer"></span>
+                  <button class="tb-btn tb-btn--sm" id="hid-reset" type="button" title="送重設指令給 CH9329：晶片重開，測試機會重新認一次鍵鼠（等於拔插測試機那頭）">重設晶片</button>
+                  <button class="tb-btn tb-btn--sm" id="hid-reopen" type="button" title="關掉再打開序列埠（等於拔插電腦那頭）">重開序列埠</button></div>
+                <span class="tb-field__hint">晶片沒回應時，服務會先自己重開序列埠，再送重設指令；測試機有畫面卻沒認到鍵鼠時，會自己重設晶片。都沒用才需要你拔插。</span>
+                <pre class="ba-pre" id="hid-recover-log"></pre>
+              </div>
             </div>
           </section>
           <section class="tb-settings__panel" id="set-video" hidden>

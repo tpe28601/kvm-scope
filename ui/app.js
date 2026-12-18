@@ -2447,6 +2447,22 @@ async function refreshHid() {
   fillPortList();
   try { hidRender(await get("/api/hid/config")); }
   catch (e) { $("hid-err").textContent = e.message; $("hid-err").hidden = false; }
+  try { hidRecoverRender((await get("/api/kvm/status")).hid); } catch { /* 下次再試 */ }
+}
+const HID_RECOVER = { reopen: "重開序列埠", reset: "重設晶片", give_up: "自動恢復失敗", ok: "恢復正常" };
+function hidRecoverRender(info) {
+  const real = info && info.backend === "ch9329";
+  $("hid-recover").classList.toggle("tb-hidden", !real);
+  if (!real) return;
+  const rows = (info.recovery || []).slice().reverse()
+    .map((r) => `${fmtLogTime(r.t)}  ${HID_RECOVER[r.action] || r.action}：${r.why}`);
+  $("hid-recover-log").textContent = rows.length ? rows.join("\n") : "還沒有自動恢復過。";
+}
+for (const [id, action] of [["hid-reset", "reset"], ["hid-reopen", "reopen"]]) {
+  $(id).addEventListener("click", async () => {
+    try { await post("/api/hid/recover", { action }); toast(`已${HID_RECOVER[action]}，幾秒後再看狀態`, "ok"); setTimeout(refreshHid, 2500); }
+    catch (e) { fail(e); }
+  });
 }
 function hidDesc(cfg) {
   return [HID_LABEL[cfg.backend] || cfg.backend, cfg.port, cfg.baud ? `${cfg.baud} baud` : ""]

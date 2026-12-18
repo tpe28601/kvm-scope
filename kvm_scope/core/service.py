@@ -12,6 +12,7 @@ async tasks so they never block the request loop and survive client disconnects.
 from __future__ import annotations
 
 import json
+import statistics
 import threading
 import time
 import uuid
@@ -19,6 +20,7 @@ import uuid
 from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
+from . import framediff
 from .memdiag import MemDiag
 from .stutter import StutterProbe
 from .memory import MemoryManager
@@ -137,6 +139,7 @@ class Service:
         hid_backend, hid_note = self.hid_config.build()
         self.kvm = KvmManager(self.permissions, self.storage.append_event,
                               backend=hid_backend, config=self.hid_config)
+        self.kvm.set_target_seen(self._sut_shows_picture)
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
                                self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
                                self.storage.append_event)
@@ -161,6 +164,19 @@ class Service:
         self._started = time.monotonic()
 
     # ----- memory diagnostics plumbing (plan §15.4) -----
+    def _sut_shows_picture(self):
+        """A frame arrived in the last 3 s: the SUT is on, so a CH9329 it has
+        not enumerated is stuck rather than unpowered."""
+        st = self.video.status()
+        last = st.get("last_frame_utc_ms")
+        if st.get("state") != "running" or not last or now_ms() - last >= 3000:
+            return False
+        # A capture card without a signal may still send a flat black or blue
+        # picture: that is not a SUT that is on.
+        _meta, jpeg = self.video.frame()
+        grey = framediff.shrink(jpeg)[4]
+        return len(grey) > 1 and statistics.pstdev(grey) >= 4
+
     def _stutter_context(self):
         st = self.video.status()
         keep = ("state", "device_name", "format", "measured_fps", "encoder", "reopens", "auto_reconnect")

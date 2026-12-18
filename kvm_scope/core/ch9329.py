@@ -79,6 +79,21 @@ PING_SEC = 2.0           # idle GET_INFO: notices unplug, power loss, target USB
 RETRY_SEC = 1.0          # pause between attempts to reopen a missing port
 MAX_MISSES = 2           # unanswered requests in a row before input is refused
 FIRST_PROBE_WAIT_SEC = 1.5  # the constructor waits this long for the first answer
+# Getting a stuck chip back without a person replugging it (2026-12-19). After
+# the SUT restarts, the module sometimes stops working until both ends are
+# replugged. Two cases are told apart and handled in steps, mildest first:
+#   silent: the port is open but the chip never answers (also not at the
+#     other baud rate): reopen the port, the PC end of a replug; if it is
+#     still silent, also send CMD_RESET blindly; then give up and say so.
+#   not enumerated: the chip answers but the SUT has not taken it as a USB
+#     device although the SUT shows a picture (so it is on): CMD_RESET makes
+#     the chip leave and rejoin the SUT's USB, the SUT end of a replug.
+SILENT_RECOVER_SEC = 6.0     # silent this long before the first step
+UNSEEN_RESET_SEC = 8.0       # answering but not enumerated this long, SUT on
+RECOVER_GAP_SEC = 20.0       # between two steps
+MAX_RESETS = 3               # automatic resets before waiting for a person
+RESET_SETTLE_SEC = 2.0       # the chip restarts and the SUT enumerates it
+
 # Rates a CH9329 is found at in practice: factory default and what
 # tools/ch9329_baud.py sets. Tried in turn while the chip stays silent.
 FALLBACK_BAUDS = (9600, 115200)
@@ -93,6 +108,13 @@ ERROR_CODES = {
     0xE5: "參數錯誤",
     0xE6: "操作失敗",
 }
+
+
+def _safe_call(fn):
+    try:
+        return bool(fn())
+    except Exception:  # noqa: BLE001 - "cannot tell" is never a reason to reset
+        return False
 
 
 def error_text(code):
@@ -206,6 +228,16 @@ class Ch9329:
         self._next_fire = 0.0       # pacing clock, see MIN_FRAME_GAP_SEC
         self._next_ping = 0.0
         self._first_probe = threading.Event()
+        # Recovery (see SILENT_RECOVER_SEC). target_seen() says whether the SUT
+        # shows a picture; the service sets it, None means "cannot tell".
+        self.target_seen = None
+        self._silent_since = None
+        self._unseen_since = None
+        self._step = 0              # recovery steps tried since it last worked
+        self._resets = 0
+        self._last_step = 0.0
+        self._asked = None          # "reset" / "reopen" asked for by a person
+        self.recovery = deque(maxlen=20)
 
         self._thread = threading.Thread(target=self._worker, daemon=True,
                                         name="ch9329-writer")
@@ -268,6 +300,14 @@ class Ch9329:
             return
         self._next_ping = time.monotonic() + PING_SEC
         self.chip = ChipInfo(payload)
+        self._silent_since = None
+        if self.chip.usb_connected:
+            self._unseen_since = None
+            if self._step or self._resets:
+                self._note_recovery("ok", "晶片有回應，測試機也認到鍵鼠")
+            self._step = self._resets = 0
+        elif self._unseen_since is None:
+            self._unseen_since = time.monotonic()
         if self.responding is True and not self._resync:
             return
         # First answer after an open or a silence: whatever the target still
@@ -295,6 +335,8 @@ class Ch9329:
             self._lost(f"序列埠中斷：{exc}")
 
     def _set_unresponsive(self):
+        if self._silent_since is None:
+            self._silent_since = time.monotonic()
         with self._lock:
             self.responding = False
             self.chip = None
@@ -421,6 +463,9 @@ class Ch9329:
                 if self._port is None:
                     self._stop.wait(RETRY_SEC)
                 continue
+            self._recover()
+            if self._port is None:
+                continue
             if self._probe and time.monotonic() >= self._next_ping:
                 self._ping()
                 self._first_probe.set()
@@ -452,6 +497,93 @@ class Ch9329:
             finally:
                 if done is not None:
                     done.set()
+
+    # ------------------------------------------------------------------ recovery
+    def reset_chip(self):
+        """A person asks for CMD_RESET (the SUT end of a replug)."""
+        with self._lock:
+            self._asked = "reset"
+            self._wake.notify()
+        return {"requested": "reset"}
+
+    def reopen(self):
+        """A person asks to reopen the serial port (the PC end of a replug)."""
+        with self._lock:
+            self._asked = "reopen"
+            self._wake.notify()
+        return {"requested": "reopen"}
+
+    def _note_recovery(self, action, why):
+        self.recovery.append({"t": now_ms(), "action": action, "why": why})
+
+    def _recover(self):
+        """One step of getting a stuck chip back. Worker thread only."""
+        with self._lock:
+            asked, self._asked = self._asked, None
+        now = time.monotonic()
+        if asked == "reopen":
+            self._note_recovery("reopen", "操作者要求重開序列埠")
+            self._reopen_port()
+            return
+        if asked == "reset":
+            self._note_recovery("reset", "操作者要求重設晶片")
+            self._send_reset()
+            return
+        if self._opener is None or now - self._last_step < RECOVER_GAP_SEC:
+            return
+        if self._silent_since is not None and now - self._silent_since >= SILENT_RECOVER_SEC:
+            self._last_step = now
+            self._step += 1
+            if self._step == 1:
+                self._note_recovery("reopen", "CH9329 沒有回應：重開序列埠")
+                self._reopen_port()
+            elif self._step == 2:
+                self._note_recovery("reset", "重開序列埠後還是沒回應：送重設指令並再重開一次")
+                self._send_reset(blind=True)
+                self._reopen_port()
+            elif self._step == 3:
+                self._note_recovery("give_up", "自動恢復失敗")
+                with self._lock:
+                    self.reason = ("CH9329 沒有回應，自動重開序列埠和重設晶片都沒用。"
+                                   "請把模組兩端（測試機那頭和電腦那頭）都拔下再插回。")
+                    self.last_error = self.reason
+            return
+        seen = self.target_seen
+        if (self._unseen_since is not None and now - self._unseen_since >= UNSEEN_RESET_SEC
+                and self._resets < MAX_RESETS and seen is not None and _safe_call(seen)):
+            self._last_step = now
+            self._resets += 1
+            self._note_recovery("reset", "測試機有畫面，但還沒認到鍵鼠模組：重設晶片")
+            self._send_reset()
+
+    def _reopen_port(self):
+        with self._lock:
+            port, self._port = self._port, None
+            self.reconnects += 1
+        self._set_offline("正在重開鍵鼠模組的序列埠")
+        try:
+            if port is not None:
+                port.close()
+        except Exception:  # noqa: BLE001 - it is being replaced anyway
+            pass
+        self._silent_since = None   # measure the new port from scratch
+
+    def _send_reset(self, blind=False):
+        """CMD_RESET; the chip restarts and rejoins the SUT's USB."""
+        if self._port is None:
+            return
+        try:
+            if blind:
+                self._port.write(bytes(ch9329_frame(CMD_RESET, b"")))
+            else:
+                self._transact(ch9329_frame(CMD_RESET, b""), CMD_RESET)
+        except Exception:  # noqa: BLE001 - a chip that is restarting may not answer
+            pass
+        with self._lock:
+            self._carry.clear()
+        self._resync = True
+        self._unseen_since = None
+        self._next_ping = time.monotonic() + RESET_SETTLE_SEC
 
     def _transact(self, frame, reply_to):
         """Write one frame; with ``reply_to`` wait for that command's answer."""
@@ -579,7 +711,8 @@ class Ch9329:
                    "configured_baud": self.configured_baud,
                    "reports": self.reports, "errors": self.errors,
                    "dropped_moves": self.dropped_moves, "queued": len(self._work),
-                   "last_error": self.last_error, "pointer": list(self._pos)}
+                   "last_error": self.last_error, "pointer": list(self._pos),
+                   "recovery": list(self.recovery)[-10:]}
         chip = self.chip
         if chip is not None:
             out["chip"] = chip.as_dict()

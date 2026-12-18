@@ -21,7 +21,7 @@ ch9329_baud = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ch9329_baud)
 
 from kvm_scope.core import ch9329, hid, kvm  # noqa: E402
-from kvm_scope.core.ch9329 import (CMD_GET_INFO, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
+from kvm_scope.core.ch9329 import (CMD_GET_INFO, CMD_RESET, CMD_KB, CMD_MS_ABS, CMD_MS_REL,
                                          Ch9329, MIN_FRAME_GAP_SEC,
                                          build_response, parse_response)  # noqa: E402
 from kvm_scope.core.errors import ToolError  # noqa: E402
@@ -523,6 +523,93 @@ class HotPlugTests(unittest.TestCase):
         self.assertFalse(manager.status()["held"])
         self.assertTrue(manager.status()["active"])   # 操作不結束，等接回
         self.assertFalse(manager.stop()["active"])
+
+
+class RecoveryTests(unittest.TestCase):
+    """SUT 重開機後模組卡住：自動重開序列埠、重設晶片，最後才請人拔插。"""
+
+    class Cable(HotPlugTests.Cable):
+        def __init__(self, answer_from_port=0, unseen_until_reset=False):
+            super().__init__()
+            self.answer_from_port = answer_from_port   # 0: every port answers
+            self.unseen = unseen_until_reset
+            self.resets = 0
+
+        def __call__(self, baud):
+            port = RecoveryTests.Port(self, baud, len(self.ports))
+            self.ports.append(port)
+            return port
+
+    class Port(HotPlugTests.PluggedPort):
+        def __init__(self, cable, baud, index):
+            super().__init__(cable, baud)
+            self.answers = index >= cable.answer_from_port
+            self.usb_connected = not cable.unseen
+
+        def _answer(self, cmd, payload):
+            if cmd == CMD_RESET:
+                self.cable.resets += 1
+                self.cable.unseen = False
+                self.usb_connected = True
+            super()._answer(cmd, payload)
+
+    def setUp(self):
+        for name, value in (("PING_SEC", 0.03), ("RETRY_SEC", 0.02),
+                            ("RESPONSE_TIMEOUT_SEC", 0.02), ("SILENT_RECOVER_SEC", 0.1),
+                            ("UNSEEN_RESET_SEC", 0.1), ("RECOVER_GAP_SEC", 0.15),
+                            ("RESET_SETTLE_SEC", 0.02), ("FIRST_PROBE_WAIT_SEC", 0.1)):
+            patcher = mock.patch.object(ch9329, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def backend(self, cable):
+        backend = Ch9329("COM9", baud=115200, opener=cable)
+        self.addCleanup(backend.close)
+        return backend
+
+    def actions(self, backend):
+        return [r["action"] for r in backend.info()["recovery"]]
+
+    def test_silent_chip_comes_back_after_reopen(self):
+        cable = self.Cable(answer_from_port=1)
+        backend = self.backend(cable)
+        wait_until(lambda: backend.responding, timeout=3, what="重開序列埠後恢復")
+        self.assertEqual(self.actions(backend)[:1], ["reopen"])
+        self.assertIn("ok", self.actions(backend))
+        backend.send_keyboard(0, [0x04])
+
+    def test_gives_up_and_asks_for_a_replug(self):
+        cable = self.Cable(answer_from_port=99)
+        backend = self.backend(cable)
+        wait_until(lambda: "give_up" in self.actions(backend), timeout=4, what="放棄並請人拔插")
+        self.assertEqual(self.actions(backend), ["reopen", "reset", "give_up"])
+        self.assertIn("拔下再插回", backend.info()["reason"])
+        self.assertTrue(any(f[3] == CMD_RESET for p in cable.ports for f in p.frames))
+
+    def test_reset_when_sut_shows_a_picture_but_has_no_keyboard(self):
+        cable = self.Cable(unseen_until_reset=True)
+        backend = self.backend(cable)
+        backend.target_seen = lambda: True
+        wait_until(lambda: cable.resets == 1, timeout=3, what="重設晶片")
+        wait_until(lambda: backend.chip and backend.chip.usb_connected, what="測試機認到模組")
+        self.assertEqual(self.actions(backend), ["reset", "ok"])
+
+    def test_no_reset_when_the_sut_may_be_off(self):
+        for seen in (None, lambda: False, lambda: 1 / 0):
+            cable = self.Cable(unseen_until_reset=True)
+            backend = self.backend(cable)
+            backend.target_seen = seen
+            time.sleep(0.5)
+            self.assertEqual(cable.resets, 0, seen)
+            backend.close()
+
+    def test_person_can_reset_or_reopen(self):
+        cable = self.Cable()
+        backend = self.backend(cable)
+        backend.reset_chip()
+        wait_until(lambda: cable.resets == 1, what="手動重設")
+        backend.reopen()
+        wait_until(lambda: len(cable.ports) == 2 and backend.responding, what="手動重開")
 
 
 class KvmIntegrationTests(unittest.TestCase):

@@ -286,6 +286,10 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/console/target?sut_id=sut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
+    def test_hid_recover_needs_ch9329(self):
+        status, body = self.request("POST", "/api/hid/recover", {"action": "reset"})
+        self.assertEqual((status, body["error"]["code"]), (400, "INVALID_REQUEST"))
+
     def test_bios_guard_routes(self):
         self.register_sut()
         self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})

@@ -405,6 +405,8 @@ class Api:
                 dy=body_int(body, "dy", 0, -2048, 2048) if body.get("dy") is not None else None,
                 rel=bool(body.get("rel"))))
         # HID backend config (K2): local-only write to hid.json, live after restart.
+        if method == "POST" and path == "/api/hid/recover":
+            return ok(self.service.kvm.recover(body_str(body, "action")))
         if method == "GET" and path == "/api/hid/config":
             return ok(self.service.hid_config_get())
         if method == "POST" and path == "/api/hid/config":
