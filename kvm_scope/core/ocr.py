@@ -149,9 +149,12 @@ class OcrReader:
             self._close()
 
     # ------------------------------------------------------------------ reading
-    def read(self, jpeg, region=None):
-        """{"width", "height", "lines": [{text,x,y,w,h,score,highlight?}], "text", "ms"}"""
-        head = json.dumps({"region": list(region) if region else None}).encode()
+    def read(self, jpeg, region=None, layout=False):
+        """{"width", "height", "lines": [{text,x,y,w,h,score,highlight?}], "text", "ms"}
+
+        layout: also text and background colours per line, focus frames and
+        switches, and small or doubtful lines read again enlarged (screen.py)."""
+        head = json.dumps({"region": list(region) if region else None, "layout": bool(layout)}).encode()
         with self._lock:
             self._start()
             self._last_use = began = time.monotonic()
@@ -166,8 +169,9 @@ class OcrReader:
         if "error" in out:
             raise ToolError("OCR_FAILED", f"文字辨識失敗：{out['error']}", 422)
         mark_highlights(out["lines"])
-        for line in out["lines"]:
-            line.pop("bg", None)
+        if not layout:
+            for line in out["lines"]:
+                line.pop("bg", None)
         out["text"] = as_text(out["lines"])
         out["ms"] = round((self._last_use - began) * 1000)
         return out

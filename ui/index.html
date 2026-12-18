@@ -145,6 +145,10 @@
         <div class="tb-resizer" aria-label="拖拉調整 log 面板寬度"></div>
         <div class="tb-split__aside ba-aside" id="bench-aside">
           <div class="ba-aside__head">
+            <div class="tb-seg" id="aside-view" role="group" aria-label="右側顯示什麼">
+              <button class="tb-seg__btn" type="button" aria-pressed="true" data-view="log">Log</button>
+              <button class="tb-seg__btn" type="button" aria-pressed="false" data-view="screen" title="AI 用 read_screen 看到的畫面：頁面、選項、目前值和焦點">畫面解析</button>
+            </div>
             <div class="tb-seg tb-hidden" id="bench-src" role="group" aria-label="顯示哪條線">
               <button class="tb-seg__btn" type="button" aria-pressed="true" data-src="log">UART log</button>
               <button class="tb-seg__btn" type="button" aria-pressed="false" data-src="console">Console</button>
@@ -152,6 +156,19 @@
             <strong id="bench-title">UART log</strong><span class="tb-muted tb-small tb-mono" id="bench-sub"></span>
           </div>
           <div id="bench-log" class="ba-log"></div>
+          <div class="ba-screen tb-stack" id="screen-pane">
+            <div class="tb-row"><button class="tb-btn tb-btn--sm" id="scr-read" type="button"><i data-tb-icon="refresh-cw"></i>重新解析</button>
+              <label class="tb-switch"><input type="checkbox" id="scr-auto" checked>畫面變了自動解析</label><span class="tb-spacer"></span><span class="tb-badge tb-hidden" id="scr-state"></span></div>
+            <p class="tb-muted tb-small ba-screen__empty" id="scr-empty">先開啟畫面。</p>
+            <div class="tb-stack tb-hidden" id="scr-body">
+              <div><div class="tb-small tb-muted">目前畫面</div><b id="scr-summary"></b><div class="tb-small" id="scr-meta"></div></div>
+              <div class="tb-table-wrap" id="scr-table"><table class="tb-table ba-scr-table"><thead><tr><th>選項</th><th>目前值</th></tr></thead><tbody id="scr-opts"></tbody></table></div>
+              <div class="tb-small" id="scr-menu"></div>
+              <div class="tb-small tb-muted" id="scr-keys"></div>
+              <pre class="ba-pre tb-hidden" id="scr-text"></pre>
+              <div class="tb-small tb-muted">AI 拿到的就是這些整理好的文字；判斷不確定時才看截圖。</div>
+            </div>
+          </div>
           <form class="ba-console" id="con-form" autocomplete="off">
             <span class="ba-console__prompt tb-mono">&gt;</span>
             <input class="tb-input tb-input--mono" id="con-text" placeholder="Console 輸入，Enter 送出">

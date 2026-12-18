@@ -20,7 +20,7 @@ import uuid
 from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
-from . import framediff
+from . import framediff, screen
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -142,6 +142,7 @@ class Service:
                               backend=hid_backend, config=self.hid_config)
         self.kvm.set_target_seen(self._sut_shows_picture)
         self.combos = KeyCombos(self.storage.root)
+        self.last_screen = None
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
                                self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
                                self.storage.append_event)
@@ -400,6 +401,45 @@ class Service:
         out = self.ocr.read(jpeg, region)
         self.framediff.check(meta["seq"], jpeg)      # so `since` also works after reading text
         return {"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"], **out}
+
+    def read_screen(self, settle_ms=500, timeout_ms=4000, since=None):
+        """The screen as a structure (screen.py), read once it has stopped changing.
+
+        A menu that is still drawing, or a page half-way through switching, reads
+        as nonsense: wait until the picture has been the same for ``settle_ms``,
+        at most ``timeout_ms``; ``stable`` says whether that happened."""
+        last_out = self.last_screen
+        if since is not None and last_out is not None and last_out["seq"] == since:
+            meta, jpeg = self.video.frame(wait_ms=2000)
+            if not self.framediff.check(meta["seq"], jpeg, since=since)["changed"]:
+                return dict(last_out, unchanged=True)   # the page polls; no OCR for the same picture
+        began = time.monotonic()
+        deadline = began + max(0, min(int(timeout_ms), 15_000)) / 1000.0
+        settle = max(0, min(int(settle_ms), 5000)) / 1000.0
+        meta, jpeg = self.video.frame(wait_ms=2000)
+        last = framediff.shrink(jpeg)
+        same_since, stable = time.monotonic(), settle == 0
+        while not stable and time.monotonic() < deadline:
+            got = self.video.wait_frame(meta["seq"], min(1.0, max(0.05, deadline - time.monotonic())))
+            if got is None:
+                if time.monotonic() - same_since >= settle:
+                    stable = True       # no new frame: the picture did not change either
+                continue
+            meta, jpeg = got
+            grey = framediff.shrink(jpeg)
+            if grey[:4] != last[:4] or framediff.changed_cells(last[4], grey[4], grey[2], grey[3]):
+                last, same_since = grey, time.monotonic()
+            elif time.monotonic() - same_since >= settle:
+                stable = True
+        waited = round((time.monotonic() - began) * 1000)
+        read = self.ocr.read(jpeg, layout=True)
+        self.framediff.check(meta["seq"], jpeg)
+        out = screen.parse(read)
+        out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
+                    "width": read["width"], "height": read["height"], "stable": stable,
+                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out)})
+        self.last_screen = out
+        return out
 
     def video_wait_text(self, text, gone=False, region=None, timeout_ms=10_000):
         return self.ocr.wait(self.video.frame, text, gone, region, timeout_ms)

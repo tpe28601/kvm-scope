@@ -456,6 +456,13 @@ class Api:
             return ok(self.service.recorder.save_recent(body_int(body, "seconds", 30, 1, 30)))
         if method == "POST" and path == "/api/video/record/folder":
             return ok(self.service.recorder.open_folder())
+        if method == "POST" and path == "/api/screen/read":
+            since = body.get("since")
+            return ok(self.service.read_screen(body_int(body, "settle_ms", 500, 0, 5000),
+                                               body_int(body, "timeout_ms", 4000, 0, 15000),
+                                               since=body_int(body, "since", 0, 0, 2 ** 53) if since is not None else None))
+        if method == "GET" and path == "/api/screen/last":
+            return ok(self.service.last_screen)
         if method == "POST" and path == "/api/video/text":
             return ok(self.service.video_text(parse_region(body.get("region"))))
         # ----- optional parts (the settings page; on purpose not offered as MCP tools) -----

@@ -171,6 +171,16 @@ TOOLS = {
         "changed_boxes [[x,y,w,h]] in screen pixels. ignore lists rectangles to leave out of the "
         "comparison, such as a clock; a change inside them is not reported.",
         {"wait_ms": integer(0, 15000), "since": integer(1, 2 ** 53), "ignore": RECTS}),
+    "read_screen": tool(
+        "Read the SUT's screen as a structure, after waiting until it stops changing: kind "
+        "(bios / uefi_shell / post / os / unknown); for BIOS Setup also the page, the left menu or "
+        "the tab bar with the selected entry, every option with its current value (switches read "
+        "ON/OFF from the picture), which option has the focus, the 'N changes were made' "
+        "counter, footer buttons and the key legend. Use this first in BIOS Setup instead of "
+        "capture_frame: it is cheaper and already lined up. It is a reading of pixels: when "
+        "confidence is low, focus is null where you expect one, a value looks wrong, or before "
+        "saving, take a capture_frame. 'at' is the label's centre in screen pixels.",
+        {"settle_ms": integer(0, 5000)}),
     "read_screen_text": tool(
         "Read the text on the captured screen (OCR on this computer). Much cheaper than "
         "capture_frame: use it to check where you are, read a value or find what to click. Each "
@@ -930,6 +940,15 @@ class Server:
             if diff["reason"]:
                 meta["compare_note"] = diff["reason"]
         return FrameResult(meta, data, mime)
+
+    def tool_read_screen(self, settle_ms=None):
+        out = self._post("/api/screen/read", {} if settle_ms is None else {"settle_ms": settle_ms})
+        keep = ("summary", "kind", "style", "stable", "confidence", "title", "page", "changes",
+                "focus", "tabs", "menu", "options", "buttons", "keys", "help", "seq", "width", "height")
+        res = {k: out[k] for k in keep if out.get(k) not in (None, [], "")}
+        if out.get("kind") != "bios" or out.get("confidence", 0) < 0.5:
+            res["text"] = out.get("text", "")
+        return res
 
     def tool_read_screen_text(self, region=None):
         out = self._post("/api/video/text", {"region": region} if region else {})

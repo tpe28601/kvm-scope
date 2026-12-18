@@ -434,6 +434,81 @@ document.querySelectorAll("#bench-src [data-src]").forEach((b) => b.addEventList
   benchSync(true);
 }));
 
+/* 右側：Log 或「畫面解析」（AI 的 read_screen 看到的樣子）。 */
+var scrView = localStorage.getItem("bench.view") === "screen" ? "screen" : "log";
+var scrBusy = false, scrSeq = 0, scrTimer = null;
+var SCR_KIND = { bios: "BIOS Setup", uefi_shell: "UEFI Shell", post: "開機畫面", os: "作業系統", unknown: "認不出來的畫面" };
+function scrSetView(view) {
+  scrView = view;
+  localStorage.setItem("bench.view", view);
+  $("bench-aside").classList.toggle("is-screen", view === "screen");
+  for (const b of $("aside-view").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.view === view ? "true" : "false");
+  if (view === "screen") scrRead(true);
+}
+for (const b of $("aside-view").querySelectorAll("button")) b.addEventListener("click", () => scrSetView(b.dataset.view));
+function scrEmpty(msg) {
+  $("scr-empty").textContent = msg;
+  $("scr-empty").classList.remove("tb-hidden");
+  $("scr-body").classList.add("tb-hidden");
+  $("scr-state").classList.add("tb-hidden");
+}
+function scrShow(r) {
+  if (!r) return;
+  scrSeq = r.seq;
+  $("scr-empty").classList.add("tb-hidden");
+  $("scr-body").classList.remove("tb-hidden");
+  const unsure = r.kind === "bios" && r.confidence < 0.5;
+  const st = $("scr-state");
+  st.textContent = !r.stable ? "畫面還在變" : unsure ? "不太確定" : "已穩定";
+  st.className = "tb-badge " + (!r.stable || unsure ? "tb-badge--warn" : "tb-badge--ok");
+  const bios = r.kind === "bios";
+  $("scr-summary").textContent = bios ? `${SCR_KIND.bios}（${r.style === "graphical" ? "圖形化" : "文字模式"}）${r.page ? ` · 頁 ${r.page}` : ""}` : SCR_KIND[r.kind] || r.kind;
+  const meta = [];
+  if (bios && r.focus) meta.push(`焦點 ${r.focus}`);
+  if (r.changes != null) meta.push(`變更 ${r.changes} 項`);
+  if (bios) meta.push(`信心 ${r.confidence}`);
+  meta.push(`辨識 ${r.ocr_ms} ms`);
+  $("scr-meta").textContent = meta.join(" · ");
+  const rows = (r.options || []).map((o) => {
+    const tr = el("tr", o.kind === "section" ? "is-section" : o.focused ? "is-focus" : "");
+    if (o.kind === "section") { const td = el("td", "", o.label); td.colSpan = 2; tr.append(td); }
+    else tr.append(el("td", "", (o.focused ? "▶ " : "") + o.label), el("td", "", o.value == null ? "—" : o.value));
+    return tr;
+  });
+  $("scr-opts").replaceChildren(...rows);
+  $("scr-table").classList.toggle("tb-hidden", !rows.length);
+  const list = (title, items) => {
+    if (!items.length) return [];
+    const out = [el("span", "tb-muted", title + "：")];
+    items.forEach((m, k) => { if (k) out.push(" · "); out.push(el("span", m.selected ? "ba-scr-sel" : "", m.name)); });
+    const div = el("div", "");
+    div.append(...out);
+    return [div];
+  };
+  const extra = [...list("左側選單", r.menu || []), ...list("分頁", r.tabs || [])];
+  if ((r.buttons || []).length) { const div = el("div", ""); div.append(el("span", "tb-muted", "底部按鈕："), r.buttons.join(" · ")); extra.push(div); }
+  $("scr-menu").replaceChildren(...extra);
+  $("scr-keys").textContent = (r.keys || []).length ? "按鍵說明：" + r.keys.join(" · ") : "";
+  const showText = !bios || unsure;
+  $("scr-text").classList.toggle("tb-hidden", !showText);
+  $("scr-text").textContent = showText ? (r.text || "").split("\n").slice(0, 40).join("\n") : "";
+}
+async function scrRead(force) {
+  if (scrBusy || scrView !== "screen" || curPage !== "bench") return;
+  if (!vidLast || vidLast.state !== "running") { scrEmpty("先開啟畫面。"); return; }
+  scrBusy = true;
+  try {
+    scrShow(await post("/api/screen/read", force || !scrSeq ? { settle_ms: 400 } : { settle_ms: 400, since: scrSeq }));
+  } catch (err) {
+    const m = err.message;
+    scrEmpty(/^OCR_NOT_INSTALLED/.test(m) ? "還沒安裝文字辨識（OCR）：到 設定 › 模組狀態 安裝後就能用。"
+      : /^VIDEO_/.test(m) ? "先開啟畫面。" : "解析失敗：" + m.replace(/^[A-Z_]+: /, ""));
+  } finally { scrBusy = false; }
+}
+$("scr-read").addEventListener("click", () => scrRead(true));
+scrTimer = setInterval(() => { if ($("scr-auto").checked) scrRead(false); }, 2000);
+setTimeout(() => scrSetView(scrView), 0);   // vidLast 在下面才宣告
+
 async function startCapture(sutId, kind) {
   try { await post("/api/captures/start", { sut_id: sutId, kind }); toast("開始收集", "ok"); await pollState(); } catch (err) { fail(err); }
 }
