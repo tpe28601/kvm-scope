@@ -45,7 +45,7 @@ args = ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
 }
 ```
 
-## 工具分組（56 個）
+## 工具分組
 
 | 群 | 工具 |
 |---|---|
@@ -57,8 +57,9 @@ args = ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
 | 非同步 | `wait_for_log` `get_task` `cancel_task` `list_tasks` |
 | 時間線 | `get_events` |
 | Video | `list_video_devices` `open_video_device` `close_video_device` `video_status` `capture_frame` `record_screen` |
-| 畫面文字（要先裝 OCR） | `read_screen_text` `wait_for_text` |
-| 鍵盤滑鼠 | `hid_status` `hid_key` `hid_type` `hid_mouse` `hid_actions`（送出需本機授權 `console_hid`） |
+| 畫面文字（要先裝 OCR） | `read_screen` `read_screen_text` `wait_for_text` |
+| BIOS Setup（要先裝 OCR；動作需本機授權 `console_hid`） | `bios_read_page` `bios_goto` `bios_set` `bios_map_build` |
+| 鍵盤滑鼠 | `hid_status` `hid_key` `hid_type` `hid_mouse` `hid_actions` `click_at`（送出需本機授權 `console_hid`） |
 | 知識庫 | `find_howto` `read_howto` |
 | 記憶（Operational Memory） | `memory_brief` `get_session_state` `update_session_state` `search_memory` `get_device_profile` `get_ui_map` `save_observation` `save_verified_procedure` `list_procedures` `invalidate_memory` |
 | 記憶專案（唯讀） | `get_current_project` `list_projects` |
