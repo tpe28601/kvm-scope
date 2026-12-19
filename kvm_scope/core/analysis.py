@@ -143,7 +143,7 @@ def tail(storage, session_id, max_bytes=4096, after_cursor=0):
         # Return up to max_bytes ending at current end.
         avail = log.total - start
         if avail <= 0:
-            return {"text": "", "start": start, "cursor": start, "total": log.total,
+            return {"text": "", "lines": [], "start": start, "cursor": start, "total": log.total,
                     "dropped": 0, "gaps": log.gaps_between(start, log.total)}
         read_start = max(start, log.total - max_bytes)
         data = log.read_bytes(read_start, log.total - read_start)

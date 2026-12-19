@@ -60,6 +60,14 @@ class TailRangeTests(AnalysisCase):
         self.assertIn("brand new tail line", res["text"])
         self.assertNotIn("line 49", res["text"])  # only new region since cursor
 
+    def test_tail_with_nothing_new_keeps_the_same_fields(self):
+        # 網頁每秒拿上次的 cursor 再讀一次；少了 lines 就會顯示「讀取失敗」
+        first = analysis.tail(self.store, self.sid, max_bytes=64)
+        res = analysis.tail(self.store, self.sid, max_bytes=64, after_cursor=first["cursor"])
+        self.assertEqual(res["lines"], [])
+        self.assertEqual(set(res), set(first))
+        self.assertEqual(res["cursor"], first["cursor"])
+
     def test_time_range_maps_to_offsets(self):
         # first line ts=1_000_000; query a window covering the first chunk only
         res = analysis.read_range(self.store, self.sid, start_ms=1_000_000, end_ms=1_003_000)
