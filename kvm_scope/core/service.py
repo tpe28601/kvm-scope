@@ -283,7 +283,7 @@ class Service:
         mac = self.suts.get(sut_id, live=False).get("mac")
         self.permissions.require(sut_id, "console_hid")
         if not mac:
-            raise ToolError("WAKE_NO_MAC", "這台測試機還沒填網卡 MAC：到 設定 › 測試機 › 編輯 填寫。", 409)
+            raise ToolError("WAKE_NO_MAC", "這台 SUT 還沒填網卡 MAC：到 設定 › SUT › 編輯 填寫。", 409)
         sent = wol.send(mac)
         self.storage.append_event(sut_id, "sut.wake", {"networks": len(sent)})
         return {"sent_from": sent}

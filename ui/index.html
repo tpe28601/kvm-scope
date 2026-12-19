@@ -46,7 +46,7 @@
       </div>
       <div class="tb-metrics">
         <button class="tb-metric" id="m-cap" type="button" data-go="bench"><span class="tb-metric__label">收集中</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
-        <button class="tb-metric" id="m-sut" type="button" data-go="settings" data-set="set-sut"><span class="tb-metric__label">測試機</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
+        <button class="tb-metric" id="m-sut" type="button" data-go="settings" data-set="set-sut"><span class="tb-metric__label">SUT</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
         <button class="tb-metric" id="m-video" type="button" data-go="bench"><span class="tb-metric__label">擷取畫面</span><span class="tb-metric__value">—</span><span class="tb-metric__sub"></span></button>
         <button class="tb-metric" id="m-task" type="button" data-go="records" data-rec="rec-ai"><span class="tb-metric__label">AI 等待中的工作</span><span class="tb-metric__value">—</span><span class="tb-metric__sub">等 log 出現特定內容</span></button>
       </div>
@@ -79,9 +79,9 @@
         <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕（一律 1:1）" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-save" type="button" title="另存目前的畫面" aria-label="另存畫面"><i data-tb-icon="camera"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-text" type="button" title="框選畫面，轉成可以複製的文字" aria-label="畫面轉文字"><i data-tb-icon="scan-text"></i></button>
-        <button class="tb-btn" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+        <button class="tb-btn" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
         <button class="tb-btn" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
-        <button class="tb-btn" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
+        <button class="tb-btn" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <span class="tb-spacer"></span>
         <button class="tb-btn ba-fit-off" id="bench-more" type="button" title="放不下的按鈕收在這裡">更多<i data-tb-icon="chevron-down" data-size="14"></i></button>
         <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
@@ -98,11 +98,11 @@
         </div>
         <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-recenter" type="button" title="把游標推到左上角，再用畫面確認它的位置">對準游標</button>
         <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
-        <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到測試機">貼上文字</button>
-        <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選測試機的畫面，轉成可以複製的文字">畫面轉文字</button>
-        <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+        <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到 SUT">貼上文字</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選 SUT 的畫面，轉成可以複製的文字">畫面轉文字</button>
+        <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
         <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
-        <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
+        <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <button class="tb-btn tb-btn--sm ba-fit-off" id="kvm-more" type="button" title="放不下的按鈕收在這裡">更多<i data-tb-icon="chevron-down" data-size="14"></i></button>
         <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
@@ -135,9 +135,9 @@
               <div class="ba-fsbar__row"><span class="tb-dot tb-dot--ok" id="fs-dot"></span><span class="ba-vstat" id="fs-delay"></span><span class="tb-small" id="fs-why"></span>
                 <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
                 <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button">全部放開</button>
-                <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把測試機的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
+                <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
                 <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
-                <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放測試機的聲音（測試機的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
+                <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
                 <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
             </div>
           </div>
@@ -239,10 +239,10 @@
 
     <!-- ================= 設定 ================= -->
     <section class="ba-page" id="settings" hidden>
-      <div class="tb-page-head"><div><h1 class="tb-page-head__title">設定</h1><div class="tb-page-head__sub">測試機、序列埠、擷取卡與模組。</div></div></div>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">設定</h1><div class="tb-page-head__sub">SUT、序列埠、擷取卡與模組。</div></div></div>
       <div class="tb-settings" id="settings-nav">
         <nav class="tb-settings__nav">
-          <a class="tb-subnav__item" href="#set-sut"><i data-tb-icon="server"></i>測試機</a>
+          <a class="tb-subnav__item" href="#set-sut"><i data-tb-icon="server"></i>SUT</a>
           <a class="tb-subnav__item" href="#set-serial"><i data-tb-icon="cable"></i>序列埠</a>
           <a class="tb-subnav__item" href="#set-hid"><i data-tb-icon="mouse-pointer"></i>鍵盤滑鼠</a>
           <a class="tb-subnav__item" href="#set-video"><i data-tb-icon="monitor"></i>擷取卡</a>
@@ -252,7 +252,7 @@
         <div>
           <section class="tb-settings__panel" id="set-sut">
             <div class="tb-card tb-stack">
-              <div class="tb-row"><h2 class="tb-card__title">測試機</h2><span class="tb-spacer"></span><button class="tb-btn tb-btn--primary" id="sut-add" type="button"><i data-tb-icon="plus"></i>新增測試機</button></div>
+              <div class="tb-row"><h2 class="tb-card__title">SUT</h2><span class="tb-spacer"></span><button class="tb-btn tb-btn--primary" id="sut-add" type="button"><i data-tb-icon="plus"></i>新增 SUT</button></div>
               <div class="tb-table-wrap"><table class="tb-table">
                 <thead><tr><th>名稱</th><th>接法</th><th>序列埠</th><th>狀態</th><th>AI 權限</th><th></th></tr></thead>
                 <tbody id="sut-rows"></tbody></table></div>
@@ -261,12 +261,12 @@
             <div class="tb-card tb-stack ba-mt">
               <div class="tb-row"><h2 class="tb-card__title">滑鼠防休眠</h2><span class="tb-spacer"></span><span class="tb-badge" id="awake-state">關閉</span></div>
               <div class="tb-row">
-                <select class="tb-select ba-w-auto" id="awake-sut" aria-label="測試機"></select>
+                <select class="tb-select ba-w-auto" id="awake-sut" aria-label="SUT"></select>
                 <select class="tb-select ba-w-auto" id="awake-every" aria-label="間隔"><option value="60">每 60 秒</option><option value="240">每 4 分鐘</option></select>
                 <select class="tb-select ba-w-auto" id="awake-hours" aria-label="多久後自動關閉"><option value="2">2 小時後自動關閉</option><option value="8">8 小時後自動關閉</option><option value="24">24 小時後自動關閉</option></select>
                 <button class="tb-btn" id="awake-go" type="button">開始</button>
               </div>
-              <span class="tb-field__hint">定時把滑鼠移一格再移回來，避免測試機鎖定或休眠。有人或 AI 正在操作時不會動。要測睡眠或待機耗電時請關掉。</span>
+              <span class="tb-field__hint">定時把滑鼠移一格再移回來，避免 SUT 鎖定或休眠。有人或 AI 正在操作時不會動。要測睡眠或待機耗電時請關掉。</span>
             </div>
           </section>
           <section class="tb-settings__panel" id="set-serial" hidden>
@@ -305,9 +305,9 @@
               <span class="tb-field__hint">鮑率要和 CH9329 晶片裡存的值一致，兩邊不同會連線失敗、退回模擬裝置（改晶片用 <code>tools/ch9329_baud.py</code>，見 <code>docs/ch9329-baud.md</code>）。這裡只改這台電腦存的 <code>hid.json</code>，不碰晶片。</span>
               <div class="tb-stack tb-hidden" id="hid-recover">
                 <div class="tb-row"><b>卡住時</b><span class="tb-spacer"></span>
-                  <button class="tb-btn tb-btn--sm" id="hid-reset" type="button" title="送重設指令給 CH9329：晶片重開，測試機會重新認一次鍵鼠（等於拔插測試機那頭）">重設晶片</button>
+                  <button class="tb-btn tb-btn--sm" id="hid-reset" type="button" title="送重設指令給 CH9329：晶片重開，SUT 會重新認一次鍵鼠（等於拔插 SUT 那頭）">重設晶片</button>
                   <button class="tb-btn tb-btn--sm" id="hid-reopen" type="button" title="關掉再打開序列埠（等於拔插電腦那頭）">重開序列埠</button></div>
-                <span class="tb-field__hint">晶片沒回應時，服務會先自己重開序列埠，再送重設指令；測試機有畫面卻沒認到鍵鼠時，會自己重設晶片。都沒用才需要你拔插。</span>
+                <span class="tb-field__hint">晶片沒回應時，服務會先自己重開序列埠，再送重設指令；SUT 有畫面卻沒認到鍵鼠時，會自己重設晶片。都沒用才需要你拔插。</span>
                 <pre class="ba-pre" id="hid-recover-log"></pre>
               </div>
             </div>
@@ -335,7 +335,7 @@
                 <div class="tb-list__item"><i data-tb-icon="keyboard"></i><div class="tb-list__main"><div class="tb-list__title">鍵盤滑鼠（HID）</div><div class="tb-list__sub" id="mod-hid-sub">讀取中…</div></div><span class="tb-badge" id="mod-hid">—</span></div>
                 <div class="tb-list__item"><i data-tb-icon="scan-text"></i><div class="tb-list__main"><div class="tb-list__title">畫面文字辨識（OCR）</div><div class="tb-list__sub" id="mod-ocr-sub">讀取中…</div></div><span class="tb-badge" id="mod-ocr">—</span><button class="tb-btn tb-btn--sm" id="ocr-open" type="button" hidden>安裝…</button><button class="tb-btn tb-btn--sm" id="ocr-more" type="button" hidden>管理</button></div>
                 <div class="tb-list__item"><i data-tb-icon="cable"></i><div class="tb-list__main"><div class="tb-list__title">USB 轉串口驅動</div><div class="tb-list__sub" id="mod-drv-sub">讀取中…</div></div><span class="tb-badge" id="mod-drv">—</span><button class="tb-btn tb-btn--sm" id="drv-open" type="button" hidden>安裝…</button></div>
-                <div class="tb-list__item"><i data-tb-icon="download"></i><div class="tb-list__main"><div class="tb-list__title">QR code 收檔案</div><div class="tb-list__sub">待辦：測試機用畫面上的 QR code 傳檔過來。開始做之前，先確認公司規定允許這樣傳檔</div></div><span class="tb-badge">待辦</span></div>
+                <div class="tb-list__item"><i data-tb-icon="download"></i><div class="tb-list__main"><div class="tb-list__title">QR code 收檔案</div><div class="tb-list__sub">待辦：SUT 用畫面上的 QR code 傳檔過來。開始做之前，先確認公司規定允許這樣傳檔</div></div><span class="tb-badge">待辦</span></div>
                 <div class="tb-list__item"><i data-tb-icon="power"></i><div class="tb-list__main"><div class="tb-list__title">電源與燒錄</div><div class="tb-list__sub">需要額外硬體；權限層級已預留</div></div><span class="tb-badge">未安裝</span></div>
               </div></div>
           </section>
@@ -414,13 +414,13 @@
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept id="drv-go">選擇 ZIP…</button></footer>
 </dialog>
 
-<!-- 貼上文字到測試機 -->
+<!-- 貼上文字到 SUT -->
 <dialog class="tb-dialog tb-dialog--md" id="dlg-paste">
   <header class="tb-dialog__head"><h2 class="tb-dialog__title">貼上文字</h2></header>
   <div class="tb-dialog__content tb-stack">
-    <div class="tb-field"><label class="tb-field__label" for="paste-text">要打到測試機的文字</label>
+    <div class="tb-field"><label class="tb-field__label" for="paste-text">要打到 SUT 的文字</label>
       <textarea class="tb-textarea tb-input--mono" id="paste-text" rows="6" maxlength="4096" spellcheck="false"></textarea>
-      <span class="tb-field__hint">只能打英文、數字和半形符號，測試機要切到英文輸入。換行會送出 Enter。</span></div>
+      <span class="tb-field__hint">只能打英文、數字和半形符號，SUT 要切到英文輸入。換行會送出 Enter。</span></div>
     <div class="tb-field__error" id="paste-err" hidden></div>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>開始輸入</button></footer>
@@ -440,7 +440,7 @@
       <div class="tb-row"><select class="tb-select" id="combo-press"><option value="panel">跟著「按法」</option><option value="hold">固定按住幾秒</option><option value="repeat">連按幾秒（例如開機時一直按 F2）</option></select>
       <input class="tb-input ba-press-sec tb-hidden" id="combo-sec" type="number" min="0.5" max="30" step="0.5" value="3" aria-label="秒數"><span class="tb-small tb-muted tb-hidden" id="combo-sec-unit">秒</span></div></div>
     <div class="tb-row tb-hidden" id="combo-order"><span class="tb-small tb-muted">位置</span><button class="tb-btn tb-btn--sm" type="button" id="combo-left">往前</button><button class="tb-btn tb-btn--sm" type="button" id="combo-right">往後</button></div>
-    <div class="tb-small tb-muted">存在這台電腦，每台測試機共用。</div>
+    <div class="tb-small tb-muted">存在這台電腦，每台 SUT 共用。</div>
     <div class="tb-field__error" id="combo-err" hidden></div>
   </div>
   <footer class="tb-dialog__foot"><button class="tb-btn tb-btn--danger tb-hidden" type="button" id="combo-del">刪除</button><span class="tb-spacer"></span><button class="tb-btn" type="button" data-tb-close>取消</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept>儲存</button></footer>
@@ -456,9 +456,9 @@
   <footer class="tb-dialog__foot"><button class="tb-btn" type="button" data-tb-close>關閉</button><button class="tb-btn tb-btn--primary" type="button" data-tb-accept><i data-tb-icon="copy"></i>複製</button></footer>
 </dialog>
 
-<!-- 新增／編輯測試機 -->
+<!-- 新增／編輯 SUT -->
 <dialog class="tb-dialog tb-dialog--md" id="dlg-sut">
-  <header class="tb-dialog__head"><h2 class="tb-dialog__title" id="sut-dlg-title">新增測試機</h2></header>
+  <header class="tb-dialog__head"><h2 class="tb-dialog__title" id="sut-dlg-title">新增 SUT</h2></header>
   <form class="tb-dialog__content tb-stack" id="sut-form" autocomplete="off">
     <div class="tb-grid tb-grid--2">
       <div class="tb-field"><label class="tb-field__label" for="sut-id">代號</label><input class="tb-input tb-input--mono" id="sut-id" required placeholder="例如 sut-a"><span class="tb-field__hint">英數字與 . _ -，建立後不能改</span></div>
@@ -477,7 +477,7 @@
       <div class="tb-field" id="sut-baud-field"><label class="tb-field__label" for="sut-baud">鮑率</label><input class="tb-input" id="sut-baud" type="number" value="115200" min="300" max="4000000"></div>
     </div>
     <datalist id="port-dl"></datalist>
-    <div class="tb-field"><label class="tb-field__label" for="sut-mac">網卡 MAC（選填，網路喚醒用）</label><input class="tb-input tb-input--mono" id="sut-mac" placeholder="00:11:22:33:44:55" autocomplete="off"><span class="tb-field__hint">測試機的 BIOS 要開啟 Wake on LAN，並和這台電腦在同一個網段。</span></div>
+    <div class="tb-field"><label class="tb-field__label" for="sut-mac">網卡 MAC（選填，網路喚醒用）</label><input class="tb-input tb-input--mono" id="sut-mac" placeholder="00:11:22:33:44:55" autocomplete="off"><span class="tb-field__hint">SUT 的 BIOS 要開啟 Wake on LAN，並和這台電腦在同一個網段。</span></div>
     <div class="tb-field"><label class="tb-field__label" for="sut-note">備註</label><input class="tb-input" id="sut-note"></div>
     <div class="tb-field"><span class="tb-field__label">AI 在 BIOS Setup 的防呆</span>
       <label class="tb-switch"><input type="checkbox" id="sut-guard-on" checked>畫面是 BIOS Setup 時，不讓 AI 按這些鍵</label>

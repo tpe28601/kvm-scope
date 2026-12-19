@@ -156,7 +156,7 @@ class AudioMonitor:
     def _winmm(self):
         if self._system is None:
             if os.name != "nt":
-                raise ToolError("NOT_SUPPORTED", "聽測試機的聲音只支援 Windows。", 409)
+                raise ToolError("NOT_SUPPORTED", "聽 SUT 的聲音只支援 Windows。", 409)
             self._system = WinAudio()
         return self._system
 

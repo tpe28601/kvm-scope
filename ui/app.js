@@ -172,7 +172,7 @@ function fillCtx() {
   const sel = $("ctx");
   if (document.activeElement === sel) return;  // 使用者正在選，不要重畫
   if (!suts.length) {
-    sel.replaceChildren(el("option", "", "還沒有測試機"));
+    sel.replaceChildren(el("option", "", "還沒有 SUT"));
     sel.options[0].value = "";
     $("ctx-dot").className = "tb-dot";
     if (sutId) setSut("");
@@ -206,7 +206,7 @@ function setSut(id, quiet) {
 }
 
 /* =====================================================================
- * 輪詢：服務狀態、測試機
+ * 輪詢：服務狀態、SUT
  * ===================================================================== */
 async function pollState() {
   try {
@@ -244,8 +244,8 @@ function renderOverview() {
 
   // 開始使用（全部完成或按過「先隱藏」就不顯示）
   const steps = [
-    { title: "註冊測試機", done: suts.length > 0, desc: suts.length ? `${suts.map(sutName).join("、")} 已註冊` : "接上序列埠後到設定新增", go: ["settings", "set-sut"], act: "到設定新增" },
-    { title: "收集 UART log", done: caps.length > 0, desc: caps.length ? names.join("、") : "在設定 › 測試機按「開始收集」", go: ["settings", "set-sut"], act: "去開始收集" },
+    { title: "註冊 SUT", done: suts.length > 0, desc: suts.length ? `${suts.map(sutName).join("、")} 已註冊` : "接上序列埠後到設定新增", go: ["settings", "set-sut"], act: "到設定新增" },
+    { title: "收集 UART log", done: caps.length > 0, desc: caps.length ? names.join("、") : "在設定 › SUT 按「開始收集」", go: ["settings", "set-sut"], act: "去開始收集" },
     { title: "開啟擷取畫面", done: !!video || lsGet("ba.vidEverOpened") === "1", desc: video ? "擷取卡已開啟" : "工作台按「開啟畫面」", go: ["bench"], act: "打開工作台" },
     { title: "給 AI 權限", done: suts.some((d) => canOperate(d.effective_permission)), desc: "讓 AI 能送 Console 指令和鍵鼠", go: ["settings", "set-sut"], act: "到設定調整" },
   ];
@@ -285,7 +285,7 @@ function renderOverview() {
 
   const list = $("ov-captures");
   const rows = st.captures.filter((c) => c.state !== "stopped" && c.state !== "error");
-  if (!rows.length) list.replaceChildren(el("div", "ba-empty", "目前沒有進行中的收集。到 設定 › 測試機 按「開始收集」。"));
+  if (!rows.length) list.replaceChildren(el("div", "ba-empty", "目前沒有進行中的收集。到 設定 › SUT 按「開始收集」。"));
   else list.replaceChildren(...rows.map((c) => {
     const d = suts.find((x) => x.sut_id === c.sut_id);
     const sess = d && d.sessions.find((s) => s.session_id === c.session_id);
@@ -345,8 +345,8 @@ function eventView(e) {
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
     "guard.key_blocked": [`擋下 AI 按 ${(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
     "guard.released": ["讓 AI 繼續操作", ""],
-    "sut.registered": ["新增測試機", "ok"], "sut.updated": ["修改測試機", ""], "sut.removed": ["移除測試機", "warn"],
-    "dut.registered": ["新增測試機", "ok"], "dut.updated": ["修改測試機", ""], "dut.removed": ["移除測試機", "warn"],  // 0.7.0 and older
+    "sut.registered": ["新增 SUT", "ok"], "sut.updated": ["修改 SUT", ""], "sut.removed": ["移除 SUT", "warn"],
+    "dut.registered": ["新增 SUT", "ok"], "dut.updated": ["修改 SUT", ""], "dut.removed": ["移除 SUT", "warn"],  // 0.7.0 and older
   };
   const [title, kind] = T[e.type] || [e.type, e.type.includes("error") ? "danger" : ""];
   const bits = [who, d.outcome && d.outcome !== "ok" ? `結果：${d.outcome}` : "", d.message ? String(d.message).slice(0, 80) : ""].filter(Boolean);
@@ -433,7 +433,7 @@ function benchSync(force) {
   $("bench-title").classList.toggle("tb-hidden", !!sep);
   const sid = benchWantedSid();
   const sess = d && d.sessions.find((s) => s.session_id === sid);
-  $("bench-sub").textContent = d ? `${sutName(d)} · ${sess ? sess.port.device : "沒有在收集"}` : "還沒有測試機";
+  $("bench-sub").textContent = d ? `${sutName(d)} · ${sess ? sess.port.device : "沒有在收集"}` : "還沒有 SUT";
   let capBtn = $("bench-cap");
   if (d && !sid) {
     if (!capBtn) {
@@ -544,7 +544,7 @@ function updateConsoleUi() {
   const d = curSut();
   const input = $("con-text");
   let why = "";
-  if (!d) why = "還沒有測試機";
+  if (!d) why = "還沒有 SUT";
   else if (d.topology === "log_only") why = `${sutName(d)} 只收 log，不能送指令`;
   else if (!canOperate(d.effective_permission)) why = `${sutName(d)} 只讀，到設定改成「可操作」`;
   else if (conTarget && !conTarget.connected) why = `${sutName(d)} 還沒開始收集，連上後才能送`;
@@ -571,7 +571,7 @@ $("con-form").addEventListener("submit", async (e) => {
     $("con-text").value = "";
     toast(`已送出 ${res.bytes_sent} bytes`, "ok", 1500);
   } catch (err) {
-    fail(String(err.message).includes("PERMISSION_DENIED") ? new Error("沒有權限：到 設定 › 測試機 改成「可操作」") : err);
+    fail(String(err.message).includes("PERMISSION_DENIED") ? new Error("沒有權限：到 設定 › SUT 改成「可操作」") : err);
   }
 });
 
@@ -612,7 +612,7 @@ function vidShowStatus(st) {
   const full = [];
   if (vidSilent(st)) {
     dot.className = "tb-dot tb-dot--warn"; text.textContent = "沒有新畫面";
-    full.push("擷取卡開著，但沒有送來新畫面：測試機可能關機、睡眠或正在重開。恢復後會自動接上。");
+    full.push("擷取卡開著，但沒有送來新畫面：SUT 可能關機、睡眠或正在重開。恢復後會自動接上。");
   } else if (st.state === "running") {
     dot.className = "tb-dot tb-dot--ok";
     const p = f.height ? `${f.height}p` : "開啟中";
@@ -1316,9 +1316,9 @@ async function kvmRefresh() {
     const ready = !fake && !away && !(chip && chip.usb_connected === false);
     $("mod-hid").textContent = fake ? "模擬" : away ? "未連上" : ready ? "已連接" : "待列舉";
     $("mod-hid").className = "tb-badge " + (ready ? "tb-badge--ok" : "tb-badge--warn");
-    $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到測試機）"
+    $("mod-hid-sub").textContent = fake ? "CH9329 還沒接，目前用模擬裝置（只記錄，不會真的送到 SUT）"
       : away ? st.hid.reason
-      : chip && chip.usb_connected === false ? "CH9329 有連上電腦，但測試機尚未列舉（測試機可能關機），按鍵不會生效"
+      : chip && chip.usb_connected === false ? "CH9329 有連上電腦，但 SUT 尚未列舉（SUT 可能關機），按鍵不會生效"
       : `介面：${st.hid.backend}${chip && chip.version ? ` ${chip.version}` : ""}`;
     const note = $("kvm-note");
     if (st.active && !kvmActive) { note.textContent = `${st.sut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
@@ -1327,8 +1327,8 @@ async function kvmRefresh() {
       note.classList.add("tb-hidden");
       kvmCaps = !!(chip && chip.caps_lock);
       if (away) kvmShowState("鍵鼠未連上，自動重連中", st.hid.reason);
-      else if (fake) kvmShowState("操作中（模擬）", "按鍵不會送到測試機。到 設定 › 鍵盤滑鼠 選 CH9329。");
-      else if (chip && chip.usb_connected === false) kvmShowState("測試機沒有認到鍵鼠", "測試機可能關機，或模組的 USB 沒插在測試機上。");
+      else if (fake) kvmShowState("操作中（模擬）", "按鍵不會送到 SUT。到 設定 › 鍵盤滑鼠 選 CH9329。");
+      else if (chip && chip.usb_connected === false) kvmShowState("SUT 沒有認到鍵鼠", "SUT 可能關機，或模組的 USB 沒插在 SUT 上。");
       else kvmShowState("操作中", "");
     } else if (kvmErr) { note.textContent = kvmErr; note.classList.remove("tb-hidden"); }
     else note.classList.add("tb-hidden");
@@ -1402,7 +1402,7 @@ function kvmSetUi(active) {
   $("vid-box").classList.toggle("is-kvm", active);
   $("kvm-start").classList.toggle("tb-hidden", active);
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
-  $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台測試機；切到別的視窗會自動放開按鍵" : "";
+  $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
   kvmShowKeys(false);
   kvmShowBars();
   kvmShowState("操作中", "");
@@ -1412,8 +1412,8 @@ function kvmSetUi(active) {
 }
 async function kvmStart() {
   const d = curSut();
-  if (!d) { toast("先到設定新增測試機", "warn"); return; }
-  if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › 測試機 改成「可操作」`, "warn", 5000); return; }
+  if (!d) { toast("先到設定新增 SUT", "warn"); return; }
+  if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › SUT 改成「可操作」`, "warn", 5000); return; }
   try { await post("/api/kvm/start", { sut_id: d.sut_id }); } catch (err) { fail(err); return; }
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmAway = false; kvmErr = "";
@@ -1539,7 +1539,7 @@ async function kvmPress(codes, { special = "", label = "", press = "panel", seco
   }
 }
 
-/* 我的組合鍵：存在服務端（這台電腦），每台測試機共用。右鍵編輯。 */
+/* 我的組合鍵：存在服務端（這台電腦），每台 SUT 共用。右鍵編輯。 */
 var kvmCombos = [];
 var KVM_MOD_NAME = { ControlLeft: "Ctrl", ShiftLeft: "Shift", AltLeft: "Alt", MetaLeft: "Win" };
 var KVM_MAIN_KEYS = ["", ...Array.from({ length: 12 }, (_, i) => "F" + (i + 1)), "Escape", "Enter", "Tab", "Space", "Backspace", "Delete", "Insert",
@@ -1650,7 +1650,7 @@ $("kvm-mine").addEventListener("contextmenu", (e) => {
 });
 $("combo-del").addEventListener("click", async () => {
   const c = kvmCombos.find((x) => x.id === comboEdit.id);
-  if (!c || !(await tbConfirm({ title: `刪除「${c.label}」？`, message: "這個按鈕會從每台測試機的按鍵面板拿掉。", accept: "刪除", danger: true }))) return;
+  if (!c || !(await tbConfirm({ title: `刪除「${c.label}」？`, message: "這個按鈕會從每台 SUT 的按鍵面板拿掉。", accept: "刪除", danger: true }))) return;
   if (await comboSave(kvmCombos.filter((x) => x.id !== c.id), "已刪除")) $("dlg-combo").close();
 });
 for (const [id, step] of [["combo-left", -1], ["combo-right", 1]]) $(id).addEventListener("click", () => {
@@ -1668,8 +1668,8 @@ var KVM_SYSRQ_WAIT = { r: 1000, e: 5000, i: 2000, s: 3000, u: 2000, b: 0 };
 async function kvmSysrq(steps) {
   const safe = steps.length > 1;
   const ok = await tbConfirm({ title: safe ? "安全重開 Linux？" : "立即重開 Linux？", danger: true, accept: "重開",
-    message: safe ? "會先關掉測試機上所有程式、寫入磁碟，再重開，約 13 秒。途中按「全部放開」可以停下來。"
-      : "不會存檔，也不會寫入磁碟，測試機會馬上重開。" });
+    message: safe ? "會先關掉 SUT 上所有程式、寫入磁碟，再重開，約 13 秒。途中按「全部放開」可以停下來。"
+      : "不會存檔，也不會寫入磁碟，SUT 會馬上重開。" });
   if (!ok || !kvmActive) return;
   const run = ++kvmSysrqRun;
   for (const c of steps) {
@@ -1677,7 +1677,7 @@ async function kvmSysrq(steps) {
     kvmPush({ t: "sp", name: "sysrq_" + c });
     await kvmSleep(KVM_SYSRQ_WAIT[c]);
   }
-  toast("重開指令已送出。沒有反應的話，可能是測試機沒開放 SysRq", "", 6000);
+  toast("重開指令已送出。沒有反應的話，可能是 SUT 沒開放 SysRq", "", 6000);
 }
 async function kvmTap(codes, holdMs) {
   for (const code of codes) kvmPush({ t: "kd", code });
@@ -1729,7 +1729,7 @@ const pasteDlg = tbDialog("#dlg-paste", {
     const bad = [...new Set([...text].filter((ch) => !kvmCharCodes(ch)))];
     const err = !text ? "先輸入文字。"
       : bad.length ? `這些字打不出來：${bad.slice(0, 8).join(" ")}`
-      : kvmCaps ? "測試機的 Caps Lock 開著，大小寫會相反。先關掉再輸入。" : "";
+      : kvmCaps ? "SUT 的 Caps Lock 開著，大小寫會相反。先關掉再輸入。" : "";
     $("paste-err").textContent = err; $("paste-err").hidden = !err;
     if (err) return false;
     $("paste-text").value = "";          // 可能是密碼，不留在頁面上
@@ -1746,7 +1746,7 @@ $("kvm-paste").addEventListener("click", () => {
   pasteDlg.open();
 });
 
-/* 畫面轉文字：在影像上拉一個框，後端只讀那一塊。選取時鍵盤和滑鼠都不送到測試機。 */
+/* 畫面轉文字：在影像上拉一個框，後端只讀那一塊。選取時鍵盤和滑鼠都不送到 SUT。 */
 const textDlg = tbDialog("#dlg-text", {
   // 在 Hub 的內嵌頁裡剪貼簿 API 可能被擋，所以先用選取再複製
   onAccept: () => {
@@ -1867,7 +1867,7 @@ document.addEventListener("click", async (e) => {
   b.disabled = false;
 });
 
-/* 聽測試機的聲音：由服務播放，不經過瀏覽器，所以在 Hub 裡也不需要麥克風權限。 */
+/* 聽 SUT 的聲音：由服務播放，不經過瀏覽器，所以在 Hub 裡也不需要麥克風權限。 */
 var listenOn = false, listenAt = 0;
 function listenShow(a, state) {
   const was = listenOn;
@@ -1880,7 +1880,7 @@ function listenShow(a, state) {
   }
   if (was && !listenOn && a && a.error) toast(a.error, "warn", 8000);
   if (listenOn && listenAt && !a.heard && Date.now() - listenAt > 8000) {
-    toast("還沒有聽到聲音：測試機的播放裝置要選 HDMI，並播放一段聲音試試", "", 8000);
+    toast("還沒有聽到聲音：SUT 的播放裝置要選 HDMI，並播放一段聲音試試", "", 8000);
     listenAt = 0;
   }
 }
@@ -2092,7 +2092,7 @@ $("kvm-recenter").addEventListener("click", async () => {
     await kvmQueueIdle(); await kvmSleep(380);
     const bb = await kvmCursorDiff(before, await kvmFrameBlob());
     // 兩張都一樣＝沒看到游標；差太大一塊＝畫面自己在變。兩種都不知道游標在哪，不能當成對準。
-    if (!bb) toast("沒有對準：畫面上找不到游標。確認測試機在 BIOS Setup 且鍵鼠有連上，再按一次。", "warn", 6000);
+    if (!bb) toast("沒有對準：畫面上找不到游標。確認 SUT 在 BIOS Setup 且鍵鼠有連上，再按一次。", "warn", 6000);
     else if (bb.x2 - bb.x1 > 200 || bb.y2 - bb.y1 > 200) toast("沒有對準：畫面正在變動，等它停下來再按一次。", "warn", 6000);
     else {
       const tip = { x: Math.max(0, bb.x2 - 26), y: Math.max(0, bb.y2 - 30) };  // blob 右下角是游標現況，尖端減 icon 尺寸
@@ -2175,7 +2175,7 @@ window.addEventListener("pagehide", () => {
     headers: { "X-Toolbox-Request": "1", "Content-Type": "application/json" },
     body: JSON.stringify({ reason: "page_closed" }) }).catch(() => {});
 });
-/* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到測試機（長按 Esc 離開） */
+/* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到 SUT（長按 Esc 離開） */
 function kvmLockKeyboard() {
   if (!kvmActive || kvmLocked || !document.fullscreenElement) return;
   if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
@@ -2335,7 +2335,7 @@ function fillActivitySutSelect() {
   if (document.activeElement === sel) return;
   const current = sel.value || sutId || "mcp";
   const opts = [...suts.map((d) => { const o = el("option", "", sutName(d)); o.value = d.sut_id; return o; })];
-  const m = el("option", "", "AI（不分測試機）"); m.value = "mcp"; opts.push(m);
+  const m = el("option", "", "AI（不分 SUT）"); m.value = "mcp"; opts.push(m);
   sel.replaceChildren(...opts);
   sel.value = opts.some((o) => o.value === current) ? current : opts[0].value;
 }
@@ -2393,7 +2393,7 @@ async function memRefresh(first) {
       const s = t.state || {};
       const kv = el("dl", "tb-kv ba-mt-s");
       const add = (k, v) => { if (v) kv.append(el("dt", "", k), el("dd", "", v)); };
-      add("測試機", sutName(suts.find((d) => d.sut_id === t.sut_id)) || t.sut_id);
+      add("SUT", sutName(suts.find((d) => d.sut_id === t.sut_id)) || t.sut_id);
       add("已完成", s.progress && s.progress.length ? s.progress.map(String).join("；") : "");
       add("下一步", s.next && s.next.length ? s.next.map(String).join("；") : "");
       add("最後驗證", t.last_verified || "");
@@ -2541,7 +2541,7 @@ function renderSutTable(force) {
   if (!force && (sig === sutSig || tbody.contains(document.activeElement))) return;
   sutSig = sig;
   if (!suts.length) {
-    const td = el("td", "ba-empty", "還沒有測試機。按「新增測試機」，選它接的序列埠。"); td.colSpan = 6;
+    const td = el("td", "ba-empty", "還沒有 SUT。按「新增 SUT」，選它接的序列埠。"); td.colSpan = 6;
     const tr = el("tr"); tr.append(td); tbody.replaceChildren(tr);
     return;
   }
@@ -2638,7 +2638,7 @@ async function removeSut(d) {
   try { await post(`/api/suts/${enc(d.sut_id)}/remove`, {}); toast("已移除", "ok"); await pollState(); renderSutTable(true); } catch (err) { fail(err); }
 }
 
-// 新增／編輯測試機
+// 新增／編輯 SUT
 let sutMode = "create";
 const sutDlg = tbDialog("#dlg-sut", { onAccept: () => { saveSut(); return false; } });
 $("sut-topology").addEventListener("change", () => {
@@ -2679,7 +2679,7 @@ $("guard-go").addEventListener("click", async () => {
 });
 async function openSut(d, presetPort) {
   sutMode = d ? "update" : "create";
-  $("sut-dlg-title").textContent = d ? `編輯 ${sutName(d)}` : "新增測試機";
+  $("sut-dlg-title").textContent = d ? `編輯 ${sutName(d)}` : "新增 SUT";
   $("sut-form").reset();
   $("sut-id").value = d ? d.sut_id : "";
   $("sut-id").readOnly = !!d;

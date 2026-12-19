@@ -104,7 +104,7 @@ class BiosGuard:
                        else "無法確認畫面不是 BIOS Setup（畫面沒開或 OCR 沒裝）")
                 self._event(sut_id, "guard.key_blocked", {"keys": hit, "screen": kind})
                 raise ToolError("BIOS_KEY_BLOCKED",
-                                f"{why}，這台測試機不讓 AI 按 {'、'.join(hit)}。"
+                                f"{why}，這台 SUT 不讓 AI 按 {'、'.join(hit)}。"
                                 "這個鍵在 Setup 裡可能直接重開機或存檔；需要的話請操作者自己按。", 403)
         if any_input and cfg["stuck_after"]:
             self._count_same(sut_id, cfg["stuck_after"])

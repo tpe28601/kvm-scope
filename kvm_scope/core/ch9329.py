@@ -304,7 +304,7 @@ class Ch9329:
         if self.chip.usb_connected:
             self._unseen_since = None
             if self._step or self._resets:
-                self._note_recovery("ok", "晶片有回應，測試機也認到鍵鼠")
+                self._note_recovery("ok", "晶片有回應，SUT 也認到鍵鼠")
             self._step = self._resets = 0
         elif self._unseen_since is None:
             self._unseen_since = time.monotonic()
@@ -340,7 +340,7 @@ class Ch9329:
         with self._lock:
             self.responding = False
             self.chip = None
-            self.reason = ("CH9329 沒有回應。請確認測試機已開機供電、模組的 USB 端插在測試機上，"
+            self.reason = ("CH9329 沒有回應。請確認 SUT 已開機供電、模組的 USB 端插在 SUT 上，"
                            "以及 TX/RX 接線。")
             self.last_error = self.reason
             self._fail_queued_locked("HID_NO_RESPONSE")
@@ -545,7 +545,7 @@ class Ch9329:
                 self._note_recovery("give_up", "自動恢復失敗")
                 with self._lock:
                     self.reason = ("CH9329 沒有回應，自動重開序列埠和重設晶片都沒用。"
-                                   "請把模組兩端（測試機那頭和電腦那頭）都拔下再插回。")
+                                   "請把模組兩端（SUT 那頭和電腦那頭）都拔下再插回。")
                     self.last_error = self.reason
             return
         seen = self.target_seen
@@ -553,7 +553,7 @@ class Ch9329:
                 and self._resets < MAX_RESETS and seen is not None and _safe_call(seen)):
             self._last_step = now
             self._resets += 1
-            self._note_recovery("reset", "測試機有畫面，但還沒認到鍵鼠模組：重設晶片")
+            self._note_recovery("reset", "SUT 有畫面，但還沒認到鍵鼠模組：重設晶片")
             self._send_reset()
 
     def _reopen_port(self):
