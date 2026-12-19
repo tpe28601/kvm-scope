@@ -384,14 +384,35 @@ let liveSid = null;         // 目前面板在看的 session
 let conTarget = null;       // /api/console/target
 let conOpts = { hex: false, newline: lsGet("ba.conNewline") !== "0" };
 
+/* log 檢視器的 stop() 不會收回已經送出的讀取。重新開始前呼叫 renew()，之前的回應就丟掉，
+   不然同一段 log 會寫進畫面兩次，換紀錄時也會混到上一份。 */
+function freshOnly(read) {
+  let round = 0;
+  const dropped = new Promise(() => {});
+  return {
+    renew() { round += 1; },
+    async fetch(cursor) {
+      const mine = round;
+      try {
+        const res = await read(cursor);
+        return mine === round ? res : dropped;
+      } catch (err) {
+        if (mine === round) throw err;
+        return dropped;
+      }
+    },
+  };
+}
+
+const liveFeed = freshOnly(async (cursor) => {
+  if (!liveSid) return { lines: [], status: "" };
+  const res = await get(`/api/log/tail?session_id=${enc(liveSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
+  return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: res.dropped ? `跳過 ${fmtBytes(res.dropped)}` : "" };
+});
 const live = tbLogView("#bench-log", {
   key: "ba.live", interval: 1000, rules: LOG_RULES, lineNumbers: false, autoStart: false,
   emptyText: "這台還沒有在收集 UART log。",
-  fetch: async (cursor) => {
-    if (!liveSid) return { lines: [], status: "" };
-    const res = await get(`/api/log/tail?session_id=${enc(liveSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
-    return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: res.dropped ? `跳過 ${fmtBytes(res.dropped)}` : "" };
-  },
+  fetch: liveFeed.fetch,
 });
 
 function benchWantedSid() {
@@ -423,7 +444,7 @@ function benchSync(force) {
     }
   } else if (capBtn) capBtn.remove();
   if (force || sid !== liveSid) {
-    live.stop(); live.clear();
+    live.stop(); liveFeed.renew(); live.clear();
     liveSid = sid;
     if (sid && curPage === "bench") live.start();
   }
@@ -2192,15 +2213,16 @@ async function kvmRcptPoll() {
  * ===================================================================== */
 let histSid = null;
 let histRange = false;
+const histFeed = freshOnly(async (cursor) => {
+  if (!histSid || histRange) return { lines: [], status: histRange ? "正在看搜尋結果附近" : "" };
+  const res = await get(`/api/log/tail?session_id=${enc(histSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
+  $("log-count").textContent = `共 ${fmtBytes(res.total)}` + (res.gaps && res.gaps.length ? ` · 中斷 ${res.gaps.length} 段` : "");
+  const s = sessionsCache.find((x) => x.session_id === histSid);
+  return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: s && s.state === "active" ? "收集中" : "已結束" };
+});
 const hist = tbLogView("#hist-log", {
   key: "ba.hist", interval: 1000, rules: LOG_RULES, autoStart: false, emptyText: "選一段收集紀錄。",
-  fetch: async (cursor) => {
-    if (!histSid || histRange) return { lines: [], status: histRange ? "正在看搜尋結果附近" : "" };
-    const res = await get(`/api/log/tail?session_id=${enc(histSid)}&max_bytes=32768` + (cursor == null ? "" : `&cursor=${cursor}`));
-    $("log-count").textContent = `共 ${fmtBytes(res.total)}` + (res.gaps && res.gaps.length ? ` · 中斷 ${res.gaps.length} 段` : "");
-    const s = sessionsCache.find((x) => x.session_id === histSid);
-    return { lines: res.lines.map(fmtLine), cursor: res.cursor, status: s && s.state === "active" ? "收集中" : "已結束" };
-  },
+  fetch: histFeed.fetch,
 });
 let sessionsCache = [];
 async function fillSessionSelect() {
@@ -2224,7 +2246,7 @@ async function fillSessionSelect() {
   if (sel.value !== histSid) histReset(sel.value);
 }
 function histReset(sid) {
-  hist.stop(); hist.clear();
+  hist.stop(); histFeed.renew(); hist.clear();
   histSid = sid || null; histRange = false;
   $("log-live").classList.add("tb-hidden");
   $("log-banner").classList.add("tb-hidden");
@@ -2263,7 +2285,7 @@ async function viewAround(goffset, pattern) {
   try {
     const start = Math.max(0, goffset - 4096);
     const res = await get(`/api/log/range?session_id=${enc(histSid)}&start=${start}&length=32768`);
-    hist.stop(); hist.clear();
+    hist.stop(); histFeed.renew(); hist.clear();
     histRange = true;
     hist.append(res.lines.map(fmtLine));
     // 用 log 檢視器自己的搜尋把關鍵字標出來並跳過去
@@ -2338,7 +2360,7 @@ function renderActivity() {
 $("act-sut").addEventListener("change", () => refreshActivity(true));
 
 function recordsEnter() {
-  fillSessionSelect().then(() => { if (histSid && !histRange) { hist.stop(); hist.start(); } });
+  fillSessionSelect().then(() => { if (histSid && !histRange) { hist.stop(); histFeed.renew(); hist.start(); } });
   fillActivitySutSelect();
   if (recTabs && recTabs.current() === "rec-ai") refreshActivity(true);
 }
@@ -2889,7 +2911,7 @@ async function refreshDiag() {
  * ===================================================================== */
 recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
   if (id === "rec-ai") refreshActivity(true);
-  else if (histSid && !histRange) { hist.stop(); hist.start(); }
+  else if (histSid && !histRange) { hist.stop(); histFeed.renew(); hist.start(); }
 } });
 setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
   if (id === "set-sut") awakeRefresh();
