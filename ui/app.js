@@ -1181,6 +1181,8 @@ async function ocrRefresh() {
   ocrShow();
   if (!ocrState) return;
   if (ocrState.job.state === "running") ocrTimer = setTimeout(ocrRefresh, 500);
+  // 引擎還沒載入：頁面開著時自己更新，載入後才會顯示「正在用顯示卡」。
+  else if (ocrState.accel && ocrState.accel.wanted !== "cpu" && !ocrState.accel.used && $("acc-row").offsetParent) ocrTimer = setTimeout(ocrRefresh, 3000);
   else if (wasRunning && ocrState.job.state === "done") { ocrDlg.close(); toast("OCR 裝好了，可以用「畫面轉文字」", "ok", 4000); ocrAskLegacy(); }
   else if (wasRunning && ocrState.job.state === "failed" && !ocrDlg.el.open) toast("OCR 沒有裝好：" + ocrState.job.error, "danger", 8000);
 }
@@ -1202,7 +1204,7 @@ function accShow() {
       : `${a.wanted === "gpu" ? "目前先用 CPU。" : ""}要用顯示卡，請先按上面「畫面文字辨識（OCR）」的「更新…」，裝 ${s.package.version} 版`)
     : a.note ? a.note
     : a.used === "gpu" ? "正在用顯示卡，大約比 CPU 快 3 倍"
-    : a.wanted !== "cpu" ? "下次讀畫面時改用顯示卡；不能用時會自動退回 CPU"
+    : a.wanted !== "cpu" ? "已設定用顯示卡（重開後也一樣），下次讀畫面時載入"
     : "用 CPU 讀。有獨立顯示卡的話改成「顯示卡」通常快 2～3 倍";
 }
 $("acc-mode").addEventListener("change", async () => {
