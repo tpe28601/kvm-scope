@@ -1494,7 +1494,7 @@ function kvmSetUi(active) {
   $("kvm-phys-row").classList.toggle("tb-hidden", !kvmGrab());
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
-  if (active) kvmKeysOs(lsGet("kvm.keysOs." + sutId) === "linux" ? "linux" : "windows");
+  if (active) kvmKeysTab(lsGet("kvm.keysTab." + sutId));
   kvmShowKeys(kvmKeysWanted());
   kvmShowBars();
   kvmShowState("操作中", "");
@@ -1559,30 +1559,64 @@ for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => 
   if (id === "kvm-keys") lsSet("kvm.keysOpen", open ? "1" : null);
   kvmShowKeys(open);
 });
-function kvmMoreKeys(on) {
-  $("kvm-keys-extra").classList.toggle("tb-hidden", !on);
-  $("kvm-keys-more").setAttribute("aria-expanded", on ? "true" : "false");
+/* 按鍵面板一次只顯示一頁，每台 SUT 各自記住上次看的那頁。 */
+const KVM_TABS = ["common", "windows", "linux", "mine", "full"];
+function kvmKeysTab(tab) {
+  if (!KVM_TABS.includes(tab)) tab = "common";
+  for (const b of $("kvm-keys-tabs").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
+  for (const set of $("kvm-keypanel").querySelectorAll("[data-keys-tab]")) set.classList.toggle("tb-hidden", set.dataset.keysTab !== tab);
+  kvmLatchClear();
 }
-/* 系統專用按鍵：Windows 或 Linux，自己切換，每台 SUT 各自記住。 */
-function kvmKeysOs(os) {
-  for (const b of $("kvm-keys-os").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.os === os ? "true" : "false");
-  for (const set of $("kvm-keypanel").querySelectorAll("[data-os-keys]")) set.classList.toggle("tb-hidden", set.dataset.osKeys !== os);
-}
-$("kvm-keys-os").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-os]");
+$("kvm-keys-tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]");
   if (!b) return;
-  lsSet("kvm.keysOs." + sutId, b.dataset.os); kvmKeysOs(b.dataset.os);
+  lsSet("kvm.keysTab." + sutId, b.dataset.tab); kvmKeysTab(b.dataset.tab);
 });
-kvmMoreKeys(lsGet("kvm.keysMore") === "1");
-$("kvm-keys-more").addEventListener("click", () => {
-  const on = $("kvm-keys-extra").classList.contains("tb-hidden");
-  lsSet("kvm.keysMore", on ? "1" : null); kvmMoreKeys(on);
-});
+/* 完整鍵盤：[code, 鍵面, 幾個鍵寬]；沒有 code 的是空格。 */
+const KVM_FULL = (() => {
+  const abc = (t) => [...t].map((c) => ["Key" + c, c]), f = (a) => [a, a + 1, a + 2, a + 3].map((n) => ["F" + n, "F" + n]);
+  return [
+    [[["Escape", "Esc"], [], ...f(1), ["", "", 0.5], ...f(5), ["", "", 0.5], ...f(9)],
+      [["Backquote", "`"], ...[..."1234567890"].map((c) => ["Digit" + c, c]), ["Minus", "-"], ["Equal", "="], ["Backspace", "⌫", 2]],
+      [["Tab", "Tab", 1.5], ...abc("QWERTYUIOP"), ["BracketLeft", "["], ["BracketRight", "]"], ["Backslash", "\\", 1.5]],
+      [["CapsLock", "Caps", 1.75], ...abc("ASDFGHJKL"), ["Semicolon", ";"], ["Quote", "'"], ["Enter", "Enter", 2.25]],
+      [["ShiftLeft", "Shift", 2.25], ...abc("ZXCVBNM"), ["Comma", ","], ["Period", "."], ["Slash", "/"], ["ShiftRight", "Shift", 2.75]],
+      [["ControlLeft", "Ctrl", 1.25], ["MetaLeft", "Win", 1.25], ["AltLeft", "Alt", 1.25], ["Space", "空白", 6.25], ["AltRight", "Alt", 1.25], ["MetaRight", "Win", 1.25], ["ContextMenu", "Menu", 1.25], ["ControlRight", "Ctrl", 1.25]]],
+    [[["PrintScreen", "PrtSc"], ["ScrollLock", "ScrLk"], ["Pause", "Pause"]], [["Insert", "Ins"], ["Home", "Home"], ["PageUp", "PgUp"]],
+      [["Delete", "Del"], ["End", "End"], ["PageDown", "PgDn"]], [[], [], []], [[], ["ArrowUp", "↑"], []], [["ArrowLeft", "←"], ["ArrowDown", "↓"], ["ArrowRight", "→"]]],
+  ];
+})();
+$("kvm-full").replaceChildren(...KVM_FULL.map((rows) => {
+  const block = el("div", "");
+  block.append(...rows.map((row) => {
+    const line = el("div", "ba-krow");
+    line.append(...row.map(([code, label, units]) => {
+      const b = el(code ? "button" : "span", code ? "ba-key" : "", label || "");
+      if (code) { b.type = "button"; b.dataset.key = code; b.setAttribute("aria-label", code); }
+      if (units) b.style.setProperty("--u", units);
+      return b;
+    }));
+    return line;
+  }));
+  return block;
+}));
+/* 完整鍵盤的 Ctrl、Shift、Alt、Win：點一下先記著，和下一個鍵一起送；再點一次取消。 */
+var kvmLatch = new Set();
+function kvmLatchShow() { for (const b of $("kvm-full").querySelectorAll("button")) if (kvmIsMod(b.dataset.key)) b.setAttribute("aria-pressed", kvmLatch.has(b.dataset.key) ? "true" : "false"); }
+function kvmLatchClear() { if (kvmLatch && kvmLatch.size) { kvmLatch.clear(); kvmLatchShow(); } }
+function kvmFullKey(b) {
+  const code = b.dataset.key;
+  if (kvmIsMod(code)) { if (!kvmLatch.delete(code)) kvmLatch.add(code); kvmLatchShow(); return; }
+  const mods = [...kvmLatch], name = (c) => $("kvm-full").querySelector(`[data-key="${c}"]`).textContent;
+  kvmLatchClear();
+  kvmPress([...mods, code], { label: [...mods, code].map(name).join("+") });
+}
 $("kvm-keypanel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
-  if (!b || b.closest("#kvm-press")) return;
-  if (b.dataset.special) kvmPress(KVM_SPECIAL[b.dataset.special], { special: b.dataset.special, label: b.textContent.trim() });
-  else if (b.dataset.codes) kvmPress(b.dataset.codes.split("+"), { label: b.textContent.trim() });
+  if (!b || b.closest(".ba-khead")) return;
+  if (b.closest("#kvm-full")) { kvmFullKey(b); return; }
+  if (b.dataset.special) kvmPress(KVM_SPECIAL[b.dataset.special], { special: b.dataset.special, label: b.dataset.label || b.textContent.trim() });
+  else if (b.dataset.codes) kvmPress(b.dataset.codes.split("+"), { label: b.dataset.label });
   else if (b.dataset.key) kvmPress([b.dataset.key], { label: b.textContent.trim() });
   else if (b.dataset.sysrq) kvmSysrq(b.dataset.sysrq);
   else if (b.dataset.combo) {
@@ -1651,6 +1685,7 @@ function kvmPressNote() {
   }
 }
 function kvmPressReset() {
+  kvmLatchClear();
   if (!kvmToggled || !kvmRepeats) return;   // 頁面剛載入，還沒走到下面的宣告
   kvmHoldRun += 1; kvmHolding = null; kvmToggled.clear(); kvmRepeats.clear(); kvmTapped.clear();
   kvmPressNote();
@@ -1717,7 +1752,7 @@ function kvmKeyShow(code) {
 }
 function kvmComboRender() {
   $("kvm-mine").replaceChildren(...kvmCombos.map((c) => {
-    const b = el("button", "tb-btn tb-btn--sm", c.label);
+    const b = el("button", "ba-key ba-key--mine", c.label);
     b.type = "button"; b.dataset.combo = c.id; b.dataset.pressKey = c.codes.join("+");
     b.title = `${c.codes.map(kvmKeyShow).join("+")}（右鍵可以編輯）`;
     if (c.press !== "panel") b.append(el("span", "tb-muted tb-small", `${c.press === "repeat" ? "連按" : "按"} ${c.seconds} 秒`));

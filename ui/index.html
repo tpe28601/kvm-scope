@@ -112,38 +112,15 @@
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
       </div>
       <div class="ba-keypanel tb-hidden" id="kvm-keypanel" role="group" aria-label="送出按鍵">
-        <div class="ba-kgroups">
-          <div class="ba-kgroup" role="group" aria-label="開機與 BIOS 常用鍵">
-            <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-key="Escape">Esc</button><button class="tb-btn tb-btn--sm" type="button" data-key="F2">F2</button><button class="tb-btn tb-btn--sm" type="button" data-key="F9">F9</button><button class="tb-btn tb-btn--sm" type="button" data-key="F10">F10</button><button class="tb-btn tb-btn--sm" type="button" data-key="F12">F12</button><button class="tb-btn tb-btn--sm" type="button" data-key="Delete">Del</button></div>
-            <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-key="Tab">Tab</button><button class="tb-btn tb-btn--sm" type="button" data-key="Space">空白</button><button class="tb-btn tb-btn--sm" type="button" data-key="NumpadSubtract" title="減號，BIOS 裡改設定值" aria-label="減號，BIOS 裡改設定值">−</button><button class="tb-btn tb-btn--sm" type="button" data-key="NumpadAdd" title="加號，BIOS 裡改設定值" aria-label="加號，BIOS 裡改設定值">＋</button><button class="tb-btn tb-btn--sm" type="button" data-key="Backspace" title="Backspace" aria-label="Backspace">⌫</button><button class="tb-btn tb-btn--sm" type="button" data-key="Enter">Enter</button></div>
+        <div class="ba-khead">
+          <div class="tb-seg" id="kvm-keys-tabs" role="group" aria-label="顯示哪些按鍵">
+            <button class="tb-seg__btn" type="button" aria-pressed="true" data-tab="common">常用</button>
+            <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="windows">Windows</button>
+            <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="linux">Linux</button>
+            <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="mine">我的</button>
+            <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="full">完整鍵盤</button>
           </div>
-          <div class="ba-kgroup ba-kpad" role="group" aria-label="方向鍵">
-            <button class="tb-btn tb-btn--sm ba-k-up" type="button" data-key="ArrowUp" title="上" aria-label="上">↑</button><button class="tb-btn tb-btn--sm ba-k-left" type="button" data-key="ArrowLeft" title="左" aria-label="左">←</button><button class="tb-btn tb-btn--sm ba-k-down" type="button" data-key="ArrowDown" title="下" aria-label="下">↓</button><button class="tb-btn tb-btn--sm ba-k-right" type="button" data-key="ArrowRight" title="右" aria-label="右">→</button>
-          </div>
-          <div class="ba-kgroup ba-kos" role="group" aria-label="系統專用按鍵">
-            <div class="tb-seg" id="kvm-keys-os" role="group" aria-label="SUT 的系統">
-              <button class="tb-seg__btn" type="button" aria-pressed="true" data-os="windows" title="顯示 Windows 專用按鍵；每台 SUT 各自記住">Windows</button>
-              <button class="tb-seg__btn" type="button" aria-pressed="false" data-os="linux" title="顯示 Linux 專用按鍵；每台 SUT 各自記住">Linux</button>
-            </div>
-            <div class="ba-kset" data-os-keys="windows">
-              <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-special="win" title="開始選單">Win</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_tab" title="切換視窗">Alt+Tab</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_f4" title="關閉視窗">Alt+F4</button><button class="tb-btn tb-btn--sm" type="button" data-special="prtsc">PrtSc</button></div>
-              <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+ShiftLeft+Escape" title="Ctrl+Shift+Esc">工作管理員</button><button class="tb-btn tb-btn--sm" type="button" data-codes="MetaLeft+KeyR" title="執行">Win+R</button><button class="tb-btn tb-btn--sm" type="button" data-codes="MetaLeft+KeyX" title="系統管理選單">Win+X</button><button class="tb-btn tb-btn--sm" type="button" data-codes="MetaLeft+KeyE" title="檔案總管">Win+E</button><button class="tb-btn tb-btn--sm" type="button" data-codes="MetaLeft+KeyD" title="顯示桌面">Win+D</button><button class="tb-btn tb-btn--sm" type="button" data-codes="MetaLeft+KeyL" title="鎖定">Win+L</button></div>
-            </div>
-            <div class="ba-kset tb-hidden" data-os-keys="linux">
-              <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+AltLeft+KeyT" title="Ctrl+Alt+T：多數桌面會打開終端機">終端機</button><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+AltLeft+F3" title="Ctrl+Alt+F3：切到文字登入畫面">文字主控台</button><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+AltLeft+F2" title="通常是回到桌面；有些系統是 Ctrl+Alt+F1">Ctrl+Alt+F2</button><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+KeyC" title="中斷目前的指令">Ctrl+C</button><button class="tb-btn tb-btn--sm" type="button" data-codes="ControlLeft+KeyD" title="結束輸入／登出">Ctrl+D</button></div>
-              <div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_s" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟</button><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_u" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="b" title="Alt+SysRq+B：不存檔，馬上重開">立即重開</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="reisub" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開</button></div>
-            </div>
-          </div>
-          <div class="ba-kgroup ba-kgroup--mine" role="group" aria-label="我的組合鍵">
-            <span class="tb-muted tb-small">我的</span><span class="ba-mine" id="kvm-mine"></span><button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-mine-add" type="button" title="新增自己常用的組合鍵；在按鈕上按右鍵可以改名、排序或刪除">＋ 新增</button>
-          </div>
-        </div>
-        <div class="ba-kgroups tb-hidden" id="kvm-keys-extra">
-          <div class="ba-kgroup" role="group" aria-label="其他功能鍵"><div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-key="F1">F1</button><button class="tb-btn tb-btn--sm" type="button" data-key="F3">F3</button><button class="tb-btn tb-btn--sm" type="button" data-key="F4">F4</button><button class="tb-btn tb-btn--sm" type="button" data-key="F5">F5</button><button class="tb-btn tb-btn--sm" type="button" data-key="F6">F6</button><button class="tb-btn tb-btn--sm" type="button" data-key="F7">F7</button><button class="tb-btn tb-btn--sm" type="button" data-key="F8">F8</button><button class="tb-btn tb-btn--sm" type="button" data-special="f11">F11</button></div></div>
-          <div class="ba-kgroup" role="group" aria-label="移動鍵"><div class="ba-krow"><button class="tb-btn tb-btn--sm" type="button" data-key="Home">Home</button><button class="tb-btn tb-btn--sm" type="button" data-key="End">End</button><button class="tb-btn tb-btn--sm" type="button" data-key="PageUp">PgUp</button><button class="tb-btn tb-btn--sm" type="button" data-key="PageDown">PgDn</button><button class="tb-btn tb-btn--sm" type="button" data-key="Insert">Ins</button></div></div>
-        </div>
-        <div class="ba-kopts">
-        <span class="tb-muted tb-small">按法</span>
+          <span class="tb-muted tb-small ba-khead__lbl">按法</span>
         <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>
@@ -153,8 +130,59 @@
         <input class="tb-input ba-press-sec tb-hidden" id="kvm-press-sec" type="number" min="0.5" max="30" step="0.5" value="2" aria-label="按住幾秒" title="按住幾秒">
         <label class="tb-row tb-small ba-phys tb-hidden" id="kvm-phys-row" title="按住實體鍵盤的按鍵時，一直重複送出「按下、放開」。關閉時就是單純按住。"><input type="checkbox" id="kvm-phys-repeat">實體鍵盤長按時連按</label>
         <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-keys-release" type="button" title="立刻放開所有按著的鍵">全部放開</button>
-        <button class="tb-btn tb-btn--sm tb-btn--ghost ba-kmore" id="kvm-keys-more" type="button" aria-expanded="false" aria-controls="kvm-keys-extra">更多鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
         </div>
+        <div class="ba-kset" data-keys-tab="common">
+          <div class="ba-kgrid" role="group" aria-label="開機與 BIOS 常用鍵">
+            <button class="ba-key" type="button" data-key="Escape">Esc</button>
+            <button class="ba-key" type="button" data-key="F2">F2</button>
+            <button class="ba-key" type="button" data-key="F9">F9</button>
+            <button class="ba-key" type="button" data-key="F10">F10</button>
+            <button class="ba-key" type="button" data-key="F12">F12</button>
+            <button class="ba-key" type="button" data-key="Delete">Del</button>
+            <button class="ba-key" type="button" data-key="Tab">Tab</button>
+            <button class="ba-key" type="button" data-key="Space">空白</button>
+            <button class="ba-key" type="button" data-key="NumpadSubtract" title="減號，BIOS 裡改設定值">−</button>
+            <button class="ba-key" type="button" data-key="NumpadAdd" title="加號，BIOS 裡改設定值">＋</button>
+            <button class="ba-key" type="button" data-key="Backspace" title="Backspace">⌫</button>
+            <button class="ba-key" type="button" data-key="Enter">Enter</button>
+          </div>
+          <div class="ba-kgrid ba-kpad" role="group" aria-label="方向鍵">
+            <button class="ba-key ba-k-up" type="button" data-key="ArrowUp" title="上">↑</button>
+            <button class="ba-key ba-k-left" type="button" data-key="ArrowLeft" title="左">←</button>
+            <button class="ba-key ba-k-down" type="button" data-key="ArrowDown" title="下">↓</button>
+            <button class="ba-key ba-k-right" type="button" data-key="ArrowRight" title="右">→</button>
+          </div>
+        </div>
+        <div class="ba-kset ba-kgrid ba-kgrid--wide tb-hidden" data-keys-tab="windows" role="group" aria-label="Windows 專用按鍵">
+            <button class="ba-key" type="button" data-special="ctrl_alt_del" data-label="Ctrl+Alt+Del">Ctrl+Alt+Del<small>安全性畫面</small></button>
+            <button class="ba-key" type="button" data-special="win" data-label="Win">Win<small>開始選單</small></button>
+            <button class="ba-key" type="button" data-special="alt_tab" data-label="Alt+Tab">Alt+Tab<small>切換視窗</small></button>
+            <button class="ba-key" type="button" data-special="alt_f4" data-label="Alt+F4">Alt+F4<small>關閉視窗</small></button>
+            <button class="ba-key" type="button" data-special="prtsc" data-label="PrtSc">PrtSc<small>擷取畫面</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+ShiftLeft+Escape" data-label="Ctrl+Shift+Esc">Ctrl+Shift+Esc<small>工作管理員</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyR" data-label="Win+R">Win+R<small>執行</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyX" data-label="Win+X">Win+X<small>系統管理選單</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyE" data-label="Win+E">Win+E<small>檔案總管</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyI" data-label="Win+I">Win+I<small>設定</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyD" data-label="Win+D">Win+D<small>顯示桌面</small></button>
+            <button class="ba-key" type="button" data-codes="MetaLeft+KeyL" data-label="Win+L">Win+L<small>鎖定</small></button>
+        </div>
+        <div class="ba-kset ba-kgrid ba-kgrid--wide tb-hidden" data-keys-tab="linux" role="group" aria-label="Linux 專用按鍵">
+            <button class="ba-key" type="button" data-special="ctrl_alt_del" data-label="Ctrl+Alt+Del">Ctrl+Alt+Del<small>登出或重開</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+AltLeft+KeyT" data-label="Ctrl+Alt+T" title="多數桌面會打開終端機">Ctrl+Alt+T<small>終端機</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+AltLeft+F3" data-label="Ctrl+Alt+F3" title="切到文字登入畫面">Ctrl+Alt+F3<small>文字主控台</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+AltLeft+F2" data-label="Ctrl+Alt+F2" title="有些系統是 Ctrl+Alt+F1">Ctrl+Alt+F2<small>回桌面</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+KeyC" data-label="Ctrl+C">Ctrl+C<small>中斷指令</small></button>
+            <button class="ba-key" type="button" data-codes="ControlLeft+KeyD" data-label="Ctrl+D">Ctrl+D<small>結束輸入／登出</small></button>
+            <button class="ba-key" type="button" data-special="sysrq_s" data-label="同步磁碟" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟<small>SysRq+S</small></button>
+            <button class="ba-key" type="button" data-special="sysrq_u" data-label="磁碟改唯讀" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀<small>SysRq+U</small></button>
+            <button class="ba-key ba-key--danger" type="button" data-sysrq="b" data-label="立即重開" title="Alt+SysRq+B：不存檔，馬上重開">立即重開<small>SysRq+B</small></button>
+            <button class="ba-key ba-key--danger" type="button" data-sysrq="reisub" data-label="安全重開" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開<small>REISUB</small></button>
+        </div>
+        <div class="ba-kset tb-hidden" data-keys-tab="mine" role="group" aria-label="我的組合鍵">
+          <span class="ba-mine" id="kvm-mine"></span><button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-mine-add" type="button" title="新增自己常用的組合鍵；在按鈕上按右鍵可以改名、排序或刪除">＋ 新增</button>
+        </div>
+        <div class="ba-kset ba-kfull tb-hidden" data-keys-tab="full" id="kvm-full" role="group" aria-label="完整鍵盤"></div>
         <p class="tb-muted tb-small ba-press-note tb-hidden" id="kvm-press-note"></p>
       </div>
       <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>

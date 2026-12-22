@@ -46,30 +46,39 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-kvm-why:empty { display: none; }
 .ba-kvmbar > .ba-kvm-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ba-kvm-note { margin: 0; }
-.ba-keypanel { flex: none; display: grid; gap: 8px; padding: 8px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
-/* 一組按鍵不拆開：放不下就整組換行。組和組之間留一條線。 */
-.ba-kgroups, .ba-kopts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 25px; }
-.ba-kgroups.tb-hidden { display: none; }
-.ba-kgroup { display: grid; gap: 6px; }
-.ba-kgroups { overflow: hidden; margin: -3px; padding: 3px; }          /* 每行第一組的線落在外面，會被裁掉 */
-.ba-kgroup { margin-left: -13px; padding-left: 12px; border-left: 1px solid var(--tb-border); }
-.ba-krow { display: flex; align-items: center; gap: 6px; }
-.ba-krow > .tb-btn { flex: 1 0 auto; justify-content: center; min-width: 46px; }
-.ba-kpad { grid-template-areas: ". up ." "left down right"; grid-template-columns: repeat(3, 40px); }
-.ba-kpad .tb-btn { justify-content: center; padding-inline: 0; }
+.ba-keypanel { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 10px 12px 12px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
+.ba-khead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ba-khead__lbl { margin-left: 16px; }
+.ba-kset { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 36px; }
+.ba-key { height: 36px; min-width: 0; padding: 0 8px; border: 1px solid var(--tb-border); border-radius: 8px; background: color-mix(in srgb, var(--tb-text) 7%, transparent);
+  color: var(--tb-text); font: inherit; font-size: var(--tb-fs-sm); white-space: nowrap; cursor: pointer; }
+.ba-key:hover { background: color-mix(in srgb, var(--tb-text) 14%, transparent); }
+.ba-key:active, .ba-key[data-held] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
+.ba-key:focus-visible { outline: 2px solid var(--tb-accent); outline-offset: 1px; }
+.ba-key small { display: block; color: var(--tb-muted); font-size: var(--tb-fs-xs); }
+.ba-key:active small, .ba-key[data-held] small { color: inherit; }
+.ba-key--danger { color: var(--tb-danger); border-color: color-mix(in srgb, var(--tb-danger) 40%, transparent); }
+.ba-key--mine { padding: 0 14px; }
+.ba-kset[data-keys-tab="mine"] { gap: 8px; }
+.ba-kgrid { display: grid; grid-template-columns: repeat(6, 64px); gap: 8px; }
+.ba-kgrid--wide { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); max-width: 930px; }
+.ba-kgrid--wide .ba-key { height: 48px; }
+.ba-kpad { grid-template-areas: ". up ." "left down right"; grid-template-columns: repeat(3, 52px); }
 .ba-k-up { grid-area: up; } .ba-k-left { grid-area: left; } .ba-k-down { grid-area: down; } .ba-k-right { grid-area: right; }
-.ba-kos { display: flex; align-items: center; gap: 10px; }
-#kvm-keys-os { flex-direction: column; align-items: stretch; border-radius: 12px; }
-#kvm-keys-os .tb-seg__btn { justify-content: center; border-radius: 9px; }
-.ba-kset { display: grid; gap: 6px; }
+/* 完整鍵盤：每排都是 15 個鍵寬，右邊三欄是編輯鍵和方向鍵 */
+.ba-kfull { flex-wrap: nowrap; align-items: stretch; gap: 18px; max-width: 1080px; overflow-x: auto; }
+.ba-kfull > div { display: grid; gap: 5px; align-content: start; }
+.ba-kfull > div:first-child { flex: 5 1 600px; }
+.ba-kfull > div:last-child { flex: 1 0 150px; }
+.ba-kfull .ba-krow { display: flex; gap: 5px; height: 32px; }
+.ba-kfull .ba-krow > * { flex: var(--u, 1) 1 0; }
+.ba-kfull .ba-key { height: 32px; padding: 0 2px; font-size: var(--tb-fs-xs); overflow: hidden; }
 .ba-kset.tb-hidden { display: none; }
-.ba-kgroup--mine { display: flex; flex: 1 1 150px; flex-wrap: wrap; align-items: center; min-width: 0; }
-.ba-kopts { gap: 8px; padding-top: 8px; border-top: 1px solid var(--tb-border); }
 .ba-mine { display: contents; }
 .ba-mine .tb-btn .tb-muted { margin-left: 4px; }
 .ba-press-sec { width: 5em; flex: none; }
 .ba-press-sec.tb-hidden, .ba-press-note.tb-hidden { display: none; }
-.ba-press-note { flex-basis: 100%; margin: 0; }
+.ba-press-note { margin: 0; }
 .ba-combo-rec { display: flex; align-items: center; gap: 6px; cursor: text; }
 .ba-combo-rec:focus { outline: 2px solid var(--tb-accent); outline-offset: 1px; }
 .ba-combo-pick { gap: 6px; flex-wrap: wrap; }
@@ -165,3 +174,4 @@ body.tb-app { margin: 0; overflow: hidden; }
 #bench-keys[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
 /* 自動選滑鼠模式時：「自動」是選中的，目前實際用的那個只加底線 */
 #kvm-mouse.is-auto [data-rel][aria-pressed="true"] { background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; }
+.ba-kfull .ba-key[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
