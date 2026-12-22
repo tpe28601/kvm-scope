@@ -99,12 +99,24 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-textsel { position: fixed; z-index: 4; cursor: crosshair; background: rgb(0 0 0 / .25); touch-action: none; }
 .ba-textsel__box { display: none; position: absolute; border: 2px solid var(--tb-accent); background: rgb(255 255 255 / .18); }
 /* 全螢幕控制列：平常收在畫面外，滑鼠停在最上緣（is-open）或鍵鼠有問題（is-pinned）才出現 */
-.ba-fsbar { display: none; }
-.ba-video:fullscreen .ba-fsbar { display: grid; justify-items: center; gap: 6px; position: fixed; z-index: 5; top: 0; left: 50%; max-width: 96vw; transform: translate(-50%, -110%); visibility: hidden;
-  transition: transform .16s ease, visibility .16s; color: var(--tb-text); cursor: default; }
-.ba-video:fullscreen .ba-fsbar:is(.is-open, .is-pinned) { transform: translate(-50%, 0); visibility: visible; }
-.ba-fsbar__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--tb-border); border-top: 0; border-radius: 0 0 var(--tb-radius-lg) var(--tb-radius-lg); background: var(--tb-surface-solid, var(--tb-surface)); }
-.ba-fsbar .ba-keypanel { background: var(--tb-surface-solid, var(--tb-surface)); }
+.ba-fsbar, .ba-fsgrab { display: none; }
+.ba-video:fullscreen .ba-fsbar { display: grid; justify-items: center; position: fixed; z-index: 50; top: 0; left: 0; right: 0; width: max-content; max-width: 100vw; margin-inline: auto; transform: translateY(-110%); visibility: hidden;
+  transition: transform var(--tb-dur-fast) var(--tb-ease), visibility var(--tb-dur-fast); color: var(--tb-text); cursor: default; }
+.ba-video:fullscreen .ba-fsbar:is(.is-open, .is-pinned) { transform: none; visibility: visible; }
+.ba-fsbar__row, .ba-fsbar__info { display: flex; align-items: center; gap: 8px; border: 1px solid var(--tb-border); border-top: 0; background: var(--tb-surface-solid, var(--tb-surface)); }
+.ba-fsbar__row { flex-wrap: wrap; justify-content: center; padding: 8px 12px; border-radius: 0 0 var(--tb-radius-lg) var(--tb-radius-lg); }
+.ba-fsbar__info { padding: 3px 12px 4px; border-radius: 0 0 10px 10px; }
+/* 有狀況時只留一小條說明，不讓整排按鈕一直蓋著畫面 */
+.ba-fsbar:not(.is-open) .ba-fsbar__row { display: none; }
+.ba-fs-mouse { display: contents; }
+.ba-video.is-kvm #fs-start, .ba-video:not(.is-kvm):not(.is-keys) #fs-stop, .ba-video:not(.is-kvm) .ba-fs-mouse > *, .ba-fsbar.is-away .ba-fs-mouse > * { display: none; }
+/* 最上緣中間的小把手：沒有它就不知道控制列在哪裡 */
+.ba-video:fullscreen .ba-fsgrab { display: block; position: fixed; z-index: 49; top: 0; left: 0; right: 0; width: 72px; height: 14px; margin-inline: auto; padding: 0; border: 0; border-radius: 0 0 9px 9px; background: rgb(20 26 40 / .55); cursor: pointer; }
+.ba-fsgrab::before { content: ""; display: block; width: 28px; height: 3px; margin: 0 auto; border-radius: 2px; background: rgb(255 255 255 / .75); }
+.ba-fsgrab:hover { background: rgb(20 26 40 / .9); }
+.ba-fsgrab:has(+ .ba-fsbar:is(.is-open, .is-pinned)) { visibility: hidden; }
+@media (max-width: 1250px) { .ba-fs-less { display: none; } }
+.ba-video:fullscreen #kvm-keys-float { display: none; }        /* 全螢幕時面板一律浮著 */
 .ba-video:not(.is-kvm):not(.is-keys) .ba-fs-op, .ba-fsbar.is-away .ba-fs-op { display: none; }
 @media (prefers-reduced-motion: reduce) { .ba-video:fullscreen .ba-fsbar { transition: none; } }
 .ba-video__empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; padding: 16px; text-align: center; color: #a9adb7; font-size: var(--tb-fs-sm); }
@@ -190,3 +202,9 @@ body.tb-app { margin: 0; overflow: hidden; }
 .is-float .ba-kpad { grid-template-columns: repeat(3, 44px); }
 .is-float .ba-kgrid--wide { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
 .is-float .ba-kfull { flex-wrap: nowrap; }
+.ba-keypanel.is-float:is([data-tab="common"], [data-tab="mine"]) { width: min(570px, 100vw - 16px); }
+.is-float .ba-khead::before { order: -4; }
+.is-float #kvm-keys-tabs, .is-float #kvm-keys-float { order: -3; }
+.is-float #kvm-keys-release { order: -2; }
+.is-float #kvm-keys-close { order: -1; }
+.ba-video:fullscreen > .tb-toast-area { right: auto; left: var(--tb-space-4); }        /* 右下角是按鍵面板 */

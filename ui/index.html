@@ -195,19 +195,27 @@
             <img id="vid-img" class="ba-video__img tb-hidden" alt="擷取畫面">
             <canvas id="vid-canvas" class="ba-video__img tb-hidden"></canvas>
             <div class="ba-video__empty" id="vid-empty"><strong id="vid-empty-title">畫面未開啟</strong><span id="vid-empty-hint">按「開啟畫面」開始擷取；開了會一直開著，直到按「關閉」。</span></div>
+            <button class="ba-fsgrab" id="fs-grab" type="button" aria-label="打開控制列" title="打開控制列（滑鼠移到最上緣也可以）"></button>
             <div class="ba-fsbar" id="fs-bar">
-              <div class="ba-fsbar__row"><span class="tb-dot tb-dot--ok" id="fs-dot"></span><span class="ba-vstat" id="fs-delay"></span><span class="tb-small" id="fs-why"></span>
-                <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
-                <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button">全部放開</button>
+              <div class="ba-fsbar__row" role="toolbar" aria-label="全螢幕控制列">
+                <button class="tb-btn tb-btn--sm tb-btn--primary" id="fs-start" type="button" title="鍵盤和滑鼠送到 SUT；直接點一下畫面也可以">開始操作</button>
+                <button class="tb-btn tb-btn--sm tb-btn--danger" id="fs-stop" type="button">結束操作</button>
+                <button class="tb-btn tb-btn--sm" id="fs-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel" title="打開可以拖動的按鍵面板"><i data-tb-icon="keyboard"></i>按鍵</button>
+                <button class="tb-btn tb-btn--sm ba-fs-op" id="fs-release" type="button" title="立刻放開所有按鍵與滑鼠鍵">全部放開</button>
+                <span class="ba-fs-mouse" id="fs-mouse"></span>
+                <span class="ba-sep"></span>
                 <button class="tb-btn tb-btn--sm" data-shot type="button" title="把 SUT 目前的畫面複製起來，可以直接貼到聊天、郵件或文件"><i data-tb-icon="camera"></i><span>截圖</span></button>
                 <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
-                <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
+                <button class="tb-btn tb-btn--sm ba-fs-less" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
                 <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
+                <span class="ba-sep"></span>
                 <div class="tb-seg" role="group" aria-label="全螢幕顯示大小">
                   <button class="tb-seg__btn" type="button" aria-pressed="true" data-fs-view="fill" title="放大到貼齊螢幕，比例不變">滿版</button>
                   <button class="tb-seg__btn" type="button" aria-pressed="false" data-fs-view="1to1" title="一個影像像素對一個螢幕像素，最清楚；螢幕比較大時四邊會有黑邊">1:1</button>
                 </div>
-                <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
+                <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button>
+              </div>
+              <div class="ba-fsbar__info"><span class="tb-dot tb-dot--ok" id="fs-dot"></span><span class="ba-vstat" id="fs-delay"></span><span class="tb-small" id="fs-why" role="status"></span></div>
             </div>
           </div>
         </div>

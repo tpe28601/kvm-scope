@@ -67,7 +67,11 @@ function btn(label, cls, fn, ic) {
   return b;
 }
 function renderIcons(root) { if (window.TbIcons) TbIcons.render(root); }
-function toast(msg, kind, ttl, action) { if (window.tbToast) tbToast(msg, { kind: kind || "info", ttl, action }); }
+function toast(msg, kind, ttl, action) { if (window.tbToast) { tbToast(msg, { kind: kind || "info", ttl, action }); toastHome(); } }
+function toastHome() {            // 全螢幕只畫得出全螢幕那個元素裡的東西
+  const area = document.querySelector(".tb-toast-area"), home = document.fullscreenElement || document.body;
+  if (area && area.parentElement !== home) home.append(area);
+}
 function fail(err) { toast(String(err.message || err), "danger"); }
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 無痕 */ } }
@@ -1125,7 +1129,7 @@ for (const btn of document.querySelectorAll("[data-shot]")) btn.addEventListener
     if (done) { vidSaveFile(); done = "已存檔"; toast("這裡不能直接複製圖片，已改存成檔案", "ok", 5000); }
   }
   btn.disabled = false;
-  label.textContent = done || "截圖";                                    // 全螢幕看不到通知，寫在按鈕上
+  label.textContent = done || "截圖";                                    // 結果也寫在按鈕上，不用找通知
   setTimeout(() => { label.textContent = "截圖"; }, 1500);
 });
 $("vid-save").addEventListener("click", vidSaveFile);
@@ -1487,13 +1491,14 @@ function kvmShowKeys(on) {
 var kvmFloat = { on: false, x: null, y: null };
 try { Object.assign(kvmFloat, JSON.parse(lsGet("kvm.keysFloat") || "{}")); } catch { /* 用預設 */ }
 var kvmDrag = null;
+const kvmFloating = () => kvmFloat.on || document.fullscreenElement === $("vid-box");   // 全螢幕時一律浮著
 function kvmFloatClamp(x, y, w, h, vw, vh) {
   const pad = 8, fit = (v, size, room) => Math.round(Math.max(pad, Math.min(v, room - size - pad)));
   return [fit(x, w, vw), fit(y, h, vh)];
 }
 function kvmFloatPlace() {
   const p = $("kvm-keypanel");
-  if (!kvmFloat.on || !p.offsetWidth) return;
+  if (!kvmFloating() || !p.offsetWidth) return;
   if (kvmFloat.x == null) {                     // 第一次：影像的右下角
     const r = $("vid-box").getBoundingClientRect();
     kvmFloat.x = r.right - p.offsetWidth - 16; kvmFloat.y = r.bottom - p.offsetHeight - 16;
@@ -1504,13 +1509,21 @@ function kvmFloatPlace() {
 /* 全螢幕只看得到影像框裡的東西，所以面板跟著搬進去；浮著時不能放在有特效的外框裡，不然會跟著外框定位。 */
 function kvmPanelHome() {
   const p = $("kvm-keypanel"), full = document.fullscreenElement === $("vid-box");
-  p.classList.toggle("is-float", kvmFloat.on);
+  p.classList.toggle("is-float", kvmFloating());
   $("kvm-keys-float").textContent = kvmFloat.on ? "放回" : "拆下";
   $("kvm-keys-float").setAttribute("aria-pressed", kvmFloat.on ? "true" : "false");
-  if (kvmFloat.on) (full ? $("vid-box") : document.body).append(p);
-  else { p.style.left = p.style.top = ""; if (full) $("fs-bar").append(p); else $("kvm-bar").after(p); }
+  if (kvmFloating()) (full ? $("vid-box") : document.body).append(p);
+  else { p.style.left = p.style.top = ""; $("kvm-bar").after(p); }
+  // 滑鼠模式和通知也跟著搬，全螢幕才看得到、按得到
+  for (const id of ["kvm-mouse", "kvm-recenter"]) $(id).classList.remove("ba-fit-off");
+  if (full) $("fs-mouse").append($("kvm-mouse"), $("kvm-recenter"));
+  else $("kvm-paste").before($("kvm-mouse"), $("kvm-recenter"));
+  toastHome();
+  kvmReleaseShow();
   kvmFloatPlace();
 }
+/* 面板上的「全部放開」：看不到控制列時才需要。 */
+function kvmReleaseShow() { $("kvm-keys-release").classList.toggle("tb-hidden", !(kvmActive && (kvmKeysOnly || document.fullscreenElement))); }
 function kvmFloatSave() { lsSet("kvm.keysFloat", JSON.stringify(kvmFloat)); }
 $("kvm-keys-float").addEventListener("click", () => { kvmFloat.on = !kvmFloat.on; kvmFloatSave(); kvmPanelHome(); });
 $("kvm-keys-close").addEventListener("click", () => {
@@ -1520,7 +1533,7 @@ $("kvm-keys-close").addEventListener("click", () => {
 {
   const head = $("kvm-keypanel").querySelector(".ba-khead"), panel = $("kvm-keypanel");
   head.addEventListener("pointerdown", (e) => {
-    if (!kvmFloat.on || e.button !== 0 || e.target.closest("button, input, label, .tb-seg")) return;
+    if (!kvmFloating() || e.button !== 0 || e.target.closest("button, input, label, .tb-seg")) return;
     const r = panel.getBoundingClientRect();
     kvmDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
     head.setPointerCapture(e.pointerId);
@@ -1538,14 +1551,14 @@ $("kvm-keys-close").addEventListener("click", () => {
   window.addEventListener("resize", kvmFloatPlace);
 }
 /* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕時沒拆下來的會蓋住畫面，先收起來。 */
-function kvmKeysWanted() { return kvmActive && (!document.fullscreenElement || kvmFloat.on) && (kvmKeysOnly || lsGet("kvm.keysOpen") === "1"); }
+function kvmKeysWanted() { return kvmActive && (kvmKeysOnly || ((!document.fullscreenElement || kvmFloat.on) && lsGet("kvm.keysOpen") === "1")); }
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", kvmGrab());
   $("vid-box").classList.toggle("is-keys", active && kvmKeysOnly);
   $("kvm-start").classList.toggle("tb-hidden", kvmGrab());
   $("bench-keys").setAttribute("aria-pressed", active && kvmKeysOnly ? "true" : "false");
-  $("kvm-keys-release").classList.toggle("tb-hidden", !(active && kvmKeysOnly));
+  kvmReleaseShow();
   $("kvm-phys-row").classList.toggle("tb-hidden", !kvmGrab());
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
@@ -1608,8 +1621,12 @@ $("bench-keys").addEventListener("click", () => { if (kvmActive) kvmStop("operat
 $("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已結束操作，按鍵全部放開"); });
 for (const id of ["kvm-release", "fs-release", "kvm-keys-release"]) $(id).addEventListener("click", () => { kvmSysrqRun += 1; kvmPasteStop(); kvmReleaseAll(); });
 
+$("fs-start").addEventListener("click", () => { kvmReleaseAll(); kvmStart(); fsPeek(false); });
+$("fs-stop").addEventListener("click", () => kvmStop("operator"));
+$("fs-grab").addEventListener("click", () => fsPeek(true));
 /* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
 for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => {
+  if (id === "fs-keys" && (!kvmActive || kvmKeysOnly)) { if (kvmActive) kvmStop("operator"); else kvmStart(true); return; }   // 和工具列的「按鍵」一樣
   const open = $("kvm-keypanel").classList.contains("tb-hidden");
   if (id === "kvm-keys" || kvmFloat.on) lsSet("kvm.keysOpen", open ? "1" : null);
   kvmShowKeys(open);
@@ -2156,7 +2173,6 @@ var fsPeekTimer = null;
 function fsPeek(on) {
   clearTimeout(fsPeekTimer); fsPeekTimer = null;
   $("fs-bar").classList.toggle("is-open", on);
-  if (!on && document.fullscreenElement && !kvmFloat.on) kvmShowKeys(false);
 }
 $("vid-box").addEventListener("mousemove", (e) => {
   if (document.fullscreenElement !== $("vid-box")) return;
