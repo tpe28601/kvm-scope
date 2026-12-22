@@ -143,5 +143,5 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-steps .is-done::before { content: "✓"; color: var(--tb-ok); }
 .ba-steps .is-now { color: var(--tb-text); font-weight: 600; }
 .ba-steps .is-now::before { content: "●"; color: var(--tb-accent); }
-.tb-btn[hidden], .tb-dialog .tb-stack[hidden] { display: none; }
+.tb-btn[hidden], .tb-list__item[hidden], .tb-dialog .tb-stack[hidden] { display: none; }
 .ba-keypanel .tb-btn[data-held] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }

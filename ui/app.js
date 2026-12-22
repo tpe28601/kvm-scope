@@ -210,7 +210,9 @@ function setSut(id, quiet) {
  * ===================================================================== */
 async function pollState() {
   try {
+    const before = lastState && lastState.service.pid;
     lastState = await get("/api/state");
+    if (before && before !== lastState.service.pid && curPage === "settings") setTimeout(settingsEnter);   // 服務重開過，頁面上的狀態是舊的
     suts = await get("/api/suts");
     guardNote();
     $("svc-dot").className = "tb-dot tb-dot--ok";
@@ -2574,6 +2576,14 @@ function settingsEnter() {
   vidLoadDevices().then(() => vidLoadFormats(false));
   kvmRefresh();
   refreshDiag();
+  // 重新整理後會直接還原上次的子頁，不會經過點選。
+  const now = document.querySelector('#settings-nav [aria-current="page"]');
+  if (now) settingsPanelLoad(now.dataset.panel || now.getAttribute("href").slice(1));
+}
+function settingsPanelLoad(id) {
+  if (id === "set-sut") awakeRefresh();
+  if (id === "set-hid") refreshHid();
+  if (id === "set-modules") { ocrRefresh(); drvRefresh(); }
 }
 function renderSutTable(force) {
   const sig = JSON.stringify(suts.map((d) => [d.sut_id, d.name, d.topology, d.effective_permission, portLabel(d.ports.log), portLabel(d.ports.console), d.ports.log && d.ports.log.present, (d.sessions || []).filter((s) => s.state === "active").map((s) => s.kind)]));
@@ -2954,12 +2964,11 @@ recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
   else if (histSid && !histRange) { hist.stop(); histFeed.renew(); hist.start(); }
 } });
 setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
-  if (id === "set-sut") awakeRefresh();
   if (id === "set-serial") refreshPorts();
-  if (id === "set-hid") refreshHid();
   if (id === "set-video") vidLoadDevices().then(() => vidLoadFormats(false));
-  if (id === "set-modules") { kvmRefresh(); ocrRefresh(); drvRefresh(); }
+  if (id === "set-modules") kvmRefresh();
   if (id === "set-diag") refreshDiag();
+  settingsPanelLoad(id);
 } });
 tbSplit("#bench-split", { key: "ba.bench", min: 300 });
 $("guide-hide").addEventListener("click", () => { lsSet("ba.guideHidden", "1"); $("guide").hidden = true; toast("已隱藏「開始使用」"); });
