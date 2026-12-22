@@ -27,7 +27,10 @@ sys.path.insert(0, str(ROOT))
 from kvm_scope.core import ocr_setup  # noqa: E402
 
 LOCK = Path(__file__).with_name("ocr-requirements.txt")
-TOP = ("rapidocr==3.10.1", "onnxruntime==1.32.0", "msvc-runtime==14.44.35112")
+TOP = ("rapidocr==3.10.1", "onnxruntime-directml==1.24.4", "msvc-runtime==14.44.35112")
+# onnxruntime-directml also runs on the CPU, so one package serves both choices.
+# It asks for sympy (and mpmath), which only its model-conversion tools import.
+UNUSED = {"sympy", "mpmath"}
 # onnxruntime needs these two and Windows does not always have them.
 MSVC = ("msvcp140.dll", "msvcp140_1.dll")
 REPO = "https://github.com/tpe28601/kvm-scope/releases/download"
@@ -50,6 +53,8 @@ def lock(folder):
     lines = ["# Wheels inside the OCR package. Written by: py -3.12 tools/pack_ocr.py --lock"]
     for wheel in sorted(Path(folder).glob("*.whl"), key=lambda p: p.name.lower()):
         name, version = wheel.name.split("-")[:2]
+        if name.replace("_", "-").lower() in UNUSED:
+            continue
         lines.append(f"{name.replace('_', '-').lower()}=={version} --hash=sha256:{sha256(wheel)}")
     LOCK.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
     print(f"{LOCK}: {len(lines) - 1} wheels")

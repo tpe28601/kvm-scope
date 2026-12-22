@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "abi": 1,
-  "file": "kvm-scope-ocr-1.0.0-win-x64.zip",
-  "size": 108373332,
-  "sha256": "9aa14117e459f279300b091d8a2619f837ec28a2facfc1e0bc30e72560964612",
-  "unpacked": 271232811,
-  "url": "https://github.com/tpe28601/kvm-scope/releases/download/ocr-v1.0.0/kvm-scope-ocr-1.0.0-win-x64.zip"
+  "file": "kvm-scope-ocr-1.1.0-win-x64.zip",
+  "size": 116786506,
+  "sha256": "a0dea7a5f5ff4932914c5c962d35a60c9ab1463aa63b8fe49a0f6754aa64b170",
+  "unpacked": 290976341,
+  "url": "https://github.com/tpe28601/kvm-scope/releases/download/ocr-v1.1.0/kvm-scope-ocr-1.1.0-win-x64.zip"
 }

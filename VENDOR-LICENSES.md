@@ -15,4 +15,4 @@
 
 ## OCR 套件（另外下載，不在 KVM Scope 的 ZIP 裡）
 
-`kvm-scope-ocr-*.zip` 由 `tools/pack_ocr.py` 產生，內容和版本見 `tools/ocr-requirements.txt`。各套件的授權檔在 ZIP 的 `site/*.dist-info/` 裡，Python 的在 `python/LICENSE.txt`；`msvcp140.dll` 與 `msvcp140_1.dll` 是 Microsoft Visual C++ 可轉散發檔案，未修改。
+`kvm-scope-ocr-*.zip` 由 `tools/pack_ocr.py` 產生，內容和版本見 `tools/ocr-requirements.txt`。各套件的授權檔在 ZIP 的 `site/*.dist-info/` 裡，Python 的在 `python/LICENSE.txt`；`msvcp140.dll` 與 `msvcp140_1.dll` 是 Microsoft Visual C++ 可轉散發檔案，未修改；`onnxruntime-directml` 附帶的 `DirectML.dll` 也是 Microsoft 的可轉散發檔案，未修改。
