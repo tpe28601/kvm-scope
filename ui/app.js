@@ -530,7 +530,7 @@ async function scrRead(force) {
   } finally { scrBusy = false; }
 }
 $("scr-read").addEventListener("click", () => scrRead(true));
-scrTimer = setInterval(() => { if ($("scr-auto").checked) scrRead(false); }, 2000);
+scrTimer = setInterval(() => { if ($("scr-auto").checked) scrRead(false); }, 1000);
 setTimeout(() => scrSetView(scrView), 0);   // vidLast 在下面才宣告
 
 async function startCapture(sutId, kind) {

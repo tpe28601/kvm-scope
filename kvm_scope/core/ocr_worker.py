@@ -138,6 +138,9 @@ class LineMemory:
                                  word_results=tuple(f[2] for f in found), elapse=elapse)
 
         engine.recognize_txt = recognize_txt
+        engine.again = LineMemory()          # for reread(): keeps doubtful answers too
+        engine.again.SURE = 0.0
+        engine.again.read = read
         return engine
 
 
@@ -227,24 +230,38 @@ def text_colour(image, x, y, w, h, bg):
     return [int(v) for v in np.median(far, axis=0)][::-1]
 
 
-def reread(engine, image, line, bg, fg):
-    """Small or doubtful text: enlarge 2x, dark-on-light, and read again."""
+def reread(image, lines, again):
+    """Small or doubtful lines: enlarge 2x, dark-on-light, and read once more.
+
+    `lines` have x, y relative to `image`; a better reading replaces the text.
+    All go to the recogniser together and skip the search for text (the box is
+    known): one search per line cost 30 ms on the CPU and 70 ms on a graphics
+    card, which prepares anew for every picture size. `again` remembers the
+    answers, good or bad: the same small print reads the same next time."""
     import cv2
-    pad = max(4, line["h"] // 3)
-    x0, y0 = max(0, line["x"] - pad), max(0, line["y"] - pad)
-    crop = image[y0:line["y"] + line["h"] + pad, x0:line["x"] + line["w"] + pad]
-    if crop.size == 0:
-        return
-    crop = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    if fg is not None and sum(fg) > sum(bg):          # light text: make it dark on light
-        crop = 255 - crop
-    out = engine(crop)
-    if not out.txts:
-        return
-    text = " ".join(out.txts)
-    score = float(min(out.scores))
-    if score > line["score"]:
-        line["text"], line["score"], line["reread"] = text, round(score, 3), True
+    found, crops, enlarged = [], [], []
+    for line in lines:
+        x0, y0 = max(0, line["x"] - 2), max(0, line["y"] - 2)
+        crop = image[y0:line["y"] + line["h"] + 2, x0:line["x"] + line["w"] + 2]
+        if crop.size == 0:
+            continue
+        known = again.find(crop)
+        if known:
+            found.append((line, known[0], known[1]))
+            continue
+        big = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        if line["fg"] is not None and sum(line["fg"]) > sum(line["bg"]):     # light text: make it dark on light
+            big = 255 - big
+        crops.append((line, crop))
+        enlarged.append(big)
+    if enlarged:
+        out = again.read(enlarged)
+        for (line, crop), text, score in zip(crops, out.txts, out.scores):
+            again.add(crop, text, float(score), None)
+            found.append((line, text, float(score)))
+    for line, text, score in found:
+        if text.strip() and score > line["score"]:
+            line["text"], line["score"], line["reread"] = text, round(score, 3), True
 
 
 def shapes(image, top, left):
@@ -302,14 +319,16 @@ def layout(engine, jpeg, region):
     if region:
         left, top = min(region[0], image.shape[1]), min(region[1], image.shape[0])
         image = image[top:region[1] + region[3], left:region[0] + region[2]]
+    doubtful = []
     for line in out["lines"]:
         lx, ly = line["x"] - left, line["y"] - top
         line["fg"] = text_colour(image, lx, ly, line["w"], line["h"], line["bg"])
         if line["score"] < 0.9 or line["h"] < 16:
-            probe = dict(line, x=lx, y=ly)
-            reread(engine, image, probe, line["bg"], line["fg"])
-            if probe.get("reread"):
-                line.update(text=probe["text"], score=probe["score"], reread=True)
+            doubtful.append((line, dict(line, x=lx, y=ly)))
+    reread(image, [probe for _line, probe in doubtful], engine.again)
+    for line, probe in doubtful:
+        if probe.get("reread"):
+            line.update(text=probe["text"], score=probe["score"], reread=True)
     out["frames"], out["switches"] = shapes(image, top, left)
     return out
 

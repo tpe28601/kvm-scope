@@ -61,6 +61,25 @@ class LineMemoryTests(unittest.TestCase):
         self.mem.add(text_line("Boot Mode"), "B0ot Mcde", 0.61, ("", 0.61, None))
         self.assertIsNone(self.mem.find(jpeg(text_line("Boot Mode"))))
 
+    def test_small_lines_are_reread_in_one_batch_and_only_once(self):
+        batches = []
+
+        def read(imgs):
+            batches.append(len(imgs))
+            return type("Out", (), {"txts": ["better", "worse"][:len(imgs)], "scores": [0.95, 0.40][:len(imgs)]})
+        self.mem.SURE, self.mem.read = 0.0, read
+        image = np.vstack([text_line("Fast Boot"), text_line("TPM 2.0")])
+
+        def lines():
+            return [{"text": t, "score": 0.7, "x": 0, "y": y, "w": 160, "h": 28, "bg": [255] * 3, "fg": [0] * 3}
+                    for t, y in (("a", 0), ("b", 31))]
+        for _ in range(2):              # the second time from memory, the doubtful answer too
+            got = lines()
+            worker.reread(image, got, self.mem)
+            self.assertEqual([(g["text"], g["score"], g.get("reread")) for g in got],
+                             [("better", 0.95, True), ("b", 0.7, None)])
+        self.assertEqual(batches, [2])
+
     def test_memory_is_bounded(self):
         self.mem.KEEP = 5
         for k in range(12):
