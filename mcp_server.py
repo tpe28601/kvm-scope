@@ -179,8 +179,10 @@ TOOLS = {
         "counter, footer buttons and the key legend. Use this first in BIOS Setup instead of "
         "capture_frame: it is cheaper and already lined up. It is a reading of pixels: when "
         "confidence is low, focus is null where you expect one, a value looks wrong, or before "
-        "saving, take a capture_frame. 'at' is the label's centre in screen pixels.",
-        {"settle_ms": integer(0, 5000)}),
+        "saving, take a capture_frame. 'at' is the label's centre in screen pixels. Only the "
+        "parts that changed since the last read are read again (ocr_mode partial); full=true "
+        "reads the whole screen, for when the result looks stale or wrong.",
+        {"settle_ms": integer(0, 5000), "full": boolean()}),
     "bios_read_page": tool(
         "BIOS Setup: every option of the current page with its value, scrolling down a long page "
         "and putting the focus back. Changes nothing. Runs as a task; returns its result when it "
@@ -982,10 +984,13 @@ class Server:
                 meta["compare_note"] = diff["reason"]
         return FrameResult(meta, data, mime)
 
-    def tool_read_screen(self, settle_ms=None):
-        out = self._post("/api/screen/read", {} if settle_ms is None else {"settle_ms": settle_ms})
+    def tool_read_screen(self, settle_ms=None, full=None):
+        body = {} if settle_ms is None else {"settle_ms": settle_ms}
+        if full:
+            body["full"] = True
+        out = self._post("/api/screen/read", body)
         keep = ("summary", "kind", "style", "stable", "confidence", "title", "page", "changes",
-                "focus", "tabs", "menu", "options", "buttons", "keys", "help", "tools", "seq",
+                "focus", "tabs", "menu", "options", "buttons", "keys", "help", "tools", "ocr_mode", "seq",
                 "width", "height")
         res = {k: out[k] for k in keep if out.get(k) not in (None, [], "")}
         if out.get("kind") != "bios" or out.get("confidence", 0) < 0.5:

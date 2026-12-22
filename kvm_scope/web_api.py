@@ -466,7 +466,8 @@ class Api:
             since = body.get("since")
             return ok(self.service.read_screen(body_int(body, "settle_ms", 500, 0, 5000),
                                                body_int(body, "timeout_ms", 4000, 0, 15000),
-                                               since=body_int(body, "since", 0, 0, 2 ** 53) if since is not None else None))
+                                               since=body_int(body, "since", 0, 0, 2 ** 53) if since is not None else None,
+                                               full=body.get("full") is True))
         if method == "GET" and path == "/api/screen/last":
             return ok(self.service.last_screen)
         if method == "POST" and path.startswith("/api/bios/") and path[10:] in self.service.BIOS_ACTIONS:

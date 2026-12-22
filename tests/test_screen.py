@@ -134,6 +134,9 @@ class StableReadTests(unittest.TestCase):
         svc = types.SimpleNamespace(video=video, ocr=ocr, last_screen=None,
                                     framediff=types.SimpleNamespace(check=lambda *a, **k: None))
         svc._settled_frame = lambda *a: Service._settled_frame(svc, *a)
+        from kvm_scope.core.ocr_cache import PartialReader
+        svc.screen_ocr = PartialReader(lambda jpeg, region: ocr.read(jpeg, layout=True),
+                                       shrink=lambda jpeg: (1, 1, 1, 1, jpeg))
         return svc, reads
 
     def run_read(self, frames, **kw):

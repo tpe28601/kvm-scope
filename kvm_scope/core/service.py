@@ -21,6 +21,7 @@ from . import analysis, mf, uart
 from .capture import CaptureManager
 from .sut import SutManager, has_console
 from . import bios_nav, cursor, framediff, screen
+from .ocr_cache import PartialReader
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -129,6 +130,8 @@ class Service:
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root,
                              keep=lambda: self.video.status()["state"] != "closed")
+        # read_screen reads only what changed since its last read (ocr_cache.py).
+        self.screen_ocr = PartialReader(lambda jpeg, region: self.ocr.read(jpeg, region=region, layout=True))
         self.ocr_setup = OcrSetup(self.storage.root, release=self.ocr.close)
         self.usb_driver = DriverSetup(self.storage.root)
         self.knowledge = Knowledge(self.storage.root)
@@ -407,7 +410,7 @@ class Service:
         self.framediff.check(meta["seq"], jpeg)      # so `since` also works after reading text
         return {"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"], **out}
 
-    def read_screen(self, settle_ms=500, timeout_ms=4000, since=None):
+    def read_screen(self, settle_ms=500, timeout_ms=4000, since=None, full=False):
         """The screen as a structure (screen.py), read once it has stopped changing.
 
         A menu that is still drawing, or a page half-way through switching, reads
@@ -421,12 +424,13 @@ class Service:
         began = time.monotonic()
         meta, jpeg, stable = self._settled_frame(settle_ms, timeout_ms)
         waited = round((time.monotonic() - began) * 1000)
-        read = self.ocr.read(jpeg, layout=True)
+        read = self.screen_ocr.read(jpeg, full=full)
         self.framediff.check(meta["seq"], jpeg)
         out = screen.parse(read)
         out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
                     "width": read["width"], "height": read["height"], "stable": stable,
-                    "waited_ms": waited, "ocr_ms": read["ms"], "summary": screen.summary(out),
+                    "waited_ms": waited, "ocr_ms": read["ms"], "ocr_mode": read.get("ocr_mode", "full"),
+                    "ocr_regions": read.get("regions", []), "summary": screen.summary(out),
                     "tools": screen.tools_for(out["kind"])})
         self.last_screen = out
         return out

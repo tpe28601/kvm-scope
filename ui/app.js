@@ -488,7 +488,9 @@ function scrShow(r) {
   if (bios && r.focus) meta.push(`焦點 ${r.focus}`);
   if (r.changes != null) meta.push(`變更 ${r.changes} 項`);
   if (bios) meta.push(`信心 ${r.confidence}`);
-  meta.push(`辨識 ${r.ocr_ms} ms`);
+  const part = r.ocr_mode === "partial" ? `（只讀有變的 ${r.ocr_regions.length} 塊）`
+    : r.ocr_mode === "same" ? "（畫面沒變，沿用）" : "";
+  meta.push(`辨識 ${r.ocr_ms} ms${part}`);
   $("scr-meta").textContent = meta.join(" · ");
   const rows = (r.options || []).map((o) => {
     const tr = el("tr", o.kind === "section" ? "is-section" : o.focused ? "is-focus" : "");
@@ -519,7 +521,8 @@ async function scrRead(force) {
   if (!vidLast || vidLast.state !== "running") { scrEmpty("先開啟畫面。"); return; }
   scrBusy = true;
   try {
-    scrShow(await post("/api/screen/read", force || !scrSeq ? { settle_ms: 400 } : { settle_ms: 400, since: scrSeq }));
+    scrShow(await post("/api/screen/read", force ? { settle_ms: 400, full: true }
+      : !scrSeq ? { settle_ms: 400 } : { settle_ms: 400, since: scrSeq }));
   } catch (err) {
     const m = err.message;
     scrEmpty(/^OCR_NOT_INSTALLED/.test(m) ? "還沒安裝文字辨識（OCR）：到 設定 › 模組狀態 安裝後就能用。"
