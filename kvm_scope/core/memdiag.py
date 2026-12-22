@@ -38,6 +38,10 @@ DEFAULT_INTERVAL = 30.0            # seconds between samples
 ALERT_COMMIT_BYTES = 16 * 1024 ** 3   # process commit ceiling that is abnormal
 ALERT_GROWTH_BYTES = 2 * 1024 ** 3    # growth over GROWTH_WINDOW while idle-ish
 ALERT_GROWTH_WINDOW = 300.0
+# The OCR engine is judged on its own: on a graphics card it commits 2-3 GB in
+# one step when it loads and then stays flat, which looked like a capture leak
+# and closed the video (2026-12-22). A real leak there ends the OCR process only.
+APART_COMMIT_BYTES = 8 * 1024 ** 3
 CLEAR_RATIO = 0.5                  # alert clears after 2 samples < ratio*alert
 # Slope is the fast detector the 300 s growth window is too slow to be: the
 # 2026-12 UVC leak ran 110-250 MB/s and would sit under BOTH the 16 GB ceiling
@@ -205,7 +209,8 @@ class MemDiag:
                  keep_files=RING_KEEP_FILES, max_file_bytes=RING_MAX_BYTES,
                  slope_window=SLOPE_WINDOW, slope_stall_bps=SLOPE_STALL_BPS,
                  alert_slope_bps=ALERT_SLOPE_BPS,
-                 context_fn=None, event_sink=None, alert_sink=None):
+                 context_fn=None, event_sink=None, alert_sink=None,
+                 apart_fn=None, apart_sink=None, apart_commit=APART_COMMIT_BYTES):
         self.dir = Path(diag_dir)
         self.interval = max(1.0, float(interval))
         self.alert_commit = int(alert_commit)
@@ -220,6 +225,9 @@ class MemDiag:
         self.context_fn = context_fn          # -> dict: what is this daemon doing now
         self.event_sink = event_sink          # -> callable(event_name, dict)
         self.alert_sink = alert_sink          # -> callable(alert dict) once per raise
+        self.apart_fn = apart_fn              # -> pid of the child judged on its own, or None
+        self.apart_sink = apart_sink          # -> callable(commit bytes) when it is too big
+        self.apart_commit = int(apart_commit)
         self._win = _load_win()
         self._lock = threading.Lock()
         self._samples = deque(maxlen=240)     # 240 x 30s = 2 h trend in RAM
@@ -267,7 +275,10 @@ class MemDiag:
                  "phys_avail": phys_avail, "phys_total": phys_total}
         if private or ws:
             entry["children"] = child_processes(self._win)
-            kids = sum(c.get("commit", 0) for c in entry["children"])
+            apart = self._apart_pid()
+            if apart is not None:
+                entry["apart_commit"] = sum(c.get("commit", 0) for c in entry["children"] if c.get("pid") == apart)
+            kids = sum(c.get("commit", 0) for c in entry["children"]) - entry.get("apart_commit", 0)
             if kids:
                 # V2: video capture runs in a child process; the alert rules
                 # judge daemon + children so a leak there is still caught.
@@ -277,6 +288,11 @@ class MemDiag:
             self._samples.append(entry)
             just_raised = self._eval_alert(entry)
         self._write(entry)
+        if self.apart_sink is not None and entry.get("apart_commit", 0) >= self.apart_commit:
+            try:
+                self.apart_sink(entry["apart_commit"])
+            except Exception:  # noqa: BLE001 - a sink failure must not kill sampling
+                pass
         if just_raised:
             self._write_alert_dump()
             if self.alert_sink is not None:
@@ -285,6 +301,12 @@ class MemDiag:
                 except Exception:  # noqa: BLE001 - a sink failure must not kill sampling
                     pass
         return entry
+
+    def _apart_pid(self):
+        try:
+            return self.apart_fn() if self.apart_fn is not None else None
+        except Exception:  # noqa: BLE001 - cannot tell: judge it with the rest
+            return None
 
     def _eval_alert(self, entry):
         """Caller holds self._lock. Returns True only on the sample that RAISES

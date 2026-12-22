@@ -170,7 +170,8 @@ class Service:
         self.memdiag = MemDiag(self.storage.root / "diag",
                                context_fn=self._memdiag_context,
                                event_sink=self._memdiag_event,
-                               alert_sink=self._memdiag_alert_action)
+                               alert_sink=self._memdiag_alert_action,
+                               apart_fn=self.ocr.pid, apart_sink=self._memdiag_ocr_too_big)
         self._started = time.monotonic()
 
     # ----- memory diagnostics plumbing (plan §15.4) -----
@@ -214,6 +215,11 @@ class Service:
     def _memdiag_event(self, name, data):
         # Same pseudo-SUT audit channel as memory import/export events.
         self.storage.append_event("mcp", name, data)
+
+    def _memdiag_ocr_too_big(self, commit):
+        """End the OCR process; the next read starts a fresh one."""
+        self._memdiag_event("memdiag.ocr_restarted", {"commit": commit})
+        threading.Thread(target=self.ocr.close, daemon=True, name="memdiag-ocr-stop").start()
 
     def _memdiag_alert_action(self, alert):
         """A commit anomaly was confirmed. Stop the one activity that is

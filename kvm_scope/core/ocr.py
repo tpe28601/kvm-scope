@@ -120,6 +120,10 @@ class OcrReader:
     def available(self):
         return bool(self._command) or bool((find(self._root) or {}).get("usable"))
 
+    def pid(self):
+        child = self._child
+        return child.pid if child is not None else None
+
     # ------------------------------------------------------------- child process
     def _receive(self, timeout):
         child = self._child

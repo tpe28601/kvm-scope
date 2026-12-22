@@ -281,6 +281,46 @@ class MemDiagTests(unittest.TestCase):
 
 
 
+class ApartChildTests(unittest.TestCase):
+    """辨識程式載入時一次多用 2～3 GB，不能算成影像擷取漏記憶體。"""
+
+    GB = 1024 ** 3
+
+    def run_samples(self, ocr_pid, ocr, video, apart=None):
+        alerts, clock = [], [0]
+        real_now = memdiag.now_ms
+        with tempfile.TemporaryDirectory() as tmp, FakeWin():
+            FakeWin.proc = (self.GB // 10, self.GB // 10)
+            memdiag.now_ms = lambda: clock[0]
+            try:
+                d = memdiag.MemDiag(Path(tmp), alert_sink=alerts.append, apart_fn=lambda: ocr_pid, apart_sink=apart)
+                d._win = object()
+                for a, b in zip(ocr, video):
+                    memdiag.child_processes = lambda win, a=a, b=b: [
+                        {"pid": 7, "name": "python.exe", "commit": int(a * self.GB), "ws": 0},
+                        {"pid": 8, "name": "python.exe", "commit": int(b * self.GB), "ws": 0}]
+                    d.sample()
+                    clock[0] += 30_000
+            finally:
+                memdiag.now_ms = real_now
+        return alerts
+
+    def test_loading_the_ocr_engine_is_not_a_capture_leak(self):
+        flat = [0.01] * 6
+        load = [0, 0, 2.5, 2.5, 2.5, 2.5]
+        self.assertEqual(self.run_samples(7, load, flat), [])
+        self.assertEqual(len(self.run_samples(None, load, flat)), 1)     # what used to happen
+
+    def test_a_capture_leak_is_still_caught_with_ocr_loaded(self):
+        alerts = self.run_samples(7, [2.5] * 6, [0, 0, 3, 6, 9, 12])
+        self.assertEqual([a["kind"] for a in alerts], ["slope"])
+
+    def test_an_ocr_process_that_grows_too_big_is_reported_on_its_own(self):
+        big = []
+        self.assertEqual(self.run_samples(7, [2, 5, 9], [0.01] * 3, apart=big.append), [])
+        self.assertEqual(big, [9 * self.GB])
+
+
 class GuardActiveOnlyTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ba-guard-")
