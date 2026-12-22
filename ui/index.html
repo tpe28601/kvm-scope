@@ -76,7 +76,7 @@
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-view="fit" title="縮小到放得進視窗">符合視窗</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-view="1to1" title="一個影像像素對一個螢幕像素（已扣掉 Windows 縮放），最清楚">1:1</button>
         </div>
-        <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕（一律 1:1）" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
+        <button class="tb-btn tb-btn--icon" id="vid-fs" type="button" title="全螢幕" aria-label="全螢幕"><i data-tb-icon="maximize"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-save" type="button" title="另存目前的畫面" aria-label="另存畫面"><i data-tb-icon="camera"></i></button>
         <button class="tb-btn tb-btn--icon" id="vid-text" type="button" title="框選畫面，轉成可以複製的文字" aria-label="畫面轉文字"><i data-tb-icon="scan-text"></i></button>
         <button class="tb-btn" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
@@ -143,6 +143,10 @@
                 <button class="tb-btn tb-btn--sm" data-rec="toggle" type="button" title="把 SUT 的畫面錄成影片，再按一次停止"><span class="tb-dot"></span><span>錄影</span></button>
                 <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
                 <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
+                <div class="tb-seg" role="group" aria-label="全螢幕顯示大小">
+                  <button class="tb-seg__btn" type="button" aria-pressed="true" data-fs-view="fill" title="放大到貼齊螢幕，比例不變">滿版</button>
+                  <button class="tb-seg__btn" type="button" aria-pressed="false" data-fs-view="1to1" title="一個影像像素對一個螢幕像素，最清楚；螢幕比較大時四邊會有黑邊">1:1</button>
+                </div>
                 <button class="tb-btn tb-btn--sm" id="fs-exit" type="button">離開全螢幕</button></div>
             </div>
           </div>

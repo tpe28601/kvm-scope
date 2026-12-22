@@ -1146,26 +1146,31 @@ $("vid-live").addEventListener("change", () => {
   vidTick();
 });
 
-// 顯示大小（記住）：fit＝縮小放進框內、不放大；1to1＝扣掉 Windows 縮放後一個影像像素對一個螢幕像素。全螢幕一律 1:1。
+// 顯示大小（記住）：fit＝縮小放進框內、不放大；1to1＝扣掉 Windows 縮放後一個影像像素對一個螢幕像素。
+// 全螢幕另外記：fill＝放大或縮小到貼齊螢幕（比例不變）；1to1 最清楚，但螢幕比畫面大時四邊會有黑邊。
 function setView(v) {
   lsSet("ba.vidView", v);
-  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === v ? "true" : "false"));
+  document.querySelectorAll("#bench-bar [data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === v ? "true" : "false"));
   vidApplyView();
 }
-document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+document.querySelectorAll("#bench-bar [data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
 const vidView = () => (lsGet("ba.vidView") === "1to1" ? "1to1" : "fit");
 function vidNaturalSize(node) {
   return node.tagName === "CANVAS" ? [node.width, node.height] : [node.naturalWidth, node.naturalHeight];
 }
 function vidApplyView() {
   const box = $("vid-box");
-  const oneToOne = document.fullscreenElement === box || vidView() === "1to1";
+  const full = document.fullscreenElement === box, fill = full && lsGet("ba.vidFsView") !== "1to1";
+  const oneToOne = full ? !fill : vidView() === "1to1";
   box.classList.toggle("is-1to1", oneToOne);
+  document.querySelectorAll("#fs-bar [data-fs-view]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.fsView === "fill") === fill ? "true" : "false"));
   for (const node of [$("vid-img"), $("vid-canvas")]) {
-    const [nw] = vidNaturalSize(node);
-    node.style.width = oneToOne && nw ? `${nw / (window.devicePixelRatio || 1)}px` : "";
+    const [nw, nh] = vidNaturalSize(node);
+    node.style.width = !nw ? "" : fill ? `${Math.floor(nw * Math.min(window.innerWidth / nw, window.innerHeight / nh))}px`
+      : oneToOne ? `${nw / (window.devicePixelRatio || 1)}px` : "";
   }
 }
+document.querySelectorAll("#fs-bar [data-fs-view]").forEach((b) => b.addEventListener("click", () => { lsSet("ba.vidFsView", b.dataset.fsView); vidApplyView(); }));
 window.addEventListener("resize", vidApplyView);
 document.addEventListener("fullscreenchange", vidApplyView);
 $("vid-img").addEventListener("load", vidApplyView);
