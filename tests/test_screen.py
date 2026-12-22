@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -133,7 +134,8 @@ class StableReadTests(unittest.TestCase):
             fixture("text"), ms=5))
         svc = types.SimpleNamespace(video=video, ocr=ocr, last_screen=None,
                                     framediff=types.SimpleNamespace(check=lambda *a, **k: None))
-        svc._settled_frame = lambda *a: Service._settled_frame(svc, *a)
+        from kvm_scope.core.settle import Settler
+        svc.settler = Settler(video)
         from kvm_scope.core.ocr_cache import PartialReader
         svc.screen_ocr = PartialReader(lambda jpeg, region: ocr.read(jpeg, layout=True),
                                        shrink=lambda jpeg: (1, 1, 1, 1, jpeg))
@@ -160,6 +162,83 @@ class StableReadTests(unittest.TestCase):
         out, reads, _ = self.run_read(frames, settle_ms=5000, timeout_ms=100)
         self.assertFalse(out["stable"])
         self.assertEqual(len(reads), 1)
+
+    def run_timed(self, cells_at, read_sec=0.0, times=1, **kw):
+        """A 1920x1080 screen that looks like cells_at(seconds since the start),
+        {cell: look}; a read takes read_sec. The last of `times` reads counts."""
+        svc, _ = self.make([])
+        began, seq, reads = time.monotonic(), [0], []
+
+        def now_frame():
+            seq[0] += 1
+            return {"seq": seq[0], "captured_utc_ms": seq[0]}, cells_at(time.monotonic() - began)
+
+        def wait_frame(after, timeout):
+            time.sleep(0.01)
+            return now_frame()
+
+        def read(jpeg, full=False):
+            reads.append(jpeg)
+            time.sleep(read_sec)
+            return dict(fixture("text"), ms=round(read_sec * 1000))
+        svc.video.frame, svc.video.wait_frame = lambda wait_ms=0: now_frame(), wait_frame
+        svc.screen_ocr = types.SimpleNamespace(read=read)
+        diff = lambda a, b, w, h: {c for c in {**a, **b} if a.get(c) != b.get(c)}  # noqa: E731
+        with mock.patch("kvm_scope.core.framediff.shrink", lambda look: (1920, 1080, 480, 270, look)), \
+                mock.patch("kvm_scope.core.framediff.changed_cells", diff):
+            for _ in range(times):
+                start = time.monotonic()
+                out = Service.read_screen(svc, **kw)
+        return out, reads, time.monotonic() - start
+
+    @staticmethod
+    def advert(t, cells=12):
+        return {(x, 5): int(t / 0.1) for x in range(cells)}
+
+    def test_reading_overlaps_the_wait(self):
+        out, reads, took = self.run_timed(lambda t: {}, read_sec=0.3, settle_ms=400, timeout_ms=3000)
+        self.assertTrue(out["stable"])
+        self.assertEqual((len(reads), out["moving"]), (1, []))
+        self.assertLess(took, 0.6)          # one after the other would be 0.7
+
+    def test_a_change_during_the_read_is_read_again(self):
+        out, reads, _ = self.run_timed(lambda t: {(1, 1): t > 0.25}, read_sec=0.2, settle_ms=400, timeout_ms=3000)
+        self.assertTrue(out["stable"])
+        self.assertEqual(reads, [{(1, 1): False}, {(1, 1): True}])
+
+    def test_an_animation_is_not_waited_for(self):
+        out, _, took = self.run_timed(self.advert, settle_ms=400, timeout_ms=4000)
+        self.assertTrue(out["stable"])
+        self.assertLess(took, 2.0)
+        self.assertEqual(len(out["moving"]), 1)
+        _, _, again = self.run_timed(self.advert, times=2, settle_ms=400, timeout_ms=4000)
+        self.assertLess(again, 0.7)         # the spot is still known
+
+    def test_the_rest_still_has_to_stop(self):
+        # A menu draws a new row every 0.2 s next to the animation.
+        def drawing(t):
+            return {**self.advert(t), **{(20, y): t > 0.2 * y for y in range(1, 13)}}
+        out, reads, took = self.run_timed(drawing, settle_ms=400, timeout_ms=5000)
+        self.assertTrue(out["stable"])
+        self.assertGreater(took, 2.4)
+        self.assertTrue(all(reads[-1][(20, y)] for y in range(1, 13)))
+
+    def test_a_known_animation_does_not_hide_a_page_switch(self):
+        from kvm_scope.core.settle import Settler
+        look = {(1, 1): "menu"}
+        settler = Settler(None)
+        settler._last = (time.monotonic(), (1920, 1080, 480, 270, look), {(3, 3)})
+        diff = lambda a, b, w, h: {c for c in {**a, **b} if a.get(c) != b.get(c)}  # noqa: E731
+        with mock.patch("kvm_scope.core.framediff.changed_cells", diff):
+            same = settler._known((1920, 1080, 480, 270, {**look, (3, 3): "next"}))
+            other = settler._known((1920, 1080, 480, 270, {(1, 1): "another page"}))
+        self.assertEqual((same, other), ({(3, 3)}, set()))
+
+    def test_a_video_over_most_of_the_screen_is_not_still(self):
+        def film(t):
+            return {(x, y): int(t / 0.05) for x in range(30) for y in range(12)}
+        out, _, _ = self.run_timed(film, settle_ms=400, timeout_ms=1500)
+        self.assertFalse(out["stable"])
 
 
 if __name__ == "__main__":

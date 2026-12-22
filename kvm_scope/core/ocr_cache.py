@@ -13,6 +13,8 @@ reads in a row (so small errors cannot pile up).
 
 from __future__ import annotations
 
+import threading
+
 from . import framediff, ocr
 
 FULL_EVERY = 15          # partial reads in a row before a full one
@@ -76,12 +78,17 @@ class PartialReader:
     def __init__(self, read, shrink=None):
         self._read, self._shrink = read, shrink or framediff.shrink
         self._base = None            # {"grey", "read", "partial"}
+        self._lock = threading.Lock()       # the page and an AI may ask at the same time
 
     def reset(self):
         self._base = None
 
     def read(self, jpeg, full=False):
         """A layout read with "ocr_mode" full / partial / same and "regions"."""
+        with self._lock:
+            return self._read_locked(jpeg, full)
+
+    def _read_locked(self, jpeg, full):
         grey = self._shrink(jpeg)
         plan = None if full else self._plan(grey)
         if plan is None:

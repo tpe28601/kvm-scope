@@ -172,7 +172,8 @@ TOOLS = {
         "comparison, such as a clock; a change inside them is not reported.",
         {"wait_ms": integer(0, 15000), "since": integer(1, 2 ** 53), "ignore": RECTS}),
     "read_screen": tool(
-        "Read the SUT's screen as a structure, after waiting until it stops changing: kind "
+        "Read the SUT's screen as a structure, after waiting until it stops changing (spots that "
+        "never stop, such as an animation, are not waited for and are listed in moving): kind "
         "(bios / uefi_shell / post / os / unknown); for BIOS Setup also the page, the left menu or "
         "the tab bar with the selected entry, every option with its current value (switches read "
         "ON/OFF from the picture), which option has the focus, the 'N changes were made' "
@@ -989,7 +990,7 @@ class Server:
         if full:
             body["full"] = True
         out = self._post("/api/screen/read", body)
-        keep = ("summary", "kind", "style", "stable", "confidence", "title", "page", "changes",
+        keep = ("summary", "kind", "style", "stable", "moving", "confidence", "title", "page", "changes",
                 "focus", "tabs", "menu", "options", "buttons", "keys", "help", "tools", "ocr_mode", "seq",
                 "width", "height")
         res = {k: out[k] for k in keep if out.get(k) not in (None, [], "")}

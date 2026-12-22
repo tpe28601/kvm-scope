@@ -22,6 +22,7 @@ from .capture import CaptureManager
 from .sut import SutManager, has_console
 from . import bios_nav, cursor, framediff, screen
 from .ocr_cache import PartialReader
+from .settle import Settler
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -130,6 +131,7 @@ class Service:
         self.framediff = FrameDiff()
         self.ocr = OcrReader(self.storage.root,
                              keep=lambda: self.video.status()["state"] != "closed")
+        self.settler = Settler(self.video)
         # read_screen reads only what changed since its last read (ocr_cache.py).
         self.screen_ocr = PartialReader(lambda jpeg, region: self.ocr.read(jpeg, region=region, layout=True))
         self.ocr_setup = OcrSetup(self.storage.root, release=self.ocr.close)
@@ -421,54 +423,42 @@ class Service:
 
         A menu that is still drawing, or a page half-way through switching, reads
         as nonsense: wait until the picture has been the same for ``settle_ms``,
-        at most ``timeout_ms``; ``stable`` says whether that happened."""
+        at most ``timeout_ms``; ``stable`` says whether that happened. Spots that
+        never stop (an animation) are not waited for and are listed in ``moving``."""
         last_out = self.last_screen
         if since is not None and last_out is not None and last_out["seq"] == since:
             meta, jpeg = self.video.frame(wait_ms=2000)
             if not self.framediff.check(meta["seq"], jpeg, since=since)["changed"]:
                 return dict(last_out, unchanged=True)   # the page polls; no OCR for the same picture
-        began = time.monotonic()
-        meta, jpeg, stable = self._settled_frame(settle_ms, timeout_ms)
-        waited = round((time.monotonic() - began) * 1000)
-        read = self.screen_ocr.read(jpeg, full=full)
+        began, spent = time.monotonic(), [0.0]
+
+        def read_now(jpeg):
+            start = time.monotonic()
+            try:
+                return self.screen_ocr.read(jpeg, full=full)
+            finally:
+                spent[0] += time.monotonic() - start
+        got = self.settler.wait(settle_ms, timeout_ms, early=read_now)
+        meta, jpeg, read = got["meta"], got["jpeg"], got["read"]
+        if read is None:
+            read = read_now(jpeg)
+        waited = round((time.monotonic() - began - spent[0]) * 1000)
         self.framediff.check(meta["seq"], jpeg)
         out = screen.parse(read)
         out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
-                    "width": read["width"], "height": read["height"], "stable": stable,
+                    "width": read["width"], "height": read["height"], "stable": got["stable"], "moving": got["moving"],
                     "waited_ms": waited, "ocr_ms": read["ms"], "ocr_mode": read.get("ocr_mode", "full"),
                     "ocr_regions": read.get("regions", []), "summary": screen.summary(out),
                     "tools": screen.tools_for(out["kind"])})
         self.last_screen = out
         return out
 
-    def _settled_frame(self, settle_ms, timeout_ms):
-        """The newest frame once the picture has been the same for ``settle_ms``
-        (at most ``timeout_ms``): (meta, jpeg, stable)."""
-        deadline = time.monotonic() + max(0, min(int(timeout_ms), 15_000)) / 1000.0
-        settle = max(0, min(int(settle_ms), 5000)) / 1000.0
-        meta, jpeg = self.video.frame(wait_ms=2000)
-        last = framediff.shrink(jpeg)
-        same_since, stable = time.monotonic(), settle == 0
-        while not stable and time.monotonic() < deadline:
-            got = self.video.wait_frame(meta["seq"], min(1.0, max(0.05, deadline - time.monotonic())))
-            if got is None:
-                if time.monotonic() - same_since >= settle:
-                    stable = True       # no new frame: the picture did not change either
-                continue
-            meta, jpeg = got
-            grey = framediff.shrink(jpeg)
-            if grey[:4] != last[:4] or framediff.changed_cells(last[4], grey[4], grey[2], grey[3]):
-                last, same_since = grey, time.monotonic()
-            elif time.monotonic() - same_since >= settle:
-                stable = True
-        return meta, jpeg, stable
-
     # ----- click_at: relative mouse with a look after every move (cursor.py) -----
     POINTER_TRIES = 3          # corrections after the first move
     HOME_STEP = 100            # out of the corner by this much to see the pointer
 
     def _pointer_frame(self):
-        _meta, jpeg, _stable = self._settled_frame(250, 2500)
+        jpeg = self.settler.wait(250, 2500)["jpeg"]
         return cursor.grey(jpeg)
 
     def _pointer_home(self, sut_id):

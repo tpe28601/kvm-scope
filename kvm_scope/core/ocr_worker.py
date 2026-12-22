@@ -146,6 +146,7 @@ class LineMemory:
 
 def make_engine(accel):
     """(engine, used, note): DirectML when asked and it works, else the CPU."""
+    import cv2
     import numpy as np
     import onnxruntime
     from rapidocr import RapidOCR
@@ -163,9 +164,11 @@ def make_engine(accel):
                 # No dml_ep_cfg: RapidOCR hands a config object to onnxruntime,
                 # which rejects it and quietly runs on the CPU.
                 engine = RapidOCR(params=dict(base, **{"EngineConfig.onnxruntime.use_dml": True}))
-                probe = np.full((64, 256, 3), 255, np.uint8)
-                probe[20:44, 20:236] = 0
-                engine(probe)                 # a driver that cannot run it fails here
+                # A screen with one line: loads and prepares both models for the usual
+                # size now, not on the first read. A driver that cannot run it fails here.
+                probe = np.full((1080, 1920, 3), 255, np.uint8)
+                cv2.putText(probe, "KVM Scope 123", (200, 200), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 0), 2, cv2.LINE_AA)
+                engine(probe)
                 if all("DmlExecutionProvider" in providers for providers in _session_providers(engine)):
                     return engine, "gpu", ""
                 note = "顯示卡沒有接下辨識模型，改用 CPU。"
