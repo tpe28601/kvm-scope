@@ -1177,6 +1177,8 @@ setView(vidView());
  * 按住任何鍵時每秒送心跳，服務超過 3 秒沒收到就自動放開。
  * ===================================================================== */
 var kvmActive = false;
+var kvmKeysOnly = false;   // 只用畫面上的按鍵按鈕：不接管這台電腦的鍵盤和滑鼠
+const kvmGrab = () => kvmActive && !kvmKeysOnly;
 var kvmQueue = [];
 var kvmSending = false;
 var kvmHeld = new Set();
@@ -1405,13 +1407,13 @@ async function kvmRefresh() {
 /* 操作中只留一排：控制列取代工具列。畫面沒開（關閉、中斷）時兩排都在，才按得到「開啟畫面」。 */
 function kvmShowBars() {
   const videoOn = !!vidLast && ["running", "opening", "reconnecting"].includes(vidLast.state);
-  $("kvm-bar").classList.toggle("tb-hidden", !kvmActive);
-  $("bench-bar").classList.toggle("tb-hidden", kvmActive && videoOn);
+  $("kvm-bar").classList.toggle("tb-hidden", !kvmGrab());
+  $("bench-bar").classList.toggle("tb-hidden", kvmGrab() && videoOn);
 }
 /* 控制列固定一排：放不下時照順序先縮短文字，再把較少用的按鈕收進「更多」；變寬就恢復。
    short＝只留圖示，hide＝藏起來（只有數字），more＝收進選單。 */
 const BAR_FIT = {
-  "bench-bar": { more: "bench-more", steps: [["short", "#vid-settings"], ["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["more", "#vid-settings"], ["hide", "#vid-delay"],
+  "bench-bar": { more: "bench-more", steps: [["short", "#vid-settings"], ["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["more", "#vid-settings"], ["hide", "#vid-delay"], ["short", "#bench-keys"],
     ["more", "#vid-text"], ["more", "#vid-save"], ["more", "[data-rec=toggle]"], ["hide", "#vid-chip"], ["more", "#vid-fs"]] },
   "kvm-bar": { more: "kvm-more", steps: [["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["hide", "#kvm-delay"], ["more", "[data-rec=toggle]"], ["more", "#kvm-text"],
     ["more", "#kvm-paste"], ["hide", "#kvm-state"], ["more", "[data-shot]"], ["more", "#kvm-fs"], ["more", "#kvm-recenter"]] },
@@ -1458,7 +1460,10 @@ function kvmShowState(title, why) {
   $("kvm-bar").classList.toggle("is-away", kvmAway);
   $("fs-bar").classList.toggle("is-away", kvmAway);
   $("fs-bar").classList.toggle("is-pinned", bad);
-  if (kvmAway) kvmShowKeys(false);
+  if (kvmKeysOnly) {          // 這時沒有控制列，問題寫在下面那行
+    $("kvm-note").textContent = why ? `${title}：${why}` : "";
+    $("kvm-note").classList.toggle("tb-hidden", !why);
+  } else if (kvmAway) kvmShowKeys(false);
 }
 function kvmShowDelay(text) { $("kvm-delay").textContent = text; $("fs-delay").textContent = text; }
 function kvmShowKeys(on) {
@@ -1467,18 +1472,21 @@ function kvmShowKeys(on) {
 }
 function kvmSetUi(active) {
   kvmActive = active;
-  $("vid-box").classList.toggle("is-kvm", active);
-  $("kvm-start").classList.toggle("tb-hidden", active);
+  $("vid-box").classList.toggle("is-kvm", kvmGrab());
+  $("vid-box").classList.toggle("is-keys", active && kvmKeysOnly);
+  $("kvm-start").classList.toggle("tb-hidden", kvmGrab());
+  $("bench-keys").setAttribute("aria-pressed", active && kvmKeysOnly ? "true" : "false");
+  $("kvm-keys-release").classList.toggle("tb-hidden", !(active && kvmKeysOnly));
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
-  kvmShowKeys(false);
+  kvmShowKeys(active && kvmKeysOnly && !document.fullscreenElement);
   kvmShowBars();
   kvmShowState("操作中", "");
   if (active) $("kvm-note").classList.add("tb-hidden");
   else { kvmSysrqRun += 1; kvmPasteStop(); }
   kvmPressReset();
 }
-async function kvmStart() {
+async function kvmStart(keysOnly) {
   const d = curSut();
   if (!d) { toast("先到設定新增 SUT", "warn"); return; }
   if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › SUT 改成「可操作」`, "warn", 5000); return; }
@@ -1486,6 +1494,7 @@ async function kvmStart() {
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmAway = false; kvmErr = "";
   kvmRelScaleLoad();
+  kvmKeysOnly = keysOnly === true;
   kvmSetUi(true);
   kvmRefresh();
   kvmRcptPoll();
@@ -1494,6 +1503,7 @@ async function kvmStart() {
 }
 async function kvmStop(reason) {
   if (!kvmActive) return;
+  kvmKeysOnly = false;
   kvmSetUi(false);
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmStopHb();
@@ -1502,9 +1512,10 @@ async function kvmStop(reason) {
   setTimeout(kvmRcptPoll, 200);
   if (kvmRcptTimer) { clearInterval(kvmRcptTimer); kvmRcptTimer = null; }
 }
-$("kvm-start").addEventListener("click", kvmStart);
+$("kvm-start").addEventListener("click", () => { kvmReleaseAll(); kvmStart(); });      // 只用按鈕時按下＝改成完整操作
+$("bench-keys").addEventListener("click", () => { if (kvmActive) kvmStop("operator"); else kvmStart(true); });
 $("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已結束操作，按鍵全部放開"); });
-for (const id of ["kvm-release", "fs-release"]) $(id).addEventListener("click", () => { kvmSysrqRun += 1; kvmPasteStop(); kvmReleaseAll(); });
+for (const id of ["kvm-release", "fs-release", "kvm-keys-release"]) $(id).addEventListener("click", () => { kvmSysrqRun += 1; kvmPasteStop(); kvmReleaseAll(); });
 
 /* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
 for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => kvmShowKeys($("kvm-keypanel").classList.contains("tb-hidden")));
@@ -1982,7 +1993,7 @@ $("vid-box").addEventListener("mousemove", (e) => {
   } else if (fsPeekTimer) { clearTimeout(fsPeekTimer); fsPeekTimer = null; }
 });
 document.addEventListener("fullscreenchange", () => {
-  fsPeek(false); kvmShowKeys(false);
+  fsPeek(false); kvmShowKeys(kvmActive && kvmKeysOnly && !document.fullscreenElement);
   // 全螢幕只看得到影像框裡的東西，按鍵面板跟著搬進去
   if (document.fullscreenElement === $("vid-box")) $("fs-bar").append($("kvm-keypanel"));
   else $("kvm-bar").after($("kvm-keypanel"));
@@ -2053,7 +2064,7 @@ function kvmCodeOf(e) {
 function kvmIsMod(code) { return /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code); }
 function kvmInUi(e) { return e.target && e.target.closest && e.target.closest(".tb-menu, dialog"); }
 document.addEventListener("keydown", (e) => {
-  if (!kvmActive || kvmInUi(e)) return;
+  if (!kvmGrab() || kvmInUi(e)) return;
   const code = kvmCodeOf(e);
   if (!code) return;
   e.preventDefault(); e.stopPropagation();
@@ -2068,7 +2079,7 @@ document.addEventListener("keydown", (e) => {
   kvmStartHb();
 }, true);
 document.addEventListener("keyup", (e) => {
-  if (!kvmActive || kvmInUi(e)) return;
+  if (!kvmGrab() || kvmInUi(e)) return;
   const code = kvmCodeOf(e);
   if (!code) return;
   e.preventDefault(); e.stopPropagation();
@@ -2243,7 +2254,7 @@ function kvmRelMove(e) {
 function kvmMouseSend(ev) { if (ev.rel) kvmRel.then(() => kvmPush(ev)); else kvmPush(ev); }
 for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousemove", (e) => {
-    if (!kvmActive) return;
+    if (!kvmGrab()) return;
     if (kvmRelMode) {
       kvmRelMove(e);
       return;
@@ -2252,7 +2263,7 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
   });
   surface.addEventListener("mousedown", (e) => {
-    if (!kvmActive) return;
+    if (!kvmGrab()) return;
     e.preventDefault();
     if (kvmRelMode) kvmRelMove(e);
     else {
@@ -2263,10 +2274,10 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     kvmMouseSend({ t: "mb", b: e.button, down: true, rel: kvmRelMode });
     kvmStartHb();
   });
-  surface.addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
-  surface.addEventListener("dragstart", (e) => { if (kvmActive) e.preventDefault(); });
+  surface.addEventListener("contextmenu", (e) => { if (kvmGrab()) e.preventDefault(); });
+  surface.addEventListener("dragstart", (e) => { if (kvmGrab()) e.preventDefault(); });
   surface.addEventListener("wheel", (e) => {
-    if (!kvmActive) return;
+    if (!kvmGrab()) return;
     e.preventDefault();
     const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
     kvmMouseSend({ t: "wh", d: steps, rel: kvmRelMode });
@@ -2290,7 +2301,7 @@ window.addEventListener("pagehide", () => {
 });
 /* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到 SUT（長按 Esc 離開） */
 function kvmLockKeyboard() {
-  if (!kvmActive || kvmLocked || !document.fullscreenElement) return;
+  if (!kvmGrab() || kvmLocked || !document.fullscreenElement) return;
   if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
 }
 function kvmUnlockKeyboard() {

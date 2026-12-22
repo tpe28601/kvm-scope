@@ -84,6 +84,7 @@
         <button class="tb-btn" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <span class="tb-spacer"></span>
         <button class="tb-btn ba-fit-off" id="bench-more" type="button" title="放不下的按鈕收在這裡">更多<i data-tb-icon="chevron-down" data-size="14"></i></button>
+        <button class="tb-btn" id="bench-keys" type="button" aria-pressed="false" aria-controls="kvm-keypanel" aria-label="按鍵按鈕" title="只用畫面上的按鈕送按鍵給 SUT，這台電腦的鍵盤和滑鼠照常使用"><i data-tb-icon="keyboard"></i><span class="ba-lbl">按鍵</span></button>
         <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
       </div>
@@ -115,7 +116,7 @@
         <span class="tb-muted tb-small">系統</span><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-special="win">Win</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_tab">Alt+Tab</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_f4">Alt+F4</button><button class="tb-btn tb-btn--sm" type="button" data-special="f11">F11</button><button class="tb-btn tb-btn--sm" type="button" data-special="prtsc">PrtSc</button>
         <span class="tb-muted tb-small">Linux</span><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_s" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟</button><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_u" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="b" title="Alt+SysRq+B：不存檔，馬上重開">立即重開</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="reisub" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開</button>
         <span class="tb-muted tb-small">我的</span><span class="ba-mine" id="kvm-mine"></span><button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-mine-add" type="button" title="新增自己常用的組合鍵；在按鈕上按右鍵可以改名、排序或刪除">＋ 新增</button>
-        <span class="tb-spacer"></span><span class="tb-muted tb-small">按法</span>
+        <span class="tb-spacer"></span><button class="tb-btn tb-btn--sm tb-hidden" id="kvm-keys-release" type="button" title="立刻放開所有按著的鍵">全部放開</button><span class="tb-muted tb-small">按法</span>
         <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>
