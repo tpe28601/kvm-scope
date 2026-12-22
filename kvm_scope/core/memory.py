@@ -485,8 +485,9 @@ class MemoryManager:
                 (pid, name[:120], json.dumps(cleaned, ensure_ascii=False),
                  str(note or "")[:2000], ts, ts))
             self._db.commit()
-        return self._project_public(
-            self._db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone())
+            # Read back under the lock: the connection is shared between threads.
+            return self._project_public(
+                self._db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone())
 
     @_guarded
     def update_project(self, project_id, name=None, platforms=None, note=None):
@@ -511,8 +512,8 @@ class MemoryManager:
             self._db.execute(f"UPDATE projects SET {', '.join(fields)}, updated_utc_ms=? WHERE id=?",
                              args + [now_ms(), pid])
             self._db.commit()
-        return self._project_public(
-            self._db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone())
+            return self._project_public(
+                self._db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone())
 
     @_guarded
     def list_projects(self):
