@@ -350,7 +350,7 @@ function eventView(e) {
     "kvm.start": ["開始操作鍵鼠", "accent"], "kvm.stop": ["結束操作鍵鼠", ""], "kvm.special": [`送出特殊鍵 ${d.name || ""}`, "accent"],
     "kvm.auto_release": ["自動放開所有按鍵", "warn"], "hid.key": [`AI 按鍵 ${d.key || d.keys || ""}`, "accent"],
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
-    "guard.key_blocked": [`擋下 AI 按 ${(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
+    "guard.key_blocked": [`擋下 AI 按 ${[].concat(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
     "guard.released": ["讓 AI 繼續操作", ""],
     "sut.registered": ["新增 SUT", "ok"], "sut.updated": ["修改 SUT", ""], "sut.removed": ["移除 SUT", "warn"],
     "dut.registered": ["新增 SUT", "ok"], "dut.updated": ["修改 SUT", ""], "dut.removed": ["移除 SUT", "warn"],  // 0.7.0 and older

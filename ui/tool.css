@@ -23,7 +23,12 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-mt { margin-top: var(--tb-space-4); }
 .ba-mt-s { margin-top: var(--tb-space-2); }
 .ba-w-auto { width: auto; max-width: 100%; }
-.ba-steps { margin-top: var(--tb-space-3); }
+/* 開始使用：一排四步，放不下時改成兩排、再改成一行一步 */
+.ba-guide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--tb-space-3); margin: var(--tb-space-3) 0 0; }
+.ba-guide .tb-step:not(.is-done, .is-current) { border-top-color: color-mix(in srgb, var(--tb-muted) 35%, transparent); }
+.ba-guide .tb-step__desc { overflow-wrap: anywhere; }
+@media (max-width: 860px) { .ba-guide { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 460px) { .ba-guide { grid-template-columns: minmax(0, 1fr); } }
 .ba-metric-sm { font-size: var(--tb-fs-lg); font-family: var(--tb-mono); }
 .ba-scroll { flex: 1; min-height: 0; overflow: auto; }
 .ba-empty { color: var(--tb-muted); font-size: var(--tb-fs-sm); padding: 10px 4px; }
@@ -174,13 +179,13 @@ body.tb-app { margin: 0; overflow: hidden; }
 }
 
 /* 安裝進度：一步一行 */
-.ba-steps { list-style: none; margin: 0 0 var(--tb-space-3); padding: 0; display: grid; gap: var(--tb-space-2); }
-.ba-steps li { display: flex; gap: var(--tb-space-2); color: var(--tb-muted); }
-.ba-steps li::before { content: "○"; width: 1.2em; flex: none; }
-.ba-steps li span:first-child { flex: 1; }
-.ba-steps .is-done::before { content: "✓"; color: var(--tb-ok); }
-.ba-steps .is-now { color: var(--tb-text); font-weight: 600; }
-.ba-steps .is-now::before { content: "●"; color: var(--tb-accent); }
+.ba-checks { list-style: none; margin: 0 0 var(--tb-space-3); padding: 0; display: grid; gap: var(--tb-space-2); }
+.ba-checks li { display: flex; gap: var(--tb-space-2); color: var(--tb-muted); }
+.ba-checks li::before { content: "○"; width: 1.2em; flex: none; }
+.ba-checks li span:first-child { flex: 1; }
+.ba-checks .is-done::before { content: "✓"; color: var(--tb-ok); }
+.ba-checks .is-now { color: var(--tb-text); font-weight: 600; }
+.ba-checks .is-now::before { content: "●"; color: var(--tb-accent); }
 .tb-btn[hidden], .tb-list__item[hidden], .tb-dialog .tb-stack[hidden] { display: none; }
 .ba-keypanel .tb-btn[data-held] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
 #bench-keys[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
