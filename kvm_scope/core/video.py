@@ -631,7 +631,10 @@ class VideoManager:
                 read_at = time.perf_counter()
                 try:
                     data = session["stream"].read()
-                except mf.MfError as exc:
+                except (mf.MfError, ToolError) as exc:
+                    # The worker relays its own errors as ToolError; letting one
+                    # escape would end this thread and leave the session
+                    # "starting" (or "running") with no frames for ever.
                     self._mark_lost(session, str(exc))
                     return
                 if not data:
@@ -666,6 +669,8 @@ class VideoManager:
                 probe = self.probe
                 if probe is not None and probe.active:
                     probe.on_frame(frame["seq"], (time.perf_counter() - read_at) * 1000, len(data))
+        except Exception as exc:  # noqa: BLE001 - a dead grab thread must still say so
+            self._mark_lost(session, f"擷取執行緒錯誤：{type(exc).__name__}: {exc}")
         finally:
             # Never release the COM pipeline from here. Teardown belongs to
             # exactly one thread (close() normal path, or the reap janitor for a

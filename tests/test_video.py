@@ -363,6 +363,28 @@ class OpenCloseFrameTests(ManagerCase):
         self.assertEqual(ctx.exception.code, "VIDEO_DEVICE_LOST")
         self.assertIn("simulated", mgr.status()["last_error"])
 
+    def test_worker_error_before_the_first_frame_is_not_stuck_starting(self):
+        class Refusing(FakeStream):
+            def read(self):
+                raise ToolError("VIDEO_FORMAT", "the worker refused the format", 500)
+        self.fake.stream_factory = lambda index, fmt: Refusing(fmt, frames_payload(1))
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertTrue(self.wait_for(lambda: mgr.status()["state"] == "lost"))
+        self.assertIn("refused", mgr.status()["last_error"])
+
+    def test_a_bug_in_the_grab_thread_is_reported(self):
+        class Broken(FakeStream):
+            def read(self):
+                raise KeyError("oops")
+        self.fake.stream_factory = lambda index, fmt: Broken(fmt, frames_payload(1))
+        mgr = video.VideoManager()
+        mgr.open(index=0)
+        self.addCleanup(mgr.close)
+        self.assertTrue(self.wait_for(lambda: mgr.status()["state"] == "lost"))
+        self.assertIn("KeyError", mgr.status()["last_error"])
+
     def test_ring_caps(self):
         self.fake.stream_factory = lambda index, fmt: FakeStream(fmt, frames_payload(9))
         mgr = video.VideoManager(ring_frames=2)
