@@ -46,8 +46,20 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-kvm-why:empty { display: none; }
 .ba-kvmbar > .ba-kvm-why { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ba-kvm-note { margin: 0; }
-.ba-keypanel { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
-.ba-keypanel .tb-muted:not(:first-child) { margin-left: 8px; }
+.ba-keypanel { flex: none; display: grid; gap: 8px; padding: 8px 10px; border-radius: var(--tb-radius-lg); border: 1px solid var(--tb-border); background: var(--tb-surface); }
+/* 一組按鍵不拆開：放不下就整組換行。組和組之間留一條線。 */
+.ba-kgroups, .ba-kopts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 25px; }
+.ba-kgroups.tb-hidden { display: none; }
+.ba-kgroup { display: grid; gap: 6px; }
+.ba-kgroups { overflow: hidden; margin: -3px; padding: 3px; }          /* 每行第一組的線落在外面，會被裁掉 */
+.ba-kgroup { margin-left: -13px; padding-left: 12px; border-left: 1px solid var(--tb-border); }
+.ba-krow { display: flex; align-items: center; gap: 6px; }
+.ba-krow > .tb-btn { flex: 1 0 auto; justify-content: center; min-width: 46px; }
+.ba-kpad { grid-template-areas: ". up ." "left down right"; grid-template-columns: repeat(3, 40px); }
+.ba-kpad .tb-btn { justify-content: center; padding-inline: 0; }
+.ba-k-up { grid-area: up; } .ba-k-left { grid-area: left; } .ba-k-down { grid-area: down; } .ba-k-right { grid-area: right; }
+.ba-kgroup--mine { display: flex; flex: 1 1 150px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.ba-kopts { gap: 8px; padding-top: 8px; border-top: 1px solid var(--tb-border); }
 .ba-mine { display: contents; }
 .ba-mine .tb-btn .tb-muted { margin-left: 4px; }
 .ba-press-sec { width: 5em; flex: none; }

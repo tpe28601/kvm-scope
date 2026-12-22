@@ -1558,6 +1558,15 @@ for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => 
   if (id === "kvm-keys") lsSet("kvm.keysOpen", open ? "1" : null);
   kvmShowKeys(open);
 });
+function kvmMoreKeys(on) {
+  $("kvm-keys-extra").classList.toggle("tb-hidden", !on);
+  $("kvm-keys-more").setAttribute("aria-expanded", on ? "true" : "false");
+}
+kvmMoreKeys(lsGet("kvm.keysMore") === "1");
+$("kvm-keys-more").addEventListener("click", () => {
+  const on = $("kvm-keys-extra").classList.contains("tb-hidden");
+  lsSet("kvm.keysMore", on ? "1" : null); kvmMoreKeys(on);
+});
 $("kvm-keypanel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.closest("#kvm-press")) return;
