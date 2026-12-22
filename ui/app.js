@@ -1255,14 +1255,27 @@ function ocrShow() {
   $("ocr-bar").classList.toggle("tb-progress--indeterminate", !job.total);
   $("ocr-bar").firstElementChild.style.width = job.total ? (100 * job.done / job.total) + "%" : "";
 }
+// 真的開始裝之前，先列出會換掉什麼。
+function ocrConfirm(source) {
+  const { installed: now, package: pkg, state } = ocrState;
+  const from = !now ? "還沒安裝" : state === "legacy" ? "舊的安裝方式（沒有版本號）" : now.version;
+  const rows = [["目前", from], ["裝完", pkg.version + (now && now.version === pkg.version ? "（重新安裝同一版）" : "")],
+    ...(pkg.notes ? [["這版的改變", pkg.notes]] : []), ["來源", source],
+    ["空間", `安裝後約 ${MB(pkg.unpacked)}`],
+    ["安裝期間", now ? "新的測試通過才會換過去；失敗或取消時，目前的照常使用" : "失敗或取消時不會留下東西"]];
+  return tbConfirm({ title: now ? "更新 OCR 套件？" : "安裝 OCR 套件？", accept: now ? "更新" : "安裝", size: "md",
+    html: `<dl class="tb-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` });
+}
 const ocrDlg = tbDialog("#dlg-ocr", { onAccept: () => {
   if (document.querySelector("[name=ocr-src]:checked").value === "file") { $("ocr-file").value = ""; $("ocr-file").click(); }
-  else {
-    ocrFromFile = false; $("ocr-go").disabled = true;
-    post("/api/ocr/install").catch(fail).finally(() => { $("ocr-go").disabled = false; ocrRefresh(); });
-  }
+  else ocrOnline();
   return false;
 } });
+async function ocrOnline() {
+  if (!ocrState || !await ocrConfirm(`從 GitHub 下載 ${ocrState.package.file}（${MB(ocrState.package.size)}）`)) return;
+  ocrFromFile = false; $("ocr-go").disabled = true;
+  post("/api/ocr/install").catch(fail).finally(() => { $("ocr-go").disabled = false; ocrRefresh(); });
+}
 async function ocrOpen() { await ocrRefresh(); if (ocrState) ocrDlg.open(); else toast("背景服務還是舊版：從 Hub 重開 KVM Scope 後再試", "warn", 6000); }
 $("ocr-open").addEventListener("click", ocrOpen);
 $("ocr-file").addEventListener("change", async () => {
@@ -1272,6 +1285,8 @@ $("ocr-file").addEventListener("change", async () => {
     $("ocr-err").textContent = `這不是這一版需要的檔案，或檔案不完整。請選 ${pkg.file}。`; $("ocr-err").hidden = false;
     return;
   }
+  $("ocr-err").hidden = true;
+  if (!await ocrConfirm(`${file.name}（${MB(file.size)}）`)) return;
   ocrFromFile = true; ocrUpload = new AbortController(); $("ocr-go").disabled = true;
   setTimeout(ocrRefresh, 150);
   try { await sendZip("/api/ocr/upload", file, ocrUpload.signal); }

@@ -181,7 +181,8 @@ class OcrSetup:
         return {"state": state,
                 "installed": now and {"version": now["version"], "engine": now["engine"],
                                       "bytes": self._folder_size(now["folder"])},
-                "package": {k: pin[k] for k in ("version", "file", "size", "unpacked", "url")},
+                "package": {**{k: pin[k] for k in ("version", "file", "size", "unpacked", "url")},
+                            "notes": pin.get("notes", "")},
                 # The 0.6.0 environment is still there next to a package that works.
                 "legacy_left": bool(now and now["kind"] == "package" and (self.root / LEGACY).is_dir()),
                 "job": dict(self._job)}

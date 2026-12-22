@@ -114,6 +114,7 @@ class OcrReader:
         atomic_write_json(self._accel_path(), {"mode": mode})
         with self._lock:                    # the next read starts the engine the new way
             self._close()
+            self._hello = {"providers": self._hello.get("providers")}
         return self.accel_status()
 
     def available(self):
@@ -196,6 +197,7 @@ class OcrReader:
     def close(self):
         with self._lock:
             self._close()
+            self._hello = {}        # another package may be next: what this one could do is no guide
 
     def warm(self):
         """Load the engine in the background (the video was just opened), so the

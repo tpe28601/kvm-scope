@@ -110,6 +110,7 @@ def main(argv=None):
     parser.add_argument("--lock", action="store_true", help="write tools/ocr-requirements.txt again")
     parser.add_argument("--version", default="1.0.0")
     parser.add_argument("--out", default="dist")
+    parser.add_argument("--notes", default="", help="what is new, one line, shown before installing")
     args = parser.parse_args(argv)
     if sys.platform != "win32" or sys.version_info[:2] != (3, 12) or sys.maxsize < 2 ** 32:
         parser.error("use 64-bit CPython 3.12 for Windows")
@@ -134,8 +135,9 @@ def main(argv=None):
         ocr_setup.self_test(Path(temp) / "check")
     pin = {"version": args.version, "abi": ocr_setup.ABI, "file": name,
            "size": (out / name).stat().st_size, "sha256": sha256(out / name),
-           "unpacked": unpacked, "url": f"{REPO}/ocr-v{args.version}/{name}"}
-    ocr_setup.PIN.write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8", newline="\n")
+           "unpacked": unpacked, "url": f"{REPO}/ocr-v{args.version}/{name}",
+           "notes": args.notes}
+    ocr_setup.PIN.write_text(json.dumps(pin, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     print(f"{out / name}\n{count} files, {pin['size'] / 1e6:.0f} MB, {unpacked / 1e6:.0f} MB unpacked")
     print(f"{pin['sha256']}  -> {ocr_setup.PIN}")
     return 0

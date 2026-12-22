@@ -116,6 +116,7 @@ class ReaderTests(unittest.TestCase):
             status = r.set_accel("gpu")
             self.assertIsNone(r._child)                   # restarted for the next read
             self.assertEqual(status["wanted"], "gpu")
+            self.assertIsNone(status["used"])             # nothing has run the new way yet
             self.assertEqual(r.read(b"b")["accel"], "gpu")
             self.assertIsNot(r._child, first)
             self.assertEqual(r.accel_status()["used"], "gpu")
@@ -123,6 +124,8 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(ocr.OcrReader(tmp).accel_wanted(), "gpu")    # kept on disk
             with self.assertRaises(ToolError):
                 r.set_accel("tpu")
+            r.close()                                     # a new package was installed
+            self.assertIsNone(r.accel_status()["gpu_package"])
 
     def test_a_broken_accel_file_means_cpu(self):
         with tempfile.TemporaryDirectory() as tmp:

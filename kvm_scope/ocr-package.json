@@ -5,5 +5,6 @@
   "size": 116786506,
   "sha256": "a0dea7a5f5ff4932914c5c962d35a60c9ab1463aa63b8fe49a0f6754aa64b170",
   "unpacked": 290976341,
-  "url": "https://github.com/tpe28601/kvm-scope/releases/download/ocr-v1.1.0/kvm-scope-ocr-1.1.0-win-x64.zip"
+  "url": "https://github.com/tpe28601/kvm-scope/releases/download/ocr-v1.1.0/kvm-scope-ocr-1.1.0-win-x64.zip",
+  "notes": "可以用顯示卡加速（DirectML）；用 CPU 時讀出的字和 1.0.0 相同"
 }
