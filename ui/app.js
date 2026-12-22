@@ -1459,6 +1459,7 @@ async function kvmStart() {
   try { await post("/api/kvm/start", { sut_id: d.sut_id }); } catch (err) { fail(err); return; }
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmAway = false; kvmErr = "";
+  kvmRelScaleLoad();
   kvmSetUi(true);
   kvmRefresh();
   kvmRcptPoll();
@@ -1981,6 +1982,7 @@ async function kvmFlush() {
     if (/^HID_(DISCONNECTED|NO_RESPONSE|QUEUE_FULL)/.test(msg)) {
       // 模組暫時不在：不結束操作，kvmRefresh 每秒看它回來了沒
       kvmAway = true; kvmQueue = []; kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
+      kvmRel.lost();
       kvmPressReset();
       kvmStopHb();
       kvmRefresh();
@@ -1999,6 +2001,7 @@ function kvmReleaseAll() {
   kvmPressReset();
   kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
   kvmStopHb();
+  kvmRel.lost();
   kvmPush({ t: "ra" });
 }
 function kvmStartHb() {
@@ -2049,7 +2052,7 @@ document.addEventListener("keyup", (e) => {
 }, true);
 
 /* 滑鼠：扣掉 object-fit 黑邊後換算 0..4095（畫面可能是 <img> 或播放器的 <canvas>） */
-function kvmPos(e) {
+function kvmPos(e, clamp) {
   const node = e.currentTarget;
   const r = node.getBoundingClientRect();
   const [nw0, nh0] = vidNaturalSize(node);
@@ -2058,36 +2061,75 @@ function kvmPos(e) {
   const w = nw * scale, h = nh * scale;
   const left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
   const fx = (e.clientX - left) / w, fy = (e.clientY - top) / h;
+  const in01 = (v) => Math.max(0, Math.min(1, v));
+  if (clamp) return { x: in01(fx) * 4095, y: in01(fy) * 4095 };      // 黑邊當成影像邊緣
   if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
   return { x: Math.round(fx * 4095), y: Math.round(fy * 4095) };
 }
 var kvmMoveRaf = 0, kvmMoveLast = null;
-/* 相對滑鼠（BIOS Setup）：BIOS 不收絕對報告，只認相對位移。實測 1 單位 ≈
- * 1 影格像素，所以位移直接用影格座標換算。游標位置沒有回讀：漂移了就按
- * 「對準游標」把游標推到左上角重新對準（One-KVM 同款的相對模式代價）。 */
-var kvmRelMode = false, kvmRelLast = null, kvmRelPos = null;
-var kvmRelRem = { x: 0, y: 0 };   // 不足 1 單位的位移留給下一次，不然慢慢移會越差越多
-function kvmRelFrameSize() {
-  const node = $("vid-canvas").classList.contains("tb-hidden") ? $("vid-img") : $("vid-canvas");
-  const r = node.getBoundingClientRect();
-  const [nw, nh] = vidNaturalSize(node);
-  return [nw || r.width || 1920, nh || r.height || 1080];
+/* 相對滑鼠（BIOS Setup）：BIOS 只收相對位移，也不回報游標在哪，只能自己記帳。
+ * 記帳會壞：滑鼠離開影像時的位移、BIOS 游標撞到邊、AI 動過游標，都會讓兩邊對不上。
+ * 所以每次進入影像都重新對齊：先推到左上角（一定停在 0,0），等 BIOS 處理完，再移到滑鼠的位置。
+ * 等待不能省：BIOS 會把同一輪收到的位移相加才套用邊界，連著送會抵銷掉。
+ * push({t:"mr"…}) 送位移；settled() 在送完且 BIOS 處理過後完成。座標都是影格像素。 */
+function relPointer(push, settled) {
+  let pos = null, target = null, size = "", scale = { x: 1, y: 1 }, run = 0, aligning = false, left = false, waiting = [];
+  function send() {
+    const dx = Math.trunc((target.x - pos.x) / scale.x), dy = Math.trunc((target.y - pos.y) / scale.y);
+    if (!dx && !dy) return;
+    pos = { x: pos.x + dx * scale.x, y: pos.y + dy * scale.y };      // 不足 1 單位的留在帳上
+    push({ t: "mr", dx, dy });
+  }
+  async function align(w, h) {
+    const mine = ++run;
+    aligning = true;
+    push({ t: "mr", dx: -Math.ceil(w / scale.x + 100), dy: -Math.ceil(h / scale.y + 100) });
+    await settled();
+    if (mine !== run) return;
+    aligning = false;
+    pos = { x: 0, y: 0 };
+    send();
+    for (const fn of waiting.splice(0)) fn();
+    if (left) pos = null;
+  }
+  return {
+    move(p, w, h) {
+      target = p; left = false;
+      if (size !== w + "x" + h) { size = w + "x" + h; this.lost(); }
+      if (aligning) return;
+      if (pos) send(); else align(w, h);
+    },
+    /* 按鍵和滾輪：對齊中就等對齊完再送，不然會按在左上角。 */
+    then(fn) { if (aligning) waiting.push(fn); else fn(); },
+    /* 滑鼠離開影像：對齊中就先做完（剛按下的那一下還在等）。 */
+    leave() { left = true; if (!aligning) pos = null; },
+    /* 不再知道游標在哪：下次移動時重新對齊。 */
+    lost() { run++; aligning = false; pos = null; waiting = []; },
+    setScale(x, y) { scale = { x, y }; this.lost(); },
+    at(x, y) { this.lost(); pos = { x, y }; },
+  };
+}
+var kvmRelMode = false;
+var kvmRel = relPointer((ev) => kvmPush(ev), async () => { await kvmQueueIdle(); await kvmSleep(320); });
+function kvmRelScaleLoad() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem("kvm-rel-scale." + sutId)); } catch { /* 沒存過 */ }
+  kvmRel.setScale((v && v.x) || 1, (v && v.y) || 1);
 }
 function kvmRelSet(on) {
   kvmRelMode = on;
   try { localStorage.setItem("kvm-rel-mode", on ? "1" : "0"); } catch { /* 無 localStorage 就用預設 */ }
   document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.rel === "1") === on ? "true" : "false"));
   $("kvm-recenter").classList.toggle("tb-hidden", !on);
-  kvmRelLast = null; kvmRelPos = null;
+  kvmRel.lost();
 }
 try { kvmRelSet(localStorage.getItem("kvm-rel-mode") === "1"); } catch { kvmRelSet(false); }
 document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.addEventListener("click", () => {
   kvmReleaseAll();
   kvmRelSet(b.dataset.rel === "1");
 }));
-/* 對準游標＝自我驗證對位：釘左上角 → 退讓 60 → 兩張影格像素 diff 找到游標。
- * BIOS 不肯回讀游標，但你動它再拍照，它自己會報位置：對上就設基準 (60,60)，
- * 對不上以實測尖端的座標為準——BIOS 移動比若不是 1:1 也在這裡被校正掉。 */
+/* 對準游標：平常進入影像就會自動對齊，這裡再用畫面量出 BIOS 游標一單位走幾個像素
+ * （不一定是 1:1），之後照這個比例換算。釘左上角 → 退讓 60 → 再移一大段，比對影格。 */
 function kvmSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 function kvmQueueIdle() {
   return new Promise((r) => {
@@ -2125,22 +2167,30 @@ $("kvm-recenter").addEventListener("click", async () => {
   const btn = $("kvm-recenter");
   if (btn.disabled) return;
   btn.disabled = true;
-  kvmRelLast = null; kvmRelPos = null;
+  kvmRel.lost();
   try {
-    kvmPush({ t: "mr", dx: -2400, dy: -2400 });   // 釘到左上角外（比任何邊緣都遠）
-    await kvmQueueIdle(); await kvmSleep(320);
-    const before = await kvmFrameBlob();
+    kvmPush({ t: "mr", dx: -4000, dy: -4000 });   // 釘到左上角外（比任何邊緣都遠）
+    await kvmQueueIdle(); await kvmSleep(600);
+    const f0 = await kvmFrameBlob();
     kvmPush({ t: "mr", dx: 60, dy: 60 });          // 退讓讓游標現身；分兩拍是必須的：相連 mr 會被佇列相加
     await kvmQueueIdle(); await kvmSleep(380);
-    const bb = await kvmCursorDiff(before, await kvmFrameBlob());
+    const f1 = await kvmFrameBlob(), a = await kvmCursorDiff(f0, f1);
     // 兩張都一樣＝沒看到游標；差太大一塊＝畫面自己在變。兩種都不知道游標在哪，不能當成對準。
-    if (!bb) toast("沒有對準：畫面上找不到游標。確認 SUT 在 BIOS Setup 且鍵鼠有連上，再按一次。", "warn", 6000);
-    else if (bb.x2 - bb.x1 > 200 || bb.y2 - bb.y1 > 200) toast("沒有對準：畫面正在變動，等它停下來再按一次。", "warn", 6000);
+    if (!a) toast("沒有對準：畫面上找不到游標。確認 SUT 在 BIOS Setup 且鍵鼠有連上，再按一次。", "warn", 6000);
+    else if (a.x2 - a.x1 > 260 || a.y2 - a.y1 > 260) toast("沒有對準：畫面正在變動，等它停下來再按一次。", "warn", 6000);
     else {
-      const tip = { x: Math.max(0, bb.x2 - 26), y: Math.max(0, bb.y2 - 30) };  // blob 右下角是游標現況，尖端減 icon 尺寸
-      kvmRelPos = tip;
-      if (Math.abs(tip.x - 60) <= 24 && Math.abs(tip.y - 60) <= 24) toast("已對準左上角");
-      else toast(`游標實測在 (${tip.x},${tip.y})——基準已改用實測值`);
+      const [w, h] = kvmRelFrameSize(), dx = Math.round(w * 0.35), dy = Math.round(h * 0.35);
+      kvmPush({ t: "mr", dx, dy });
+      await kvmQueueIdle(); await kvmSleep(380);
+      const b = await kvmCursorDiff(f1, await kvmFrameBlob());
+      const k = b && relScale((b.x2 - a.x2) / dx, (b.y2 - a.y2) / dy);
+      if (!k) toast("沒有對準：量不出游標走了多遠，等畫面停下來再按一次。", "warn", 6000);
+      else {
+        try { localStorage.setItem("kvm-rel-scale." + sutId, JSON.stringify(k)); } catch { /* 這次有效就好 */ }
+        kvmRel.setScale(k.x, k.y);
+        kvmRel.at((60 + dx) * k.x, (60 + dy) * k.y);
+        toast(k.x === 1 && k.y === 1 ? "已對準" : `已對準：BIOS 游標一單位走 ${k.x}×${k.y} 像素，之後照這個比例移動`, "ok", 4000);
+      }
     }
   } catch (err) {
     toast("對位失敗：" + err.message + "（影格裝置有開嗎？）");
@@ -2148,37 +2198,28 @@ $("kvm-recenter").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-function kvmRelUnits(node, a, b) {
-  /* 位移從 0..4095 差值換成影格像素（實測 1 相對單位 ≈ 1 影格像素）；
-   * 縮放在此自動抵銷：_preview 位移 → 影格位移 → BIOS 位移_。 */
-  const [nw0, nh0] = vidNaturalSize(node);
-  const r = node.getBoundingClientRect();
-  const nw = nw0 || r.width, nh = nh0 || r.height;
-  const x = (b.x - a.x) * nw / 4095 + kvmRelRem.x, y = (b.y - a.y) * nh / 4095 + kvmRelRem.y;
-  const dx = Math.trunc(x), dy = Math.trunc(y);
-  kvmRelRem = { x: x - dx, y: y - dy };
-  return { dx, dy };
+/* 量到的比例：不合理就不用；差 2% 以內當成 1:1（量測本身就有這點誤差）。 */
+function relScale(x, y) {
+  if (!(x >= 0.25 && x <= 4 && y >= 0.25 && y <= 4)) return null;
+  const tidy = (v) => (Math.abs(v - 1) <= 0.02 ? 1 : Math.round(v * 1000) / 1000);
+  return { x: tidy(x), y: tidy(y) };
 }
+function kvmRelFrameSize() {
+  const node = $("vid-canvas").classList.contains("tb-hidden") ? $("vid-img") : $("vid-canvas");
+  const r = node.getBoundingClientRect();
+  const [nw, nh] = vidNaturalSize(node);
+  return [nw || r.width || 1920, nh || r.height || 1080];
+}
+function kvmRelMove(e) {
+  const p = kvmPos(e, true), [w, h] = kvmRelFrameSize();
+  kvmRel.move({ x: p.x * w / 4095, y: p.y * h / 4095 }, w, h);
+}
+function kvmMouseSend(ev) { if (ev.rel) kvmRel.then(() => kvmPush(ev)); else kvmPush(ev); }
 for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousemove", (e) => {
     if (!kvmActive) return;
     if (kvmRelMode) {
-      const p = kvmPos(e);
-      if (!p) { kvmRelLast = null; return; }
-      if (kvmRelLast) {
-        const u = kvmRelUnits(surface, kvmRelLast, p);
-        if (kvmRelPos) {
-          // 邊界記帳：虛擬游標撞牆後不再累積——超推的位移記在帳上，
-          // 往回走時就變成漂移，這是日常最大漂移源。
-          const [nw, nh] = kvmRelFrameSize();
-          const nx = Math.max(0, Math.min(nw, kvmRelPos.x + u.dx));
-          const ny = Math.max(0, Math.min(nh, kvmRelPos.y + u.dy));
-          u.dx = nx - kvmRelPos.x; u.dy = ny - kvmRelPos.y;
-          kvmRelPos = { x: nx, y: ny };
-        }
-        if (u.dx || u.dy) kvmPush({ t: "mr", dx: u.dx, dy: u.dy });
-      }
-      kvmRelLast = p;
+      kvmRelMove(e);
       return;
     }
     kvmMoveLast = kvmPos(e);
@@ -2187,12 +2228,13 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousedown", (e) => {
     if (!kvmActive) return;
     e.preventDefault();
-    if (!kvmRelMode) {
+    if (kvmRelMode) kvmRelMove(e);
+    else {
       const p = kvmPos(e);
       if (p) kvmPush({ t: "mm", x: p.x, y: p.y });
     }
     kvmButtons |= 1 << e.button;
-    kvmPush({ t: "mb", b: e.button, down: true, rel: kvmRelMode });
+    kvmMouseSend({ t: "mb", b: e.button, down: true, rel: kvmRelMode });
     kvmStartHb();
   });
   surface.addEventListener("contextmenu", (e) => { if (kvmActive) e.preventDefault(); });
@@ -2201,13 +2243,16 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     if (!kvmActive) return;
     e.preventDefault();
     const steps = Math.max(-10, Math.min(10, Math.round(-e.deltaY / 100) || (e.deltaY > 0 ? -1 : 1)));
-    kvmPush({ t: "wh", d: steps, rel: kvmRelMode });
+    kvmMouseSend({ t: "wh", d: steps, rel: kvmRelMode });
   }, { passive: false });
+  // 拖曳中離開不算：按著按鍵時不能把游標拉到左上角。
+  surface.addEventListener("mouseleave", () => { if (!kvmButtons) kvmRel.leave(); });
 }
 window.addEventListener("mouseup", (e) => {
   if (!kvmActive || !(kvmButtons & (1 << e.button))) return;
   kvmButtons &= ~(1 << e.button);
-  kvmPush({ t: "mb", b: e.button, down: false, rel: kvmRelMode });
+  kvmMouseSend({ t: "mb", b: e.button, down: false, rel: kvmRelMode });
+  if (!kvmButtons && e.target !== $("vid-img") && e.target !== $("vid-canvas")) kvmRel.leave();
 });
 window.addEventListener("blur", () => kvmReleaseAll());
 document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll(); });
