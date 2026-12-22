@@ -194,6 +194,7 @@ $("ctx").addEventListener("change", () => setSut($("ctx").value));
 
 function setSut(id, quiet) {
   if (id === sutId) return;
+  kvmWant(null);
   if (kvmActive) kvmStop("sut_changed");
   sutId = id || "";
   lsSet("ba.sut", sutId || null);
@@ -1406,8 +1407,13 @@ async function kvmRefresh() {
       else if (fake) kvmShowState("操作中（模擬）", "按鍵不會送到 SUT。到 設定 › 鍵盤滑鼠 選 CH9329。");
       else if (chip && chip.usb_connected === false) kvmShowState("SUT 沒有認到鍵鼠", "SUT 可能關機，或模組的 USB 沒插在 SUT 上。");
       else kvmShowState("操作中", "");
+      const size = kvmRelFrameSize().join("x");
+      if (size !== kvmAutoSize) { kvmAutoSize = size; kvmMouseAuto(); }      // 開機換解析度：可能從 BIOS 進了系統
     } else if (kvmErr) { note.textContent = kvmErr; note.classList.remove("tb-hidden"); }
     else note.classList.add("tb-hidden");
+    kvmResume(st.active);
+    const idle = !kvmActive && !st.active && !!curSut() && canOperate(curSut().effective_permission);
+    for (const id of ["vid-img", "vid-canvas"]) $(id).title = idle ? "點一下畫面就開始操作" : "";
   } catch { /* 下次再試 */ }
 }
 /* 操作中只留一排：控制列取代工具列。畫面沒開（關閉、中斷）時兩排都在，才按得到「開啟畫面」。 */
@@ -1476,6 +1482,8 @@ function kvmShowKeys(on) {
   $("kvm-keypanel").classList.toggle("tb-hidden", !on);
   for (const id of ["kvm-keys", "fs-keys"]) $(id).setAttribute("aria-expanded", on ? "true" : "false");
 }
+/* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕會蓋住畫面，一律先收起來。 */
+function kvmKeysWanted() { return kvmActive && !document.fullscreenElement && (kvmKeysOnly || lsGet("kvm.keysOpen") === "1"); }
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", kvmGrab());
@@ -1486,14 +1494,31 @@ function kvmSetUi(active) {
   $("kvm-phys-row").classList.toggle("tb-hidden", !kvmGrab());
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
-  kvmShowKeys(active && kvmKeysOnly && !document.fullscreenElement);
+  kvmShowKeys(kvmKeysWanted());
   kvmShowBars();
   kvmShowState("操作中", "");
   if (active) $("kvm-note").classList.add("tb-hidden");
   else { kvmSysrqRun += 1; kvmPasteStop(); }
   kvmPressReset();
 }
+/* 離開工作台或重新整理後，回來自動接著操作；自己按結束、換 SUT 或出錯就不接。只記在這個分頁。 */
+function kvmWant(v) {
+  try { if (v) sessionStorage.setItem("kvm-want", v); else if (v === null) sessionStorage.removeItem("kvm-want"); return sessionStorage.getItem("kvm-want"); } catch { return null; }
+}
+var kvmStarting = false;
+function kvmResume(busy) {
+  const want = kvmWant(), d = curSut();
+  if (!want || busy || kvmActive || kvmStarting || document.hidden || curPage !== "bench" || !d || !vidLast || vidLast.state !== "running") return;
+  if (want.slice(5) !== d.sut_id || !canOperate(d.effective_permission)) return;
+  kvmWant(null);                             // 接不回來就算了，不要每秒重試；成功時會再記住
+  kvmStart(want.startsWith("keys:"));
+}
 async function kvmStart(keysOnly) {
+  if (kvmStarting) return;
+  kvmStarting = true;
+  try { await kvmStartNow(keysOnly === true); } finally { kvmStarting = false; }
+}
+async function kvmStartNow(keysOnly) {
   const d = curSut();
   if (!d) { toast("先到設定新增 SUT", "warn"); return; }
   if (!canOperate(d.effective_permission)) { toast(`${sutName(d)} 是「只讀」：到 設定 › SUT 改成「可操作」`, "warn", 5000); return; }
@@ -1501,14 +1526,17 @@ async function kvmStart(keysOnly) {
   kvmQueue = []; kvmHeld.clear(); kvmButtons = 0;
   kvmAway = false; kvmErr = "";
   kvmRelScaleLoad();
-  kvmKeysOnly = keysOnly === true;
+  kvmKeysOnly = keysOnly;
+  kvmWant((keysOnly ? "keys:" : "full:") + d.sut_id);
   kvmSetUi(true);
+  kvmMouseAuto();
   kvmRefresh();
   kvmRcptPoll();
   if (!kvmRcptTimer) kvmRcptTimer = setInterval(kvmRcptPoll, 500);
   kvmLockKeyboard();
 }
 async function kvmStop(reason) {
+  if (reason !== "leave_page") kvmWant(null);
   if (!kvmActive) return;
   kvmKeysOnly = false;
   kvmSetUi(false);
@@ -1525,7 +1553,11 @@ $("kvm-stop").addEventListener("click", () => { kvmStop("operator"); toast("已�
 for (const id of ["kvm-release", "fs-release", "kvm-keys-release"]) $(id).addEventListener("click", () => { kvmSysrqRun += 1; kvmPasteStop(); kvmReleaseAll(); });
 
 /* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
-for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => kvmShowKeys($("kvm-keypanel").classList.contains("tb-hidden")));
+for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => {
+  const open = $("kvm-keypanel").classList.contains("tb-hidden");
+  if (id === "kvm-keys") lsSet("kvm.keysOpen", open ? "1" : null);
+  kvmShowKeys(open);
+});
 $("kvm-keypanel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.closest("#kvm-press")) return;
@@ -2025,7 +2057,7 @@ $("vid-box").addEventListener("mousemove", (e) => {
   } else if (fsPeekTimer) { clearTimeout(fsPeekTimer); fsPeekTimer = null; }
 });
 document.addEventListener("fullscreenchange", () => {
-  fsPeek(false); kvmShowKeys(kvmActive && kvmKeysOnly && !document.fullscreenElement);
+  fsPeek(false); kvmShowKeys(kvmKeysWanted());
   // 全螢幕只看得到影像框裡的東西，按鍵面板跟著搬進去
   if (document.fullscreenElement === $("vid-box")) $("fs-bar").append($("kvm-keypanel"));
   else $("kvm-bar").after($("kvm-keypanel"));
@@ -2094,7 +2126,8 @@ function kvmCodeOf(e) {
   return "";
 }
 function kvmIsMod(code) { return /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code); }
-function kvmInUi(e) { return e.target && e.target.closest && e.target.closest(".tb-menu, dialog"); }
+/* 選單、對話框和這個頁面的輸入框（搜尋 log、Console）自己用鍵盤；點一下畫面就換回 SUT。 */
+function kvmInUi(e) { return e.target && e.target.closest && e.target.closest(".tb-menu, dialog, textarea, select, input:not([type=checkbox]):not([type=radio])"); }
 document.addEventListener("keydown", (e) => {
   if (!kvmGrab() || kvmInUi(e)) return;
   const code = kvmCodeOf(e);
@@ -2112,7 +2145,7 @@ document.addEventListener("keydown", (e) => {
   kvmStartHb();
 }, true);
 document.addEventListener("keyup", (e) => {
-  if (!kvmGrab() || kvmInUi(e)) return;
+  if (!kvmGrab() || (kvmInUi(e) && !kvmHeld.has(kvmCodeOf(e)))) return;     // 按著時跳進輸入框，放開還是要送
   const code = kvmCodeOf(e);
   if (!code) return;
   e.preventDefault(); e.stopPropagation();
@@ -2195,8 +2228,34 @@ function kvmRelSet(on) {
   kvmRel.lost();
 }
 try { kvmRelSet(localStorage.getItem("kvm-rel-mode") === "1"); } catch { kvmRelSet(false); }
+/* 自動選滑鼠模式：讀一次畫面，確定是 BIOS Setup 或作業系統才切，認不出來就維持原樣。
+ * 只在開始操作、滑鼠回到畫面、解析度改變時讀，不一直讀。 */
+var kvmAuto = lsGet("kvm.mouseAuto") !== "0", kvmAutoAt = 0, kvmAutoBusy = false, kvmAutoSize = "";
+function kvmAutoPick(r) {
+  if (!r || !r.stable) return null;
+  if (r.kind === "bios" && r.confidence >= 0.5) return true;
+  return r.kind === "os" ? false : null;
+}
+function kvmAutoShow() {
+  $("kvm-mouse-auto").setAttribute("aria-pressed", kvmAuto ? "true" : "false");
+  $("kvm-mouse").classList.toggle("is-auto", kvmAuto);
+}
+async function kvmMouseAuto(tell) {
+  if (!kvmGrab() || !kvmAuto || kvmAutoBusy || !vidLast || vidLast.state !== "running") return;
+  kvmAutoBusy = true; kvmAutoAt = Date.now();
+  try {
+    const rel = kvmAutoPick(await post("/api/screen/read", { settle_ms: 200, timeout_ms: 2000 }));
+    if (rel !== null && rel !== kvmRelMode && kvmAuto && kvmGrab() && !kvmButtons) kvmRelSet(rel);
+    else if (rel === null && tell) toast("認不出是 BIOS 還是作業系統，先維持目前的滑鼠模式", "info", 4000);
+  } catch (err) {
+    if (tell) toast(/^OCR_NOT_INSTALLED/.test(err.message) ? "自動選滑鼠模式需要文字辨識：到 設定 › 模組狀態 安裝" : "現在讀不到畫面，先維持目前的滑鼠模式", "warn", 5000);
+  } finally { kvmAutoBusy = false; }
+}
+$("kvm-mouse-auto").addEventListener("click", () => { kvmAuto = true; lsSet("kvm.mouseAuto", null); kvmAutoShow(); kvmMouseAuto(true); });
+kvmAutoShow();
 document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.addEventListener("click", () => {
   kvmReleaseAll();
+  kvmAuto = false; lsSet("kvm.mouseAuto", "0"); kvmAutoShow();        // 自己選了就不再自動切
   kvmRelSet(b.dataset.rel === "1");
 }));
 /* 對準游標：平常進入影像就會自動對齊，這裡再用畫面量出 BIOS 游標一單位走幾個像素
@@ -2285,6 +2344,12 @@ function kvmRelMove(e) {
   const p = kvmPos(e, true), [w, h] = kvmRelFrameSize();
   kvmRel.move({ x: p.x * w / 4095, y: p.y * h / 4095 }, w, h);
 }
+/* 鍵盤回到 SUT：離開輸入框；在 Hub 裡是內嵌頁，焦點可能還在外層。 */
+function kvmTakeFocus() {
+  const a = document.activeElement;
+  if (a && a !== document.body && a.blur) a.blur();
+  window.focus();
+}
 function kvmMouseSend(ev) { if (ev.rel) kvmRel.then(() => kvmPush(ev)); else kvmPush(ev); }
 for (const surface of [$("vid-img"), $("vid-canvas")]) {
   surface.addEventListener("mousemove", (e) => {
@@ -2297,8 +2362,13 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     if (!kvmMoveRaf) kvmMoveRaf = requestAnimationFrame(() => { kvmMoveRaf = 0; if (kvmMoveLast) kvmPush({ t: "mm", x: kvmMoveLast.x, y: kvmMoveLast.y }); });
   });
   surface.addEventListener("mousedown", (e) => {
+    const d = curSut();
+    if (!kvmActive && e.button === 0 && d && canOperate(d.effective_permission)) {     // 點畫面＝開始操作；這一下不送給 SUT
+      e.preventDefault(); kvmTakeFocus(); kvmStart();
+      return;
+    }
     if (!kvmGrab()) return;
-    e.preventDefault();
+    e.preventDefault(); kvmTakeFocus();
     if (kvmRelMode) kvmRelMove(e);
     else {
       const p = kvmPos(e);
@@ -2317,6 +2387,7 @@ for (const surface of [$("vid-img"), $("vid-canvas")]) {
     kvmMouseSend({ t: "wh", d: steps, rel: kvmRelMode });
   }, { passive: false });
   // 拖曳中離開不算：按著按鍵時不能把游標拉到左上角。
+  surface.addEventListener("mouseenter", () => { if (Date.now() - kvmAutoAt > 5000) kvmMouseAuto(); });
   surface.addEventListener("mouseleave", () => { if (!kvmButtons) kvmRel.leave(); });
 }
 window.addEventListener("mouseup", (e) => {

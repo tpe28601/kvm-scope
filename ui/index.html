@@ -67,6 +67,8 @@
       <div class="ba-bench-bar tb-card" id="bench-bar">
         <button class="tb-btn tb-btn--primary" id="vid-open" type="button" title="開啟後會一直開著，直到按「關閉」"><i data-tb-icon="play"></i>開啟畫面</button>
         <button class="tb-btn tb-btn--danger tb-hidden" id="vid-close" type="button"><i data-tb-icon="square"></i>關閉</button>
+        <button class="tb-btn" id="kvm-start" type="button" title="鍵盤和滑鼠送到 SUT；直接點一下畫面也可以"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
+        <button class="tb-btn" id="bench-keys" type="button" aria-pressed="false" aria-controls="kvm-keypanel" aria-label="按鍵按鈕" title="只用畫面上的按鈕送按鍵給 SUT，這台電腦的鍵盤和滑鼠照常使用"><i data-tb-icon="keyboard"></i><span class="ba-lbl">按鍵</span></button>
         <span class="tb-badge tb-badge--warn tb-hidden" id="stutter-badge"></span>
         <span class="tb-chip ba-vstat" id="vid-chip"><span class="tb-dot" id="vid-chip-dot"></span><span id="vid-chip-text">未開啟</span></span>
         <span class="tb-chip ba-vstat tb-hidden" id="vid-delay" title="這張畫面離被擷取下來多久（擷取卡本身的延遲不在內）· 這個頁面每秒真的畫出幾張"><span id="vid-delay-text">—</span></span>
@@ -84,21 +86,22 @@
         <button class="tb-btn" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <span class="tb-spacer"></span>
         <button class="tb-btn ba-fit-off" id="bench-more" type="button" title="放不下的按鈕收在這裡">更多<i data-tb-icon="chevron-down" data-size="14"></i></button>
-        <button class="tb-btn" id="bench-keys" type="button" aria-pressed="false" aria-controls="kvm-keypanel" aria-label="按鍵按鈕" title="只用畫面上的按鈕送按鍵給 SUT，這台電腦的鍵盤和滑鼠照常使用"><i data-tb-icon="keyboard"></i><span class="ba-lbl">按鍵</span></button>
-        <button class="tb-btn" id="kvm-start" type="button"><i data-tb-icon="mouse-pointer"></i>開始操作</button>
         <button class="tb-btn tb-split__toggle" type="button" data-tb-split-toggle="bench-split" title="顯示／收起 log 面板"><i data-tb-icon="panel-right"></i><span class="ba-lbl">log</span></button>
       </div>
       <div class="ba-kvmbar tb-hidden" id="kvm-bar">
+        <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
+        <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
+        <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
+        <span class="ba-sep"></span>
         <span class="tb-dot tb-dot--ok" id="kvm-dot"></span><strong id="kvm-title">操作中</strong><span class="ba-kvm-sut" id="kvm-state"></span>
         <span class="tb-muted ba-vstat" id="kvm-delay"></span>
         <span class="tb-small ba-kvm-why" id="kvm-why" role="status"></span>
-        <span class="tb-spacer"></span>
         <div class="tb-seg" id="kvm-mouse" role="group" aria-label="滑鼠模式">
+          <button class="tb-seg__btn" type="button" aria-pressed="true" id="kvm-mouse-auto" title="看畫面自動選：BIOS Setup 用 BIOS 滑鼠，作業系統用桌面滑鼠；認不出來就維持原樣">自動</button>
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-rel="0" title="作業系統裡用：游標直接跳到你指的位置">桌面滑鼠</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-rel="1" title="BIOS Setup 裡用：游標跟著你移動的方向走，位置跑掉時按「對準游標」">BIOS 滑鼠</button>
         </div>
         <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-recenter" type="button" title="把游標推到左上角，再用畫面確認它的位置">對準游標</button>
-        <button class="tb-btn tb-btn--sm" id="kvm-keys" type="button" aria-expanded="false" aria-controls="kvm-keypanel"><i data-tb-icon="keyboard"></i>按鍵<i data-tb-icon="chevron-down" data-size="14"></i></button>
         <button class="tb-btn tb-btn--sm" id="kvm-paste" type="button" title="把一段英數文字當成鍵盤打到 SUT">貼上文字</button>
         <button class="tb-btn tb-btn--sm" data-shot type="button" title="把 SUT 目前的畫面複製起來，可以直接貼到聊天、郵件或文件"><i data-tb-icon="camera"></i><span>截圖</span></button>
         <button class="tb-btn tb-btn--sm" id="kvm-text" type="button" title="框選 SUT 的畫面，轉成可以複製的文字">畫面轉文字</button>
@@ -106,9 +109,7 @@
         <button class="tb-btn tb-btn--sm" data-rec="recent" type="button" title="剛才閃過去的畫面也找得回來：把前 30 秒存成影片">存前 30 秒</button>
         <button class="tb-btn tb-btn--sm" data-listen type="button" title="在這台電腦播放 SUT 的聲音（SUT 的播放裝置要選 HDMI）"><span class="tb-dot"></span><span>聲音</span></button>
         <button class="tb-btn tb-btn--sm ba-fit-off" id="kvm-more" type="button" title="放不下的按鈕收在這裡">更多<i data-tb-icon="chevron-down" data-size="14"></i></button>
-        <button class="tb-btn tb-btn--sm" id="kvm-release" type="button" title="立刻放開所有按鍵與滑鼠鍵，也會停止貼上文字">全部放開</button>
         <button class="tb-btn tb-btn--sm" id="kvm-fs" type="button" title="全螢幕（滑鼠移到最上緣會出現控制列）">全螢幕</button>
-        <button class="tb-btn tb-btn--sm tb-btn--danger" id="kvm-stop" type="button">結束操作</button>
       </div>
       <div class="ba-keypanel tb-hidden" id="kvm-keypanel" role="group" aria-label="送出按鍵">
         <span class="tb-muted tb-small">開機</span><button class="tb-btn tb-btn--sm" type="button" data-key="F2">F2</button><button class="tb-btn tb-btn--sm" type="button" data-key="F12">F12</button><button class="tb-btn tb-btn--sm" type="button" data-key="Delete">Del</button><button class="tb-btn tb-btn--sm" type="button" data-key="Escape">Esc</button>
@@ -116,7 +117,7 @@
         <span class="tb-muted tb-small">系統</span><button class="tb-btn tb-btn--sm" type="button" data-special="ctrl_alt_del">Ctrl+Alt+Del</button><button class="tb-btn tb-btn--sm" type="button" data-special="win">Win</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_tab">Alt+Tab</button><button class="tb-btn tb-btn--sm" type="button" data-special="alt_f4">Alt+F4</button><button class="tb-btn tb-btn--sm" type="button" data-special="f11">F11</button><button class="tb-btn tb-btn--sm" type="button" data-special="prtsc">PrtSc</button>
         <span class="tb-muted tb-small">Linux</span><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_s" title="Alt+SysRq+S：把還沒寫入的資料寫進磁碟">同步磁碟</button><button class="tb-btn tb-btn--sm" type="button" data-special="sysrq_u" title="Alt+SysRq+U：把所有磁碟改成唯讀，重開前用">磁碟改唯讀</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="b" title="Alt+SysRq+B：不存檔，馬上重開">立即重開</button><button class="tb-btn tb-btn--sm tb-btn--danger" type="button" data-sysrq="reisub" title="依序送 R、E、I、S、U、B，約 13 秒">安全重開</button>
         <span class="tb-muted tb-small">我的</span><span class="ba-mine" id="kvm-mine"></span><button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-mine-add" type="button" title="新增自己常用的組合鍵；在按鈕上按右鍵可以改名、排序或刪除">＋ 新增</button>
-        <span class="tb-spacer"></span><button class="tb-btn tb-btn--sm tb-hidden" id="kvm-keys-release" type="button" title="立刻放開所有按著的鍵">全部放開</button><span class="tb-muted tb-small">按法</span>
+        <button class="tb-btn tb-btn--sm tb-hidden" id="kvm-keys-release" type="button" title="立刻放開所有按著的鍵">全部放開</button><span class="tb-muted tb-small">按法</span>
         <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>

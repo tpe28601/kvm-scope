@@ -73,5 +73,16 @@ class RelPointerTests(unittest.TestCase):
         self.assertLessEqual(out["off"], 1.5)
 
 
+    def test_automatic_mode_only_switches_when_sure(self):
+        pick = re.search(r"^function kvmAutoPick\(.*?^\}", APP, re.M | re.S)[0]
+        cases = [({"stable": True, "kind": "bios", "confidence": 1}, True),
+                 ({"stable": True, "kind": "bios", "confidence": 0.3}, None),   # e.g. a web page about BIOS setup
+                 ({"stable": True, "kind": "os", "confidence": 0}, False),
+                 ({"stable": True, "kind": "unknown", "confidence": 0}, None),
+                 ({"stable": False, "kind": "bios", "confidence": 1}, None), (None, None)]
+        out = subprocess.run(["node", "-e", pick + f"\nconsole.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map(kvmAutoPick)))"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(json.loads(out.stdout), [c[1] for c in cases], out.stderr)
+
 if __name__ == "__main__":
     unittest.main()
