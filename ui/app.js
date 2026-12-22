@@ -1482,8 +1482,63 @@ function kvmShowKeys(on) {
   $("kvm-keypanel").classList.toggle("tb-hidden", !on);
   for (const id of ["kvm-keys", "fs-keys"]) $(id).setAttribute("aria-expanded", on ? "true" : "false");
 }
-/* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕會蓋住畫面，一律先收起來。 */
-function kvmKeysWanted() { return kvmActive && !document.fullscreenElement && (kvmKeysOnly || lsGet("kvm.keysOpen") === "1"); }
+/* 按鍵面板可以拆下來浮在畫面上，拖到哪裡、有沒有拆都記住。
+ * 位置記的是使用者放的地方；視窗變小或換頁後放不下時只是暫時往內推，不改記住的位置。 */
+var kvmFloat = { on: false, x: null, y: null };
+try { Object.assign(kvmFloat, JSON.parse(lsGet("kvm.keysFloat") || "{}")); } catch { /* 用預設 */ }
+var kvmDrag = null;
+function kvmFloatClamp(x, y, w, h, vw, vh) {
+  const pad = 8, fit = (v, size, room) => Math.round(Math.max(pad, Math.min(v, room - size - pad)));
+  return [fit(x, w, vw), fit(y, h, vh)];
+}
+function kvmFloatPlace() {
+  const p = $("kvm-keypanel");
+  if (!kvmFloat.on || !p.offsetWidth) return;
+  if (kvmFloat.x == null) {                     // 第一次：影像的右下角
+    const r = $("vid-box").getBoundingClientRect();
+    kvmFloat.x = r.right - p.offsetWidth - 16; kvmFloat.y = r.bottom - p.offsetHeight - 16;
+  }
+  const [x, y] = kvmFloatClamp(kvmFloat.x, kvmFloat.y, p.offsetWidth, p.offsetHeight, window.innerWidth, window.innerHeight);
+  p.style.left = x + "px"; p.style.top = y + "px";
+}
+/* 全螢幕只看得到影像框裡的東西，所以面板跟著搬進去；浮著時不能放在有特效的外框裡，不然會跟著外框定位。 */
+function kvmPanelHome() {
+  const p = $("kvm-keypanel"), full = document.fullscreenElement === $("vid-box");
+  p.classList.toggle("is-float", kvmFloat.on);
+  $("kvm-keys-float").textContent = kvmFloat.on ? "放回" : "拆下";
+  $("kvm-keys-float").setAttribute("aria-pressed", kvmFloat.on ? "true" : "false");
+  if (kvmFloat.on) (full ? $("vid-box") : document.body).append(p);
+  else { p.style.left = p.style.top = ""; if (full) $("fs-bar").append(p); else $("kvm-bar").after(p); }
+  kvmFloatPlace();
+}
+function kvmFloatSave() { lsSet("kvm.keysFloat", JSON.stringify(kvmFloat)); }
+$("kvm-keys-float").addEventListener("click", () => { kvmFloat.on = !kvmFloat.on; kvmFloatSave(); kvmPanelHome(); });
+$("kvm-keys-close").addEventListener("click", () => {
+  if (kvmKeysOnly) { kvmStop("operator"); return; }
+  lsSet("kvm.keysOpen", null); kvmShowKeys(false);
+});
+{
+  const head = $("kvm-keypanel").querySelector(".ba-khead"), panel = $("kvm-keypanel");
+  head.addEventListener("pointerdown", (e) => {
+    if (!kvmFloat.on || e.button !== 0 || e.target.closest("button, input, label, .tb-seg")) return;
+    const r = panel.getBoundingClientRect();
+    kvmDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    head.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  head.addEventListener("pointermove", (e) => {
+    if (!kvmDrag) return;
+    [kvmFloat.x, kvmFloat.y] = kvmFloatClamp(e.clientX - kvmDrag.dx, e.clientY - kvmDrag.dy, panel.offsetWidth, panel.offsetHeight, window.innerWidth, window.innerHeight);
+    kvmFloatPlace();
+  });
+  const drop = () => { if (kvmDrag) { kvmDrag = null; kvmFloatSave(); } };
+  head.addEventListener("pointerup", drop);
+  head.addEventListener("pointercancel", drop);
+  new ResizeObserver(kvmFloatPlace).observe(panel);         // 換頁、打開面板時大小會變
+  window.addEventListener("resize", kvmFloatPlace);
+}
+/* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕時沒拆下來的會蓋住畫面，先收起來。 */
+function kvmKeysWanted() { return kvmActive && (!document.fullscreenElement || kvmFloat.on) && (kvmKeysOnly || lsGet("kvm.keysOpen") === "1"); }
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", kvmGrab());
@@ -1556,7 +1611,7 @@ for (const id of ["kvm-release", "fs-release", "kvm-keys-release"]) $(id).addEve
 /* 按鍵面板：瀏覽器會攔下來的組合鍵走 special；單鍵按住 60 ms 再放，太短 BIOS 可能沒看到。 */
 for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => {
   const open = $("kvm-keypanel").classList.contains("tb-hidden");
-  if (id === "kvm-keys") lsSet("kvm.keysOpen", open ? "1" : null);
+  if (id === "kvm-keys" || kvmFloat.on) lsSet("kvm.keysOpen", open ? "1" : null);
   kvmShowKeys(open);
 });
 /* 按鍵面板一次只顯示一頁，每台 SUT 各自記住上次看的那頁。 */
@@ -1565,6 +1620,7 @@ function kvmKeysTab(tab) {
   if (!KVM_TABS.includes(tab)) tab = "common";
   for (const b of $("kvm-keys-tabs").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
   for (const set of $("kvm-keypanel").querySelectorAll("[data-keys-tab]")) set.classList.toggle("tb-hidden", set.dataset.keysTab !== tab);
+  $("kvm-keypanel").dataset.tab = tab;
   kvmLatchClear();
 }
 $("kvm-keys-tabs").addEventListener("click", (e) => {
@@ -2100,23 +2156,22 @@ var fsPeekTimer = null;
 function fsPeek(on) {
   clearTimeout(fsPeekTimer); fsPeekTimer = null;
   $("fs-bar").classList.toggle("is-open", on);
-  if (!on && document.fullscreenElement) kvmShowKeys(false);
+  if (!on && document.fullscreenElement && !kvmFloat.on) kvmShowKeys(false);
 }
 $("vid-box").addEventListener("mousemove", (e) => {
   if (document.fullscreenElement !== $("vid-box")) return;
   const bar = $("fs-bar");
   if (bar.classList.contains("is-open")) {
     if (!bar.contains(e.target) && e.clientY > bar.getBoundingClientRect().bottom + 12) fsPeek(false);
-  } else if (e.clientY <= 3 && !kvmButtons) {
+  } else if (e.clientY <= 3 && !kvmButtons && !kvmDrag) {
     if (!fsPeekTimer) fsPeekTimer = setTimeout(() => fsPeek(true), 200);
   } else if (fsPeekTimer) { clearTimeout(fsPeekTimer); fsPeekTimer = null; }
 });
 document.addEventListener("fullscreenchange", () => {
   fsPeek(false); kvmShowKeys(kvmKeysWanted());
-  // 全螢幕只看得到影像框裡的東西，按鍵面板跟著搬進去
-  if (document.fullscreenElement === $("vid-box")) $("fs-bar").append($("kvm-keypanel"));
-  else $("kvm-bar").after($("kvm-keypanel"));
+  kvmPanelHome();
 });
+kvmPanelHome();
 
 function kvmPush(ev) {
   if (!kvmActive || kvmAway) return;

@@ -120,7 +120,9 @@
             <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="mine">我的</button>
             <button class="tb-seg__btn" type="button" aria-pressed="false" data-tab="full">完整鍵盤</button>
           </div>
-          <span class="tb-muted tb-small ba-khead__lbl">按法</span>
+          <button class="tb-btn tb-btn--sm tb-btn--ghost" id="kvm-keys-float" type="button" aria-pressed="false" title="讓面板浮在畫面上，按住左上角的點點或最上面那排的空白處就能拖動">拆下</button>
+          <button class="tb-btn tb-btn--sm tb-btn--ghost ba-kclose" id="kvm-keys-close" type="button" title="收起按鍵面板">收起</button>
+          <span class="ba-khead__brk"></span><span class="tb-muted tb-small ba-khead__lbl">按法</span>
         <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>

@@ -175,3 +175,18 @@ body.tb-app { margin: 0; overflow: hidden; }
 /* 自動選滑鼠模式時：「自動」是選中的，目前實際用的那個只加底線 */
 #kvm-mouse.is-auto [data-rel][aria-pressed="true"] { background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 4px; }
 .ba-kfull .ba-key[aria-pressed="true"] { background: var(--tb-accent); color: var(--tb-accent-fg, #fff); border-color: var(--tb-accent); }
+/* 拆下來的按鍵面板：浮在影像上，跟著目前那頁變大變小 */
+.ba-kclose, .ba-khead__brk { display: none; }
+.ba-keypanel.is-float { position: fixed; z-index: 40; width: min(540px, 100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; background: var(--tb-surface-solid, var(--tb-surface)); color: var(--tb-text); box-shadow: 0 12px 36px rgb(0 0 0 / .45); }
+.ba-keypanel.is-float[data-tab="windows"], .ba-keypanel.is-float[data-tab="linux"] { width: min(590px, 100vw - 16px); }
+.ba-keypanel.is-float[data-tab="full"] { width: min(860px, 100vw - 16px); }
+.is-float .ba-khead { cursor: move; touch-action: none; user-select: none; }
+.is-float .ba-kclose { display: inline-flex; margin-left: auto; }
+.is-float .ba-khead__brk { display: block; flex-basis: 100%; margin-top: -8px; }
+.is-float .ba-khead::before { content: "⠿"; padding: 4px 6px; color: var(--tb-muted); font-size: 18px; line-height: 1; }
+.is-float .ba-khead__lbl { margin-left: 0; }
+.is-float .ba-kset { gap: 8px 20px; }
+.is-float .ba-kgrid { grid-template-columns: repeat(6, 52px); gap: 6px; }
+.is-float .ba-kpad { grid-template-columns: repeat(3, 44px); }
+.is-float .ba-kgrid--wide { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.is-float .ba-kfull { flex-wrap: nowrap; }

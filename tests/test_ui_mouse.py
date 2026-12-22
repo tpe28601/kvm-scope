@@ -84,5 +84,14 @@ class RelPointerTests(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(json.loads(out.stdout), [c[1] for c in cases], out.stderr)
 
+    def test_the_floating_key_panel_stays_on_the_screen(self):
+        clamp = re.search(r"^function kvmFloatClamp\(.*?^\}", APP, re.M | re.S)[0]
+        cases = [([300, 200, 540, 200, 1600, 900], [300, 200]), ([-50, -50, 540, 200, 1600, 900], [8, 8]),
+                 ([3000, 3000, 540, 200, 1600, 900], [1052, 692]),
+                 ([300, 200, 900, 700, 760, 600], [8, 8])]             # bigger than the window: keep its handle visible
+        out = subprocess.run(["node", "-e", clamp + f"\nconsole.log(JSON.stringify({json.dumps([c[0] for c in cases])}.map((a) => kvmFloatClamp(...a))))"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(json.loads(out.stdout), [c[1] for c in cases], out.stderr)
+
 if __name__ == "__main__":
     unittest.main()
