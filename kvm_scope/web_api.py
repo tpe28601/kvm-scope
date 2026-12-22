@@ -482,7 +482,9 @@ class Api:
             return ok(self.service.video_text(parse_region(body.get("region"))))
         # ----- optional parts (the settings page; on purpose not offered as MCP tools) -----
         if method == "GET" and path == "/api/ocr/status":
-            return ok(self.service.ocr_setup.status())
+            return ok(dict(self.service.ocr_setup.status(), accel=self.service.ocr.accel_status()))
+        if method == "POST" and path == "/api/ocr/accel":
+            return ok(self.service.ocr.set_accel(str((body or {}).get("mode", ""))))
         if method == "POST" and path == "/api/ocr/install":
             return ok(self.service.ocr_setup.start_online(), 202)
         if method == "POST" and path == "/api/ocr/cancel":

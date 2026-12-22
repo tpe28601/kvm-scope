@@ -4,14 +4,23 @@ ocr_setup.py), so it must not import anything from kvm_scope.
 Parent -> child (stdin):  <II json_len, jpeg_len> + JSON {"region": [x,y,w,h] or null,
                           "layout": bool} + JPEG
 Child -> parent (stdout): <I json_len> + JSON {"width", "height", "lines": [...]} or {"error": text}
-The first message from the child is {"ready": true, "engine": ...} or {"error": text}.
-EOF on stdin ends the child.
+The first message from the child is {"ready": true, "engine": ..., "accel": "cpu"|"gpu",
+"providers": [...]} or {"error": text}. EOF on stdin ends the child.
+
+KVM_OCR_ACCEL=gpu in the environment asks for the graphics card (DirectML picks
+the adapter); without a DirectML onnxruntime, or when the card does not take
+the models or fails its first read, the child says so in "accel_note" and
+reads on the CPU.
+
+Each reply also carries "rec_new" and "rec_kept": lines read now and lines whose
+picture matched one read before (LineMemory), so their text was reused.
 """
 
 import json
 import os
 import struct
 import sys
+from collections import OrderedDict
 
 
 def read_exact(pipe, size):
@@ -22,6 +31,155 @@ def read_exact(pipe, size):
             raise EOFError
         data += part
     return data
+
+
+class LineMemory:
+    """Lines read before are not read again. Scrolling a web page or moving the
+    focus in a menu mostly moves lines that were already read; recognising a
+    line costs 15-25 ms on the CPU, comparing two small pictures well under one.
+
+    A line matches only a remembered one whose ink is the same size within two
+    pixels and the same apart from JPEG noise: at most 1% of the pixels differ
+    by more than 80 grey levels, and no letter-wide strip has more than 4% of
+    its pixels differ. One changed letter fills such a strip, so "45" never
+    stands in for "46"; a different word has another size anyway."""
+
+    KEEP = 3000
+    NOISE = 80          # grey levels
+    SHARE = 0.01        # of the whole line
+    LETTER = 0.04       # of a letter-wide strip
+    SURE = 0.93         # a doubtful reading is not kept: the next frame may read it better
+
+    def __init__(self):
+        self.rows = OrderedDict()       # id -> (thumb, text, score, word), oldest first
+        self.by_h = {}                  # thumb height -> ids, so a lookup only scans similar lines
+        self.next = 0
+        self.new = self.kept = 0
+
+    @staticmethod
+    def thumb(img):
+        """Grey picture of the ink only: the text box the detector draws moves
+        by a few pixels between frames, the letters do not."""
+        import cv2
+        import numpy as np
+        grey = (cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img).astype("int16")
+        ink = np.abs(grey - int(np.median(grey))) > 80     # faint JPEG ringing is not ink
+        rows, cols = np.flatnonzero(ink.any(1)), np.flatnonzero(ink.any(0))
+        if len(rows):
+            grey = grey[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+        return grey
+
+    def find(self, img):
+        small = self.thumb(img)
+        h = small.shape[0]
+        for hh in (h, h - 1, h + 1, h - 2, h + 2):
+            for key in reversed(self.by_h.get(hh, ())):
+                thumb, text, score, word = self.rows[key]
+                if score >= self.SURE and self.same(small, thumb):
+                    self.rows.move_to_end(key)
+                    return text, score, word
+        return None
+
+    def same(self, a, b):
+        """Same ink? Allow two pixels of drift and JPEG noise."""
+        import numpy as np
+        if abs(a.shape[1] - b.shape[1]) > 2 or abs(a.shape[0] - b.shape[0]) > 2:
+            return False
+        h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+        for dy in (0, -1, 1, -2, 2):
+            for dx in (0, -1, 1, -2, 2):
+                ya, yb = max(0, dy), max(0, -dy)
+                xa, xb = max(0, dx), max(0, -dx)
+                hh = min(a.shape[0] - ya, b.shape[0] - yb)
+                ww = min(a.shape[1] - xa, b.shape[1] - xb)
+                if hh < max(2, h - 2) or ww < max(2, w - 2):
+                    continue
+                far = np.abs(a[ya:ya + hh, xa:xa + ww] - b[yb:yb + hh, xb:xb + ww]) > self.NOISE
+                if np.count_nonzero(far) > self.SHARE * far.size:
+                    continue
+                # JPEG noise is spread thin; one changed letter (a clock ticking
+                # 45 -> 46) piles up inside one letter's width.
+                win = max(3, hh // 2)
+                cols = np.convolve(far.sum(0), np.ones(win, int), "valid") if ww >= win else far.sum(0)
+                if cols.max(initial=0) <= self.LETTER * hh * win:
+                    return True
+        return False
+
+    def add(self, img, text, score, word):
+        thumb = self.thumb(img)
+        key, self.next = self.next, self.next + 1
+        self.rows[key] = (thumb, text, score, word)
+        self.by_h.setdefault(thumb.shape[0], []).append(key)
+        while len(self.rows) > self.KEEP:
+            old, (old_thumb, *_rest) = self.rows.popitem(last=False)
+            self.by_h[old_thumb.shape[0]].remove(old)
+
+    def wrap(self, engine):
+        """Put the memory in front of the engine's line recogniser."""
+        from rapidocr.ch_ppocr_rec.typings import TextRecOutput
+        read = engine.recognize_txt
+
+        def recognize_txt(imgs):
+            imgs = list(imgs)
+            found = [self.find(img) for img in imgs]
+            todo = [k for k, f in enumerate(found) if f is None]
+            elapse = 0.0
+            if todo:
+                out = read([imgs[k] for k in todo])
+                elapse = out.elapse or 0.0
+                words = list(out.word_results or ()) + [("", 1.0, None)] * len(todo)
+                for n, k in enumerate(todo):
+                    found[k] = (out.txts[n], float(out.scores[n]), words[n])
+                    self.add(imgs[k], *found[k])
+            self.new += len(todo)
+            self.kept += len(imgs) - len(todo)
+            return TextRecOutput(imgs=imgs, txts=tuple(f[0] for f in found),
+                                 scores=[f[1] for f in found],
+                                 word_results=tuple(f[2] for f in found), elapse=elapse)
+
+        engine.recognize_txt = recognize_txt
+        return engine
+
+
+def make_engine(accel):
+    """(engine, used, note): DirectML when asked and it works, else the CPU."""
+    import numpy as np
+    import onnxruntime
+    from rapidocr import RapidOCR
+    threads = max(2, (os.cpu_count() or 4) // 2)      # leave room for the capture
+    base = {"Global.log_level": "error", "Global.use_cls": False,
+            # Never enlarge: the default blows a thin selection up to 736 px high.
+            "Det.limit_type": "max", "Det.limit_side_len": 2560,
+            "EngineConfig.onnxruntime.intra_op_num_threads": threads}
+    note = ""
+    if accel == "gpu":
+        if "DmlExecutionProvider" not in onnxruntime.get_available_providers():
+            note = "這個 OCR 套件沒有顯示卡（DirectML）版的 onnxruntime，改用 CPU。"
+        else:
+            try:
+                # No dml_ep_cfg: RapidOCR hands a config object to onnxruntime,
+                # which rejects it and quietly runs on the CPU.
+                engine = RapidOCR(params=dict(base, **{"EngineConfig.onnxruntime.use_dml": True}))
+                probe = np.full((64, 256, 3), 255, np.uint8)
+                probe[20:44, 20:236] = 0
+                engine(probe)                 # a driver that cannot run it fails here
+                if all("DmlExecutionProvider" in providers for providers in _session_providers(engine)):
+                    return engine, "gpu", ""
+                note = "顯示卡沒有接下辨識模型，改用 CPU。"
+            except Exception as exc:  # noqa: BLE001 - fall back, and say why
+                note = f"顯示卡加速無法使用（{type(exc).__name__}: {exc}），改用 CPU。"[:300]
+    return RapidOCR(params=base), "cpu", note
+
+
+def _session_providers(engine):
+    """Providers each loaded model really runs on ([] where it cannot be told)."""
+    out = []
+    for model in (getattr(engine, "text_det", None), getattr(engine, "text_rec", None)):
+        try:
+            out.append(model.session.session.get_providers())
+        except AttributeError:
+            pass
+    return out
 
 
 def background(image, x, y, w, h):
@@ -167,16 +325,15 @@ def main():
         sink.flush()
 
     try:
-        from rapidocr import RapidOCR
-        threads = max(2, (os.cpu_count() or 4) // 2)      # leave room for the capture
-        engine = RapidOCR(params={"Global.log_level": "error", "Global.use_cls": False,
-                                  # Never enlarge: the default blows a thin selection up to 736 px high.
-                                  "Det.limit_type": "max", "Det.limit_side_len": 2560,
-                                  "EngineConfig.onnxruntime.intra_op_num_threads": threads})
+        import onnxruntime
+        engine, used, note = make_engine(os.environ.get("KVM_OCR_ACCEL", "cpu"))
+        memory = LineMemory()
+        memory.wrap(engine)
     except Exception as exc:  # noqa: BLE001 - reported to the parent
         send({"error": f"{type(exc).__name__}: {exc}"})
         return 1
-    send({"ready": True, "engine": "rapidocr"})
+    send({"ready": True, "engine": "rapidocr", "accel": used, "accel_note": note,
+          "providers": list(onnxruntime.get_available_providers())})
     while True:
         try:
             head_len, jpeg_len = struct.unpack("<II", read_exact(source, 8))
@@ -186,7 +343,11 @@ def main():
             return 0
         try:
             read = layout if head.get("layout") else recognise
-            send(read(engine, jpeg, head.get("region")))
+            memory.new = memory.kept = 0
+            out = read(engine, jpeg, head.get("region"))
+            if "error" not in out:
+                out.update(rec_new=memory.new, rec_kept=memory.kept)
+            send(out)
         except Exception as exc:  # noqa: BLE001
             send({"error": f"{type(exc).__name__}: {exc}"})
 

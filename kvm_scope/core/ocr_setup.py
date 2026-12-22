@@ -346,7 +346,7 @@ class OcrSetup:
         """Delete what no longer is in use. A folder Windows still holds goes next time."""
         if not self.home.is_dir():
             return
-        keep = {"active.json", _read(self.home / "active.json").get("folder")}
+        keep = {"active.json", "accel.json", _read(self.home / "active.json").get("folder")}
         for item in self.home.iterdir():
             if item.name not in keep and not (item.name.startswith(".download-") and self._is_fresh(item)):
                 _delete(item)

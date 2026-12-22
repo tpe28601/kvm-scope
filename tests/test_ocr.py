@@ -102,6 +102,34 @@ class ReaderTests(unittest.TestCase):
             self.reader.read(b"bad")
         self.assertEqual(self.reader.read(b"ok")["text"], "ok")
 
+    def test_accel_choice_reaches_the_child_and_its_answer_is_shown(self):
+        # 假子程序把收到的 KVM_OCR_ACCEL 原樣回報，並說自己沒有 DirectML。
+        echo = FAKE.replace('send({"ready": True})', 'import os; m = os.environ.get("KVM_OCR_ACCEL"); '
+                            'send({"ready": True, "accel": "cpu" if m == "cpu" else "gpu", '
+                            '"accel_note": "", "providers": ["DmlExecutionProvider", "CPUExecutionProvider"]})')
+        with tempfile.TemporaryDirectory() as tmp:
+            r = ocr.OcrReader(tmp, command=[sys.executable, "-c", echo])
+            self.addCleanup(r.close)
+            self.assertEqual(r.accel_status(), {"wanted": "cpu", "used": None, "note": "", "gpu_package": None})
+            self.assertEqual(r.read(b"a")["accel"], "cpu")
+            first = r._child
+            status = r.set_accel("gpu")
+            self.assertIsNone(r._child)                   # restarted for the next read
+            self.assertEqual(status["wanted"], "gpu")
+            self.assertEqual(r.read(b"b")["accel"], "gpu")
+            self.assertIsNot(r._child, first)
+            self.assertEqual(r.accel_status()["used"], "gpu")
+            self.assertTrue(r.accel_status()["gpu_package"])
+            self.assertEqual(ocr.OcrReader(tmp).accel_wanted(), "gpu")    # kept on disk
+            with self.assertRaises(ToolError):
+                r.set_accel("tpu")
+
+    def test_a_broken_accel_file_means_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ocr").mkdir()
+            (Path(tmp) / "ocr" / "accel.json").write_text("{nope", encoding="utf-8")
+            self.assertEqual(ocr.OcrReader(tmp).accel_wanted(), "cpu")
+
     def test_not_installed_says_how_to_install(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ToolError) as caught:
             ocr.OcrReader(tmp).read(b"x")

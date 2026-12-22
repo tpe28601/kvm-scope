@@ -4,25 +4,33 @@ RapidOCR needs numpy, OpenCV and onnxruntime, which the service itself must not
 depend on. They live in a package of their own under the data folder
 (ocr_setup.py installs it) and are only loaded when somebody asks for text;
 the child is closed again after a while without work.
+
+The graphics card (DirectML) is optional: <data>/ocr/accel.json holds the
+choice, the child is told it in KVM_OCR_ACCEL and reports what it actually
+used, falling back to the CPU when the package or the card cannot do it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import struct
 import subprocess
 import threading
 import time
 
+from ..paths import atomic_write_json
 from .errors import ToolError
 from .framediff import FrameDiff
-from .ocr_setup import WORKER, find
+from .ocr_setup import FOLDER, WORKER, find
 
 START_TIMEOUT = 60.0         # first start loads the models from disk
 READ_TIMEOUT = 30.0
 IDLE_CLOSE_SEC = 600.0
 MAX_WAIT_MS = 25_000
+ACCEL_FILE = "accel.json"
+ACCEL_MODES = ("cpu", "gpu")
 
 
 def mark_highlights(lines):
@@ -76,6 +84,37 @@ class OcrReader:
         self._lock = threading.Lock()       # one picture at a time
         self._child = None
         self._last_use = 0.0
+        self._hello = {}                    # what the running (or last) child said it uses
+
+    # ------------------------------------------------------------ acceleration
+    def _accel_path(self):
+        return os.path.join(str(self._root), FOLDER, ACCEL_FILE)
+
+    def accel_wanted(self):
+        try:
+            with open(self._accel_path(), encoding="utf-8") as source:
+                mode = json.load(source).get("mode")
+        except (OSError, ValueError, AttributeError):
+            return "cpu"
+        return mode if mode in ACCEL_MODES else "cpu"
+
+    def accel_status(self):
+        """{"wanted", "used" (None until a child started), "note", "gpu_package"}.
+        gpu_package: the installed package has the DirectML engine (None: not known yet)."""
+        hello = self._hello
+        providers = hello.get("providers")
+        return {"wanted": self.accel_wanted(), "used": hello.get("accel"),
+                "note": hello.get("accel_note") or "",
+                "gpu_package": None if providers is None else "DmlExecutionProvider" in providers}
+
+    def set_accel(self, mode):
+        if mode not in ACCEL_MODES:
+            raise ToolError("BAD_REQUEST", f"mode 只能是 {'、'.join(ACCEL_MODES)}", 400)
+        os.makedirs(os.path.dirname(self._accel_path()), exist_ok=True)
+        atomic_write_json(self._accel_path(), {"mode": mode})
+        with self._lock:                    # the next read starts the engine the new way
+            self._close()
+        return self.accel_status()
 
     def available(self):
         return bool(self._command) or bool((find(self._root) or {}).get("usable"))
@@ -111,7 +150,7 @@ class OcrReader:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             self._child = subprocess.Popen(
-                command, stdin=subprocess.PIPE,
+                command, stdin=subprocess.PIPE, env=dict(os.environ, KVM_OCR_ACCEL=self.accel_wanted()),
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
         except OSError as exc:
             raise ToolError("OCR_FAILED", f"文字辨識程式開不起來：{exc}", 502) from exc
@@ -119,6 +158,7 @@ class OcrReader:
         if "error" in hello:
             self._close()
             raise ToolError("OCR_FAILED", f"文字辨識載入失敗：{hello['error']}", 502)
+        self._hello = {k: hello.get(k) for k in ("accel", "accel_note", "providers")}
         threading.Thread(target=self._close_when_idle, args=(self._child,), daemon=True,
                          name="ocr-idle").start()
 
@@ -191,6 +231,7 @@ class OcrReader:
         if "error" in out:
             raise ToolError("OCR_FAILED", f"文字辨識失敗：{out['error']}", 422)
         mark_highlights(out["lines"])
+        out["accel"] = self._hello.get("accel")
         if not layout:
             for line in out["lines"]:
                 line.pop("bg", None)

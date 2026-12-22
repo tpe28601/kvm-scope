@@ -1191,7 +1191,25 @@ async function ocrAskLegacy() {
   try { await post("/api/ocr/remove", { legacy_only: true }); toast("已刪除舊的 OCR", "ok"); } catch (err) { fail(err); }
   ocrRefresh();
 }
+function accShow() {
+  const s = ocrState, row = $("acc-row");
+  row.hidden = !s || !s.accel || !s.installed;
+  if (row.hidden) return;
+  const a = s.accel, mode = $("acc-mode");
+  if (document.activeElement !== mode) mode.value = a.wanted;
+  $("acc-sub").textContent = a.note ? a.note
+    : a.gpu_package === false ? "這個 OCR 套件沒有顯示卡版的引擎，只能用 CPU"
+    : a.used === "gpu" ? "正在用顯示卡，大約比 CPU 快 3 倍"
+    : a.wanted !== "cpu" ? "下次讀畫面時改用顯示卡；不能用時會自動退回 CPU"
+    : "用 CPU 讀。有獨立顯示卡的話改成「顯示卡」通常快 2～3 倍";
+}
+$("acc-mode").addEventListener("change", async () => {
+  try { await post("/api/ocr/accel", { mode: $("acc-mode").value }); toast("下次讀畫面時生效", "ok"); }
+  catch (err) { fail(err); }
+  ocrRefresh();
+});
 function ocrShow() {
+  accShow();
   const s = ocrState, badge = $("mod-ocr"), sub = $("mod-ocr-sub"), open = $("ocr-open"), more = $("ocr-more");
   if (!s) {
     badge.textContent = "讀不到"; badge.className = "tb-badge tb-badge--warn";
