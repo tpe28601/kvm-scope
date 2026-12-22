@@ -1191,6 +1191,7 @@ var kvmLocked = false;
 var kvmAway = false;   // 鍵鼠模組暫時不在：輸入直接丟掉，不排隊補送
 var kvmErr = "";       // 上一次操作為什麼結束
 var kvmSynthMods = new Set();
+var kvmTapped = new Set();       // 用連按送出的實體鍵，放開時不用再送一次放開
 var KVM_SKIP_CODES = new Set(["", "Unidentified", "Fn", "FnLock"]);
 
 /* ---------- 設定 › 模組狀態：OCR 套件與 USB 轉串口驅動 ---------- */
@@ -1477,6 +1478,7 @@ function kvmSetUi(active) {
   $("kvm-start").classList.toggle("tb-hidden", kvmGrab());
   $("bench-keys").setAttribute("aria-pressed", active && kvmKeysOnly ? "true" : "false");
   $("kvm-keys-release").classList.toggle("tb-hidden", !(active && kvmKeysOnly));
+  $("kvm-phys-row").classList.toggle("tb-hidden", !kvmGrab());
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
   kvmShowKeys(active && kvmKeysOnly && !document.fullscreenElement);
@@ -1562,10 +1564,27 @@ $("kvm-press-sec").addEventListener("change", () => {
   kvmPressShow();
 });
 kvmPressShow();
+/* 實體鍵盤長按時連按：平常按住就是按住，由 SUT 自己決定要不要重複。開機時 SUT 還沒認到鍵盤，
+ * 先按住的鍵可能不算，要一直重新按才收得到。停頓 400 ms 才開始連按，正常打字不會多出字。 */
+var kvmRepeats = new Map();                  // 正在連按的實體鍵：code → 這一次的記號
+var KVM_NO_REPEAT = new Set(["CapsLock", "NumLock", "ScrollLock"]);
+$("kvm-phys-repeat").checked = lsGet("kvm.physRepeat") === "1";
+$("kvm-phys-repeat").addEventListener("change", () => { lsSet("kvm.physRepeat", $("kvm-phys-repeat").checked ? "1" : null); kvmReleaseAll(); });
+async function kvmRepeatKey(code) {
+  const mine = {}, alive = () => kvmRepeats.get(code) === mine && kvmActive && !kvmAway;
+  kvmRepeats.clear();                        // 和一般鍵盤一樣，只有最後按的那個鍵會連按
+  kvmRepeats.set(code, mine);
+  await kvmTap([code], 60);
+  for (let ms = 0; ms < 340 && alive(); ms += 20) await kvmSleep(20);
+  while (alive()) { await kvmTap([code], 60); await kvmSleep(60); }
+}
 function kvmPressNote() {
   const parts = [];
   if (kvmHolding) parts.push(`${kvmHolding.repeat ? "連按" : "按住"} ${kvmHolding.label}，還有 ${Math.max(0, Math.ceil((kvmHolding.end - Date.now()) / 1000))} 秒`);
-  if (kvmToggled.size) parts.push(`目前按著：${[...kvmToggled.values()].map((t) => t.label).join("、")}（再點一次或按「全部放開」）`);
+  for (const [word, again] of [["目前按著", false], ["連按中", true]]) {
+    const names = [...kvmToggled.values()].filter((t) => !!t.again === again).map((t) => t.label);
+    if (names.length) parts.push(`${word}：${names.join("、")}（再點一次或按「全部放開」停止）`);
+  }
   $("kvm-press-note").textContent = parts.join("　");
   $("kvm-press-note").classList.toggle("tb-hidden", !parts.length);
   for (const b of $("kvm-keypanel").querySelectorAll("button[data-held]")) b.removeAttribute("data-held");
@@ -1575,8 +1594,8 @@ function kvmPressNote() {
   }
 }
 function kvmPressReset() {
-  if (!kvmToggled) return;   // 頁面剛載入，還沒走到下面的宣告
-  kvmHoldRun += 1; kvmHolding = null; kvmToggled.clear();
+  if (!kvmToggled || !kvmRepeats) return;   // 頁面剛載入，還沒走到下面的宣告
+  kvmHoldRun += 1; kvmHolding = null; kvmToggled.clear(); kvmRepeats.clear(); kvmTapped.clear();
   kvmPressNote();
 }
 async function kvmPress(codes, { special = "", label = "", press = "panel", seconds = 0 } = {}) {
@@ -1584,6 +1603,14 @@ async function kvmPress(codes, { special = "", label = "", press = "panel", seco
   const mode = press === "hold" || press === "repeat" ? press : kvmPressMode.mode;
   const key = codes.join("+");
   if (mode === "tap") { if (special) kvmPush({ t: "sp", name: special }); else kvmTap(codes, 60); return; }
+  if (kvmToggled.has(key) && kvmToggled.get(key).again) { kvmToggled.delete(key); kvmPressNote(); return; }
+  if (mode === "again") {
+    const mine = { codes, label, again: true };
+    kvmToggled.set(key, mine);
+    kvmPressNote();
+    while (kvmToggled.get(key) === mine && kvmActive && !kvmAway) { await kvmTap(codes, 60); await kvmSleep(60); }
+    return;
+  }
   if (mode === "toggle") {
     if (kvmToggled.has(key)) {
       kvmToggled.delete(key);
@@ -2075,7 +2102,8 @@ document.addEventListener("keydown", (e) => {
     }
   }
   kvmHeld.add(code);
-  kvmPush({ t: "kd", code });
+  if ($("kvm-phys-repeat").checked && !kvmIsMod(code) && !KVM_NO_REPEAT.has(code)) { kvmTapped.add(code); kvmRepeatKey(code); }
+  else kvmPush({ t: "kd", code });
   kvmStartHb();
 }, true);
 document.addEventListener("keyup", (e) => {
@@ -2084,7 +2112,8 @@ document.addEventListener("keyup", (e) => {
   if (!code) return;
   e.preventDefault(); e.stopPropagation();
   kvmHeld.delete(code); kvmSynthMods.delete(code);
-  kvmPush({ t: "ku", code });
+  if (kvmTapped.delete(code)) kvmRepeats.delete(code);      // 連按的鍵每一下都會自己放開
+  else kvmPush({ t: "ku", code });
   if (!kvmIsMod(code)) { for (const m of kvmSynthMods) { kvmHeld.delete(m); kvmPush({ t: "ku", code: m }); } kvmSynthMods.clear(); }
 }, true);
 

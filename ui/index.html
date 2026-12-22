@@ -120,9 +120,11 @@
         <div class="tb-seg" id="kvm-press" role="group" aria-label="按鍵按法">
           <button class="tb-seg__btn" type="button" aria-pressed="true" data-press="tap" title="按一下就放開">點一下</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="hold" title="按下去，過幾秒再放開">按住 <span id="kvm-press-sec-lbl">2</span> 秒</button>
+          <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="again" title="一直重複按，再點一下停止；開機時要搶 F2、F12 用這個">連按</button>
           <button class="tb-seg__btn" type="button" aria-pressed="false" data-press="toggle" title="點一下按下，再點一下放開；「全部放開」也會放開">按住不放</button>
         </div>
         <input class="tb-input ba-press-sec tb-hidden" id="kvm-press-sec" type="number" min="0.5" max="30" step="0.5" value="2" aria-label="按住幾秒" title="按住幾秒">
+        <label class="tb-row tb-small ba-phys tb-hidden" id="kvm-phys-row" title="按住實體鍵盤的按鍵時，一直重複送出「按下、放開」。關閉時就是單純按住。"><input type="checkbox" id="kvm-phys-repeat">實體鍵盤長按時連按</label>
         <p class="tb-muted tb-small ba-press-note tb-hidden" id="kvm-press-note"></p>
       </div>
       <p class="tb-muted tb-small ba-kvm-note tb-hidden" id="kvm-note"></p>
