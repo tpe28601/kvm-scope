@@ -67,7 +67,7 @@ function btn(label, cls, fn, ic) {
   return b;
 }
 function renderIcons(root) { if (window.TbIcons) TbIcons.render(root); }
-function toast(msg, kind, ttl) { if (window.tbToast) tbToast(msg, { kind: kind || "info", ttl }); }
+function toast(msg, kind, ttl, action) { if (window.tbToast) tbToast(msg, { kind: kind || "info", ttl, action }); }
 function fail(err) { toast(String(err.message || err), "danger"); }
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* 無痕 */ } }
@@ -1102,12 +1102,38 @@ $("vid-close").addEventListener("click", async () => {
     vidTick();
   } catch (err) { fail(err); }
 });
-$("vid-save").addEventListener("click", () => {
+/* 操作中的截圖：複製成圖片，可以直接貼上；瀏覽器不讓複製時改存成檔案。 */
+async function shotPng() {
+  const res = await fetch(`/api/video/frame?ts=${Date.now()}`, { headers: { "X-Toolbox-Request": "1" } });
+  if (!res.ok) throw new Error("抓不到畫面");
+  const pic = await createImageBitmap(await res.blob());
+  const c = document.createElement("canvas"); c.width = pic.width; c.height = pic.height;
+  c.getContext("2d").drawImage(pic, 0, 0);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("轉不成圖片"))), "image/png"));
+}
+for (const btn of document.querySelectorAll("[data-shot]")) btn.addEventListener("click", async () => {
+  const label = btn.querySelector("span"), png = shotPng();
+  png.catch(() => {});
+  label.textContent = "複製中…"; btn.disabled = true;
+  let done = "已複製";
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    toast("已複製截圖，可以直接貼上", "ok", 5000, { label: "存成檔案", onClick: vidSaveFile });
+  } catch {
+    try { await png; } catch (err) { fail(err); done = ""; }      // 沒有畫面可以存
+    if (done) { vidSaveFile(); done = "已存檔"; toast("這裡不能直接複製圖片，已改存成檔案", "ok", 5000); }
+  }
+  btn.disabled = false;
+  label.textContent = done || "截圖";                                    // 全螢幕看不到通知，寫在按鈕上
+  setTimeout(() => { label.textContent = "截圖"; }, 1500);
+});
+$("vid-save").addEventListener("click", vidSaveFile);
+function vidSaveFile() {
   const a = document.createElement("a");
   a.href = `/api/video/frame?ts=${Date.now()}`;
   a.download = `${sutId || "frame"}_${fmtLogTime(Date.now()).replace(/[:.]/g, "")}.jpg`;
   a.click();
-});
+}
 function toggleFullscreen() {
   if (document.fullscreenElement) { document.exitFullscreen(); return; }
   $("vid-box").requestFullscreen().catch(() => toast("瀏覽器不讓這頁全螢幕", "warn"));
@@ -1388,7 +1414,7 @@ const BAR_FIT = {
   "bench-bar": { more: "bench-more", steps: [["short", "#vid-settings"], ["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["more", "#vid-settings"], ["hide", "#vid-delay"],
     ["more", "#vid-text"], ["more", "#vid-save"], ["more", "[data-rec=toggle]"], ["hide", "#vid-chip"], ["more", "#vid-fs"]] },
   "kvm-bar": { more: "kvm-more", steps: [["more", "[data-rec=recent]"], ["more", "[data-listen]"], ["hide", "#kvm-delay"], ["more", "[data-rec=toggle]"], ["more", "#kvm-text"],
-    ["more", "#kvm-paste"], ["hide", "#kvm-state"], ["more", "#kvm-fs"], ["more", "#kvm-recenter"]] },
+    ["more", "#kvm-paste"], ["hide", "#kvm-state"], ["more", "[data-shot]"], ["more", "#kvm-fs"], ["more", "#kvm-recenter"]] },
 };
 const barMenus = {};
 function barFit(id) {
