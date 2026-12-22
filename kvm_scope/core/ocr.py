@@ -67,9 +67,12 @@ def squash(text):
 
 
 class OcrReader:
-    def __init__(self, root, command=None):
+    def __init__(self, root, command=None, keep=None):
         self._root = root
         self._command = command
+        # keep() True: stay loaded however long it has been idle (the video is
+        # open, so another read is coming and a reload costs seconds).
+        self._keep = keep or (lambda: False)
         self._lock = threading.Lock()       # one picture at a time
         self._child = None
         self._last_use = 0.0
@@ -140,13 +143,32 @@ class OcrReader:
             with self._lock:
                 if self._child is not child:
                     return
-                if time.monotonic() - self._last_use >= IDLE_CLOSE_SEC:
+                if time.monotonic() - self._last_use < IDLE_CLOSE_SEC:
+                    continue
+                try:
+                    keep = bool(self._keep())
+                except Exception:  # noqa: BLE001 - cannot tell: close as before
+                    keep = False
+                if not keep:
                     self._close()
                     return
 
     def close(self):
         with self._lock:
             self._close()
+
+    def warm(self):
+        """Load the engine in the background (the video was just opened), so the
+        first read does not pay for it. Quietly does nothing without OCR."""
+        def run():
+            try:
+                with self._lock:
+                    self._start()
+                    self._last_use = time.monotonic()
+            except Exception:  # noqa: BLE001 - the first real read reports the problem
+                pass
+        if self.available():
+            threading.Thread(target=run, daemon=True, name="ocr-warm").start()
 
     # ------------------------------------------------------------------ reading
     def read(self, jpeg, region=None, layout=False):

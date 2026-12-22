@@ -127,7 +127,8 @@ class Service:
         self.audio = AudioMonitor()
         self.recorder = Recorder(self.video.wait_frame, self.storage.root)
         self.framediff = FrameDiff()
-        self.ocr = OcrReader(self.storage.root)
+        self.ocr = OcrReader(self.storage.root,
+                             keep=lambda: self.video.status()["state"] != "closed")
         self.ocr_setup = OcrSetup(self.storage.root, release=self.ocr.close)
         self.usb_driver = DriverSetup(self.storage.root)
         self.knowledge = Knowledge(self.storage.root)
@@ -381,6 +382,7 @@ class Service:
         with self.memdiag.op("video_open"):
             out = self.video.open(**kwargs)
         self.recorder.run()
+        self.ocr.warm()
         return out
 
     def video_audio(self, on):

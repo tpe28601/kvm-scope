@@ -1,6 +1,7 @@
 """文字辨識：子程序協定、排版、等待文字。真的模型只在裝了 OCR 環境時才跑。"""
 
 import sys
+import time
 import tempfile
 import textwrap
 import unittest
@@ -63,6 +64,32 @@ class ReaderTests(unittest.TestCase):
         child = self.reader._child
         self.reader.read(b"again")
         self.assertIs(self.reader._child, child)
+
+    def test_idle_child_closes_unless_kept(self):
+        from unittest import mock
+        keep = [True]
+        r = ocr.OcrReader(".", command=[sys.executable, "-c", FAKE], keep=lambda: keep[0])
+        self.addCleanup(r.close)
+        with mock.patch.object(ocr, "IDLE_CLOSE_SEC", 0.05):
+            r.read(b"Boot")
+            child = r._child
+            time.sleep(0.3)
+            self.assertIs(r._child, child)          # the video is open: stays loaded
+            keep[0] = False
+            for _ in range(60):
+                if r._child is None:
+                    break
+                time.sleep(0.05)
+            self.assertIsNone(r._child)
+
+    def test_warm_loads_before_the_first_read(self):
+        self.reader.warm()
+        for _ in range(100):
+            if self.reader._child is not None:
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(self.reader._child)
+        self.assertEqual(self.reader.read(b"Boot")["lines"][0]["text"], "Boot")
 
     def test_a_dead_child_is_reported_then_replaced(self):
         with self.assertRaises(ToolError) as caught:
