@@ -1494,6 +1494,7 @@ function kvmSetUi(active) {
   $("kvm-phys-row").classList.toggle("tb-hidden", !kvmGrab());
   $("kvm-state").textContent = active ? sutName(curSut()) : "";
   $("kvm-bar").title = active ? "鍵盤和滑鼠會送到這台 SUT；切到別的視窗會自動放開按鍵" : "";
+  if (active) kvmKeysOs(lsGet("kvm.keysOs." + sutId) === "linux" ? "linux" : "windows");
   kvmShowKeys(kvmKeysWanted());
   kvmShowBars();
   kvmShowState("操作中", "");
@@ -1562,6 +1563,16 @@ function kvmMoreKeys(on) {
   $("kvm-keys-extra").classList.toggle("tb-hidden", !on);
   $("kvm-keys-more").setAttribute("aria-expanded", on ? "true" : "false");
 }
+/* 系統專用按鍵：Windows 或 Linux，自己切換，每台 SUT 各自記住。 */
+function kvmKeysOs(os) {
+  for (const b of $("kvm-keys-os").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.os === os ? "true" : "false");
+  for (const set of $("kvm-keypanel").querySelectorAll("[data-os-keys]")) set.classList.toggle("tb-hidden", set.dataset.osKeys !== os);
+}
+$("kvm-keys-os").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-os]");
+  if (!b) return;
+  lsSet("kvm.keysOs." + sutId, b.dataset.os); kvmKeysOs(b.dataset.os);
+});
 kvmMoreKeys(lsGet("kvm.keysMore") === "1");
 $("kvm-keys-more").addEventListener("click", () => {
   const on = $("kvm-keys-extra").classList.contains("tb-hidden");
@@ -1571,6 +1582,7 @@ $("kvm-keypanel").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.closest("#kvm-press")) return;
   if (b.dataset.special) kvmPress(KVM_SPECIAL[b.dataset.special], { special: b.dataset.special, label: b.textContent.trim() });
+  else if (b.dataset.codes) kvmPress(b.dataset.codes.split("+"), { label: b.textContent.trim() });
   else if (b.dataset.key) kvmPress([b.dataset.key], { label: b.textContent.trim() });
   else if (b.dataset.sysrq) kvmSysrq(b.dataset.sysrq);
   else if (b.dataset.combo) {
@@ -1635,8 +1647,7 @@ function kvmPressNote() {
   $("kvm-press-note").classList.toggle("tb-hidden", !parts.length);
   for (const b of $("kvm-keypanel").querySelectorAll("button[data-held]")) b.removeAttribute("data-held");
   for (const key of kvmToggled.keys()) {
-    const b = $("kvm-keypanel").querySelector(`button[data-press-key="${key}"]`);
-    if (b) b.dataset.held = "1";
+    for (const b of $("kvm-keypanel").querySelectorAll(`button[data-press-key="${key}"]`)) b.dataset.held = "1";
   }
 }
 function kvmPressReset() {
@@ -1712,8 +1723,8 @@ function kvmComboRender() {
     if (c.press !== "panel") b.append(el("span", "tb-muted tb-small", `${c.press === "repeat" ? "連按" : "按"} ${c.seconds} 秒`));
     return b;
   }));
-  for (const b of $("kvm-keypanel").querySelectorAll("button[data-key], button[data-special]"))
-    b.dataset.pressKey = b.dataset.key || (KVM_SPECIAL[b.dataset.special] || []).join("+");
+  for (const b of $("kvm-keypanel").querySelectorAll("button[data-key], button[data-special], button[data-codes]"))
+    b.dataset.pressKey = b.dataset.key || b.dataset.codes || (KVM_SPECIAL[b.dataset.special] || []).join("+");
   kvmPressNote();
 }
 async function kvmComboLoad() {

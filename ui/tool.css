@@ -58,6 +58,11 @@ body.tb-app { margin: 0; overflow: hidden; }
 .ba-kpad { grid-template-areas: ". up ." "left down right"; grid-template-columns: repeat(3, 40px); }
 .ba-kpad .tb-btn { justify-content: center; padding-inline: 0; }
 .ba-k-up { grid-area: up; } .ba-k-left { grid-area: left; } .ba-k-down { grid-area: down; } .ba-k-right { grid-area: right; }
+.ba-kos { display: flex; align-items: center; gap: 10px; }
+#kvm-keys-os { flex-direction: column; align-items: stretch; border-radius: 12px; }
+#kvm-keys-os .tb-seg__btn { justify-content: center; border-radius: 9px; }
+.ba-kset { display: grid; gap: 6px; }
+.ba-kset.tb-hidden { display: none; }
 .ba-kgroup--mine { display: flex; flex: 1 1 150px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .ba-kopts { gap: 8px; padding-top: 8px; border-top: 1px solid var(--tb-border); }
 .ba-mine { display: contents; }
