@@ -216,13 +216,16 @@ class KvmManager:
             return {"released": self.state.release_all(), "reason": reason}
 
     # ------------------------------------------------------------------ AI tools (MCP)
-    def key(self, sut_id, keys, repeat=1, interval_ms=100, hold_ms=60, log=True):
+    def key(self, sut_id, keys, repeat=1, interval_ms=100, hold_ms=60, log=True, still=None):
         """Press a key or combo `repeat` times (hid_key), each held ``hold_ms``.
-        No UI session needed; the permission gate is the same."""
+        No UI session needed; the permission gate is the same. ``still()`` is
+        asked once it is this call's turn: False sends nothing (returns None)."""
         self.permissions.require(sut_id, "console_hid")
         codes = hid.parse_combo(keys)
         repeat = max(1, min(int(repeat or 1), 50))
         with self._lock:
+            if still is not None and not still():
+                return None
             self._ensure_free(sut_id)
             # No release_all() here: an injection touches only its own keys --
             # One-KVM's input_session rule ("release only this connection's

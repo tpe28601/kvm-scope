@@ -80,6 +80,7 @@ class Machine:
         self.keys.append(self.now)
         if self.window and self.taken is None and self.window[0] <= self.now < self.window[1]:
             self.taken = self.now
+        return True
 
     def run(self, seconds=120, cancelled=None):
         machine = self
@@ -121,6 +122,35 @@ class RunTests(unittest.TestCase):
         m = Machine([(999, 120, DESKTOP)])
         out = m.run(60)
         self.assertEqual((out["reason"], out["presses"], out["restart_seen"], m.keys), ("timeout", 0, False, []))
+
+    def test_hints_of_a_running_system_get_no_key(self):
+        logo = [(.5, 160, LOGO), (999, 120, DESKTOP)]
+        for plan in ([(999, 120, page("Recycle Bin", "Press F2 to rename"))],
+                     [(5, 100, page("Notes")), (999, 120, page("Press F2 to rename", "Press F5 to enter the show"))],
+                     [(5, 100, page("Notes")), (999, 120, page("F2 BIOS Setup", "F12 Boot Menu"))], logo):
+            self.assertEqual(Machine(plan).run(12)["presses"], 0, plan)
+
+    def test_a_dark_moment_is_not_a_restart(self):
+        for plan in ([(1, 0, []), (999, 120, DESKTOP)],                     # black at first, then the desktop
+                     [(5, 120, DESKTOP), (1, 0, []), (999, 90, page("Sign in"))],
+                     [(5, 120, page("Notes")), (1.5, 0, []), (999, 120, page("Notes"))]):
+            m = Machine(plan)
+            self.assertEqual((m.run(40)["presses"], m.keys), (0, []), plan)
+
+    def test_a_display_that_was_only_off_comes_back(self):
+        m = Machine([(5, 120, page("Notes")), (8, 0, []), (999, 120, page("Notes"))])
+        m.run(60)
+        self.assertEqual([t for t in m.keys if t > 13.1], [])
+
+    def test_a_short_black_after_restarting_or_setup_is_a_restart(self):
+        for plan in ([(5, 120, DESKTOP), (4, 60, SPINNER)], [(9, 90, SETUP)]):
+            m = Machine(plan + [(1, 0, []), (3, 200, LOGO), *BOOTED], window=(10, 13), target=(240, MENU))
+            self.assertTrue(m.run()["found"], plan)
+
+    def test_a_busy_screen_gets_no_key(self):
+        m = Machine([(5, 0, []), (999, 120, page(*[f"File {k}" for k in range(20)]))])
+        m.run(40)
+        self.assertLessEqual(len([t for t in m.keys if t > 5]), 3)
 
     def test_a_page_about_boot_keys_is_not_a_restart(self):
         m = Machine([(5, 120, DESKTOP), (999, 90, page(*["Press F12 for the boot menu"] * 14))])

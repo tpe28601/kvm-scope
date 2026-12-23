@@ -381,10 +381,13 @@ class ApiFlowTests(WebCase):
             shown["seq"] += 1
             return {"seq": shown["seq"]}, shown["now"]
 
-        def press(sut_id, code, log=True):
+        def press(sut_id, code, log=True, still=None):
+            if not still():
+                return None
             keys.append((code, log))
             if len(keys) == 2:
                 shown["now"] = (90, SETUP)
+            return {}
         service.video.wait_frame, service.kvm.key = wait_frame, press
         service.video.status = lambda: {"state": "streaming"}
         service.ocr.ensure, service.ocr.read = lambda: None, lambda jpeg: {"lines": jpeg[1]}
@@ -398,7 +401,7 @@ class ApiFlowTests(WebCase):
                 _time.sleep(0.02)
             self.fail("task did not finish")
         with mock.patch.object(boot_key, "BootKey", fast), mock.patch.multiple(
-                boot_key, SETTLE_SEC=0.1, DARK_EVERY=0.1, IDLE_READ_EVERY=0.1):
+                boot_key, SETTLE_SEC=0.1, OFF_SEC=0.3, DARK_EVERY=0.1, IDLE_READ_EVERY=0.1):
             status, task = start()
             self.assertEqual(status, 200, task)
             self.assertEqual(start(), (409, "BIOS_BUSY"))
@@ -429,6 +432,49 @@ class ApiFlowTests(WebCase):
             self.assertEqual(finish(task)["error"]["code"], "PERMISSION_DENIED")
         events = [e for e in service.events("sut-a")["events"] if e["type"] == "boot.key"]
         self.assertEqual([e["data"]["reason"] for e in events], ["reached", "cancelled", "PERMISSION_DENIED"])
+
+    def test_a_boot_key_that_waited_for_the_keyboard_is_not_sent_after_cancel(self):
+        import functools
+        import time as _time
+        from unittest import mock
+        from kvm_scope.core import boot_key
+        self.register_sut()
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        service, taps, asked = self.service, [], threading.Event()
+        count = iter(range(1, 10 ** 6))
+        service.video.wait_frame = lambda after, timeout: (_time.sleep(0.01), ({"seq": next(count)}, b""))[1]
+        service.video.status = lambda: {"state": "streaming"}
+        service.ocr.ensure, service.ocr.read = lambda: None, lambda jpeg: {"lines": []}
+        real = service.kvm.key
+
+        def key(*args, **kw):
+            asked.set()
+            return real(*args, **kw)
+        service.kvm.key = key
+        service.kvm.state.tap_combo = lambda codes, hold: taps.append(codes)
+        dark = functools.partial(boot_key.BootKey, shrink=lambda j: (480, 270, 96, 54, bytes(96 * 54)))
+        for late in (False, True):
+            asked.clear()
+            with mock.patch.object(boot_key, "BootKey", dark), mock.patch.multiple(
+                    boot_key, OFF_SEC=0.1, LATE_SEC=0.2 if late else 9):
+                with service.kvm._lock:                     # other input is being sent
+                    task = service.boot_key("sut-a", "F2", 10)["task_id"]
+                    self.assertTrue(asked.wait(5))
+                    if late:
+                        _time.sleep(0.3)
+                        service.kvm.state.tap_combo = lambda codes, hold: (taps.append(codes), service.cancel_task(task))
+                    else:
+                        service.cancel_task(task)
+                waited = service.tasks._tasks[task]
+                if not late:
+                    while waited.state == "running":
+                        _time.sleep(0.01)
+                    self.assertEqual((waited.state, taps), ("cancelled", []))
+                else:                                       # the late press is dropped, the next one goes out
+                    self.assertEqual(taps, [])
+                    while waited.state == "running":
+                        _time.sleep(0.01)
+                    self.assertEqual(taps, [["F2"]])
 
     def test_hid_recover_needs_ch9329(self):
         status, body = self.request("POST", "/api/hid/recover", {"action": "reset"})

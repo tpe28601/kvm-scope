@@ -674,12 +674,24 @@ class Service:
                 return None
             return got[0]["seq"], got[1]
 
+        stop = {"cancelled": lambda: False}
+
         def press():
             # Every press is watched, so the same-screen counter does not apply;
             # permission, the key list and a stop by the guard still do.
             allowed()
+            asked = time.monotonic()
+
+            def still():
+                # Other input may have held the keyboard for a while. Since then the run can
+                # have been cancelled, or the picture this press was meant for is gone.
+                if stop["cancelled"]() or time.monotonic() - asked > boot_key.LATE_SEC:
+                    return False
+                self.permissions.require(sut_id, "console_hid")
+                allowed()
+                return True
             try:
-                self.kvm.key(sut_id, code, log=False)
+                return self.kvm.key(sut_id, code, log=False, still=still)
             except ToolError as exc:
                 if exc.code not in self.BOOT_KEY_LOST:
                     raise
@@ -689,6 +701,7 @@ class Service:
 
         def work(cancel):
             out = {}
+            stop["cancelled"] = cancel.is_set
             try:
                 out = run.run(cancel.is_set, int(timeout_sec))
                 return dict(out, key=code)
