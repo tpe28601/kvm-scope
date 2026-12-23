@@ -100,4 +100,4 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 
 ## 8. 機型專屬知識在記憶層
 
-每台機的 `open_video_device` 參數（index／format）、Setup 進入鍵（F2／Del／F1）、特殊癖好 → device profile／observation。**動任何機之前先 `search_memory`**，別把上台的參數硬套。
+每台機的 `open_video_device` 參數（index／format）、Setup 進入鍵（F2／Del／F1）、特殊癖好 → device profile／observation。**動任何機之前先 `search_memory`**，結果只有摘要，要看完整步驟或內容用 `get_memory(id)`，別把上台的參數硬套。

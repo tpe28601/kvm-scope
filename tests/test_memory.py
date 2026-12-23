@@ -257,6 +257,52 @@ class ProcedureTests(ManagerCase):
         self.assertEqual(self.mem._row("procedures", p2["id"])["platform"], "DemoBoardA")
 
 
+class ReadByIdTests(ManagerCase):
+    def proc(self, name="p", **kw):
+        return self.mem.save_verified_procedure(
+            name=name, steps=[{"action": "按 F2", "expected": "看到 Setup"}],
+            preconditions=["已關機"], evidence=[{"type": "manual", "note": "錄影 3"}], **kw)["id"]
+
+    def refused(self, *args, **kw):
+        with self.assertRaises(ToolError) as ctx:
+            self.mem.get(*args, **kw)
+        return ctx.exception
+
+    def test_a_procedure_comes_back_whole(self):
+        got = self.mem.get(self.proc(applies_when={"platform": "A"}))
+        self.assertEqual(got["steps"], [{"action": "按 F2", "expected": "看到 Setup"}])
+        self.assertEqual((got["preconditions"], got["applies_when"]), (["已關機"], {"platform": "A"}))
+        self.assertEqual([(e["type"], e["note"]) for e in got["evidence"]], [("manual", "錄影 3")])
+
+    def test_an_observation_found_by_search_is_read_in_full(self):
+        long = "x" * 900
+        self.mem.save_observation(kind="misc", summary="熱鍵 " + long, payload={"at": [1, 2]})
+        hit = self.mem.search("熱鍵", verified_only=False)["hits"][0]
+        self.assertLess(len(hit["preview"]), 400)
+        got = self.mem.get(hit["id"], project_id=hit["project_id"])
+        self.assertEqual((got["summary"], got["payload"]), ("熱鍵 " + long, {"at": [1, 2]}))
+        self.assertEqual((got["verified"], got["evidence"]), ("candidate", []))
+
+    def test_another_project_must_be_named(self):
+        self.mem.create_project("other", "Other")
+        mid = self.proc(project_id="other")
+        self.assertEqual(self.refused(mid).code, "MEMORY_NOT_FOUND")
+        self.assertEqual(self.mem.get(mid, project_id="other")["id"], mid)
+
+    def test_invalidated_is_refused_and_names_the_replacement(self):
+        old = self.proc()
+        new = self.proc("p2", supersedes=old)
+        err = self.refused(old)
+        self.assertEqual(err.code, "MEMORY_INVALIDATED")
+        self.assertIn(new, err.message)
+        self.mem.invalidate_memory(new, "錯了")
+        self.assertNotIn("proc-", self.refused(new).message.replace(new, ""))
+
+    def test_unknown_ids(self):
+        for bad in ("obs-1", "task-1", "ev-1", "' OR 1=1"):
+            self.assertEqual(self.refused(bad).code, "MEMORY_NOT_FOUND")
+
+
 class SearchTests(ManagerCase):
     def setUp(self):
         super().setUp()

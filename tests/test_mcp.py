@@ -150,7 +150,7 @@ class McpProtocolTests(unittest.TestCase):
                          "video_status", "capture_frame",
                          "get_session_state", "update_session_state", "search_memory", "memory_brief",
                          "get_device_profile", "get_ui_map", "save_observation",
-                         "save_verified_procedure", "list_procedures", "invalidate_memory",
+                         "save_verified_procedure", "list_procedures", "invalidate_memory", "get_memory",
                           "get_current_project", "list_projects", "hid_actions",
                           "find_howto", "read_howto", "record_screen", "wake_sut", "read_screen", "bios_read_page", "bios_goto", "bios_set", "bios_map_build", "click_at"):
             self.assertIn(required, names)
@@ -252,9 +252,15 @@ class McpProtocolTests(unittest.TestCase):
         self.assertFalse(is_err, r)
         self.assertTrue(r["browse"])
         self.assertTrue(any("MCP e2e note" in (h.get("preview") or "") for h in r["hits"]))
+        is_err, r = self.mcp.call("get_memory", {"id": obs["id"]})
+        self.assertFalse(is_err, r)
+        self.assertEqual((r["summary"], r["payload"]), ("MCP e2e note", {}))
         is_err, r = self.mcp.call("invalidate_memory",
                                   {"id": obs["id"], "reason": "e2e cleanup"})
         self.assertFalse(is_err, r)
+        is_err, r = self.mcp.call("get_memory", {"id": obs["id"]})
+        self.assertTrue(is_err)
+        self.assertEqual(r["code"], "MEMORY_INVALIDATED")
 
     def test_10_memory_argument_validation(self):
         resp = self.mcp.rpc("tools/call", {"name": "update_session_state", "arguments":

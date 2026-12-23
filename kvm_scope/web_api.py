@@ -621,6 +621,9 @@ class Api:
                 limit=qs_int(query, "limit", 20),
                 project_id=query.get("project_id", [None])[0] or None,
                 cross_projects=qs_int(query, "cross_projects", 0) != 0))
+        if method == "GET" and path == "/api/memory/entry":
+            return ok(self.service.memory_get(
+                qs_str(query, "id"), project_id=query.get("project_id", [None])[0] or None))
         if method == "GET" and path == "/api/memory/device":
             return ok(self.service.device_profile(
                 sut_id=query.get("sut_id", [None])[0] or None,

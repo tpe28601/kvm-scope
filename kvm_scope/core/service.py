@@ -834,6 +834,9 @@ class Service:
                                   {"task_id": result["task_id"], "status": result["status"]})
         return result
 
+    def memory_get(self, memory_id, project_id=None):
+        return self.memory.get(memory_id, project_id=project_id)
+
     def memory_search(self, **kw):
         return self.memory.search(**kw)
 

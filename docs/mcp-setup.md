@@ -60,7 +60,7 @@ args = ["/c", '<KVM-Scope 資料夾>\Run-MCP.bat']
 | BIOS Setup（要先裝 OCR；動作需本機授權 `console_hid`） | `bios_read_page` `bios_goto` `bios_set` `bios_map_build` |
 | 鍵盤滑鼠 | `hid_status` `hid_key` `hid_type` `hid_mouse` `hid_actions` `click_at`（送出需本機授權 `console_hid`） |
 | 知識庫 | `find_howto` `read_howto` |
-| 記憶（Operational Memory） | `memory_brief` `get_session_state` `update_session_state` `search_memory` `get_device_profile` `get_ui_map` `save_observation` `save_verified_procedure` `list_procedures` `invalidate_memory` |
+| 記憶（Operational Memory） | `memory_brief` `get_session_state` `update_session_state` `search_memory` `get_memory` `get_device_profile` `get_ui_map` `save_observation` `save_verified_procedure` `list_procedures` `invalidate_memory` |
 | 記憶專案（唯讀） | `get_current_project` `list_projects` |
 
 `capture_frame` 回傳 MCP **image content**（JPEG）外加一筆 metadata 文字；注意多數擷取卡（含 UGREEN）**無 HDMI 訊號源時不輸出影格**甚至拒絕啟動串流（`0xC00D3704`），畫面判讀請與 UART log 對照。Video 屬純觀察（同 log 收集），不需權限授權。錯誤判讀：`FRAME_NOT_READY`／`VIDEO_DEVICE_LOST`＝先查訊號源與接線；`VIDEO_CLOSING`＝上一次關閉尚未完成，重試 close 後再 open。`MEM_GUARD`＝daemon 偵測到記憶體異常（commit 過高或短時暴增）暫停**新**任務中，進行中收集不受影響；先 `diag_memory` 看警戒原因與趨勢，處置（通常是重啟 daemon）後自動解除。
