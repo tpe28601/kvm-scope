@@ -255,6 +255,60 @@ class PageAndMapTests(unittest.TestCase):
         self.assertEqual(bios_nav.map_version(m["pages"]), "1.4.2")
         self.assertFalse(set(fake.pressed) - {"Left", "Right", "Up", "Down"})
 
+    def ports(self, count=5, window=5):
+        """A text setup where every port has a Status; headings scroll with the page."""
+        rows = []
+        for k in range(count):
+            rows += [opt(f"SATA Port {k}", kind="section"), opt("Status", "Enabled", ["Enabled", "Disabled"]),
+                     opt("Hot Plug", "Disabled", ["Disabled", "Enabled"])]
+
+        class Scrolls(FakeSetup):
+            def read(self):
+                out = FakeSetup.read(self)
+                if self.page:
+                    return out
+                at = [k for k, r in enumerate(rows) if r["kind"] != "section"][self.focus[0]]
+                self.line = min(max(getattr(self, "line", 0), at - window + 1), at)
+                shown = rows[self.line:self.line + window]
+                focus = self.items()[self.focus[0]]
+                return dict(out, options=[{"label": r["label"], "value": r["value"], "kind": r["kind"],
+                                           "focused": r is focus} for r in shown])
+        return Scrolls([("Storage", rows), ("Other", [])]), rows
+
+    def test_the_same_name_in_several_groups_is_kept(self):
+        fake, rows = self.ports()
+        rows[7]["value"] = "Disabled"
+        out = nav(fake, max_steps=500).read_page()
+        self.assertEqual([(o["label"], o["value"]) for o in out["options"]], [(r["label"], r["value"]) for r in rows])
+        self.assertEqual([o["group"] for o in out["options"] if o["label"] == "Status"],
+                         [f"SATA Port {k}" for k in range(5)])
+        self.assertEqual((fake.focus[0], fake.changes), (0, 0))
+
+    def test_set_asks_which_one_and_takes_the_group(self):
+        fake, rows = self.ports()
+        with self.assertRaises(ToolError) as ctx:
+            nav(fake).set("Status", "Disabled")
+        err = ctx.exception.to_dict()
+        self.assertEqual(err["code"], "AMBIGUOUS_TARGET")
+        self.assertEqual([c["group"] for c in err["candidates"]], ["SATA Port 0", "SATA Port 1"])
+        self.assertEqual((fake.pressed, fake.changes), ([], 0))
+        self.assertEqual(nav(fake).set("SATA Port 3 > Status", "Disabled")["after"], "Disabled")
+        self.assertEqual([r["value"] for r in rows if r["label"] == "Status"],
+                         ["Enabled"] * 3 + ["Disabled", "Enabled"])
+
+    def test_screens_of_one_page_are_lined_up(self):
+        def row(label, value=None):
+            return {"label": label, "value": value, "kind": "text" if value else "section"}
+        page = bios_nav.PageRows()
+        page.add([row("P0"), row("Status", "On"), row("P1"), row("Status")])        # the last one is cut off
+        at = page.add([row("junk"), row("P1"), row("Status", "Off"), row("P2"), row("Status", "On")])
+        self.assertEqual([(o["label"], o["value"]) for o in page.rows ],
+                         [("P0", None), ("Status", "On"), ("P1", None), ("Status", "Off"), ("P2", None), ("Status", "On")])
+        self.assertEqual([page.rows[k]["label"] for k in at], ["Status", "P1", "Status", "P2", "Status"])
+        size = len(page.rows)
+        page.add([row("P1"), row("Status", "Off")])                                # back up: nothing new
+        self.assertEqual((len(page.rows), page.doubt), (size, False))
+
     def test_same(self):
         self.assertTrue(bios_nav.same("[Enabled]", "enabled"))
         self.assertTrue(bios_nav.same("Hyper-Threadlng", "Hyper-Threading"))
@@ -289,7 +343,8 @@ class PageAndMapTests(unittest.TestCase):
         with self.assertRaises(ToolError) as ctx:
             nav(fake).set("Secure Boot", "On")
         err = ctx.exception.to_dict()
-        self.assertEqual((err["code"], err["candidates"]), ("AMBIGUOUS_TARGET", ["Secure Boat", "Secure Bost"]))
+        self.assertEqual((err["code"], [c["label"] for c in err["candidates"]]),
+                         ("AMBIGUOUS_TARGET", ["Secure Boat", "Secure Bost"]))
         self.assertEqual((fake.pressed, fake.changes), ([], 0))
 
     def test_a_missing_number_is_not_replaced_by_its_neighbour(self):
@@ -405,6 +460,31 @@ class MouseTests(unittest.TestCase):
                 # 20 to the end, 2 too many in that batch, one more batch of 8
                 # that moves nothing, and one last try.
                 self.assertLessEqual(sum(c[0] == 1867 for c in fake.clicks), 31)
+
+    def test_the_same_name_under_every_port(self):
+        rows = []
+        for k in range(9):
+            rows += [(f"SATA Port {k}", None), ("Status", "Enabled" if k % 3 else "Disabled"), ("Model", "SSD")]
+
+        class Ports(MouseSetup):
+            PAGES = [("Overview", ["BIOS Version"]), ("Storage", rows)]
+
+            def read(self):
+                out = super().read()
+                if self.page == 1:
+                    out["options"] = [{"label": n, "value": v, "at": [420, 300], "focused": False,
+                                       "kind": "text" if v else "section"}
+                                      for n, v in rows[self.top:self.top + self.ROWS]]
+                return out
+        for step in (1, 3):
+            with self.subTest(step=step):
+                n = self.nav(Ports(step=step), max_steps=500)
+                n.goto("Storage")
+                out = n.read_page()
+                self.assertEqual([(o["label"], o["value"]) for o in out["options"]], rows)
+                self.assertTrue(out["complete"])
+                self.assertEqual([o["group"] for o in out["options"] if o["label"] == "Status"],
+                                 [f"SATA Port {k}" for k in range(9)])
 
     def test_a_lost_pointer_ends_the_page_not_the_map(self):
         fake = MouseSetup(lose=[1])

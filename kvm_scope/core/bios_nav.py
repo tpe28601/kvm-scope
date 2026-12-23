@@ -24,6 +24,7 @@ of hardware and easy to test against a fake setup.
 from __future__ import annotations
 
 import difflib
+import functools
 import itertools
 import re
 
@@ -36,6 +37,7 @@ MAX_SCROLL = 60           # clicks on the scroll arrow per page
 POINTER_LOST = ("POINTER_NOT_FOUND", "POINTER_OFF_TARGET")    # click_at gave up; nothing was clicked
 TOO_CLOSE = 0.03          # two entries this close in score cannot be told apart
 LOOKALIKE = str.maketrans("oilbs", "01185")      # after lower-casing: 0/O, 1/I/l, 8/B, 5/S
+DOUBT = "捲動前後的畫面對不起來，同名的選項可能多列或少列。"
 PLUS = ("NumpadAdd", "Shift+Equal")
 MINUS = ("NumpadSubtract", "Minus")
 TWO_STATE = {"on", "off", "enabled", "disabled", "enable", "disable", "true", "false", "yes", "no"}
@@ -62,6 +64,7 @@ def _look(text):
     return text.translate(LOOKALIKE)
 
 
+@functools.lru_cache(maxsize=20000)
 def score(a, b):
     """How alike two labels are, 0 to 1. Numbers tell entries apart (Port 0 and
     Port 1, IPv4 and IPv6), so a different number is 0 however long the rest
@@ -138,6 +141,140 @@ def pick(name, names, screen, what, code):
                screen, candidates=close)
 
 
+def pick_option(name, options, groups, screen, code):
+    """Index of the option that ``name`` means: a label, or "group > label" when a
+    page has the label more than once. A Stop with the candidates otherwise."""
+    hits = find_option(name, options, groups)
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        return pick(name, [o["label"] for o in options], screen, "這一頁", code)
+    names = [f"{groups[k]} > {options[k]['label']}" if groups[k] else options[k]["label"] for k in hits]
+    can = len({squash(n) for n in names}) == len(names) and all(groups[k] for k in hits)
+    raise Stop("AMBIGUOUS_TARGET", f"這一頁有 {len(hits)} 個都像「{name}」，分不出是哪一個，沒有選："
+               + "、".join(names) + ("。請用「群組 > 名稱」指定。" if can else "。"), screen,
+               candidates=[{"label": options[k]["label"], "group": groups[k], "value": options[k].get("value")}
+                           for k in hits])
+
+
+def find_option(name, options, groups):
+    hits = find(name, [o["label"] for o in options])
+    if not hits and ">" in str(name):
+        group, label = (t.strip() for t in str(name).rsplit(">", 1))
+        inside = [k for k, g in enumerate(groups) if g and same(g, group)]
+        hits = [inside[k] for k in find(label, [options[k]["label"] for k in inside])]
+    return hits
+
+
+def groups_of(options):
+    """The heading each option stands under (None for a heading, or without one)."""
+    out, group = [], None
+    for o in options:
+        if o.get("kind") == "section":
+            group = o["label"]
+            out.append(None)
+        else:
+            out.append(group)
+    return out
+
+
+class PageRows:
+    """The rows of one page put together from several screens of it.
+
+    Two screens of a scrolled page overlap. They are lined up by the order of
+    their rows, not by name: a page can have a "Status" under every port, and the
+    same row seen twice must still count once."""
+
+    GAP = 0.75                  # a row only one of the two screens has (a misread, a cut-off line)
+    WRONG = 1000                # such a row in the middle when names repeat: that is another port
+
+    def __init__(self):
+        self.rows = []
+        self.last = 0           # where the last screen began
+        self.doubt = False      # a name came again and the screens did not line up
+
+    @staticmethod
+    def _alike(a, b):
+        if not same(a["label"], b["label"]):
+            return 0
+        if a.get("value") is None and b.get("value") is None or same(a.get("value"), b.get("value")):
+            return 3
+        return 2 if a.get("value") is None or b.get("value") is None else 1
+
+    def _gaps(self, rows, other, edge, strict):
+        """What leaving out each row costs. "Port 1, Status" must not be lined up with
+        "Port 2, Status" by leaving out the ports, so when strict only the row at
+        the edge may differ, and only if the other screen lacks it."""
+        return [self.GAP if not strict or k == edge and not any(same(o["label"], p["label"]) for p in other)
+                else self.WRONG for k, o in enumerate(rows)]
+
+    def _line_up(self, old, new, strict):
+        """The best overlap, the end of ``old`` against the start of ``new`` or all of
+        ``new`` inside ``old``: (steps, rows of old used, rows of new used), or None."""
+        n, m = len(old), len(new)
+        gap_old, gap_new = self._gaps(old, new, n - 1, strict), self._gaps(new, old, 0, strict)
+        # best[i][j]: the first i and j rows lined up.
+        best = [[-sum(gap_new[:j]) for j in range(m + 1)]] + [[0.0] * (m + 1) for _ in range(n)]
+        how = [[""] * (m + 1) for _ in range(n + 1)]
+        for i in range(1, n + 1):
+            for j in range(1, m + 1):
+                alike = self._alike(old[i - 1], new[j - 1])
+                best[i][j], how[i][j] = max((best[i - 1][j] - gap_old[i - 1], "old"),
+                                            (best[i][j - 1] - gap_new[j - 1], "new"),
+                                            (best[i - 1][j - 1] + alike if alike else float("-inf"), "both"))
+        top, i, j = max([(best[n][k], n, k) for k in range(m + 1)] + [(best[k][m], k, m) for k in range(n + 1)])
+        if top <= 0:
+            return None
+        end, steps = (i, j), []
+        while i and j:
+            step = how[i][j]
+            i, j = i - (step != "new"), j - (step != "old")
+            steps.append((step, i if step != "new" else None, j if step != "old" else None))
+        steps += [("new", None, k) for k in range(j - 1, -1, -1)] + [("old", k, None) for k in range(i - 1, -1, -1)]
+        return steps[::-1], end
+
+    def add(self, options):
+        """Take in another screen; returns where each of its options is in ``rows``."""
+        new, m = options, len(options)
+        known = {squash(o["label"]) for o in self.rows}
+        repeated = len(known) < len(self.rows) or len({squash(o["label"]) for o in new}) < m
+        got, base = None, 0
+        # A page is read downwards: first against the last screen, then all of it
+        # (the focus went round to the top). Loosely only when no name repeats.
+        for base, strict in [(self.last, True), (0, True)] + ([] if repeated else [(0, False)]):
+            got = self._line_up(self.rows[base:], new, strict)
+            if got:
+                break
+        old = self.rows[base:]
+        n = len(old)
+        if got:
+            steps, (i, j) = got
+        else:
+            steps, (i, j) = [("old", k, None) for k in range(n)], (n, 0)
+            self.doubt = self.doubt or any(squash(o["label"]) in known for o in new)
+        rows, at = self.rows[:base], [0] * m
+        for step, a, b in steps + [("old", k, None) for k in range(i, n)] + [("new", None, k) for k in range(j, m)]:
+            # A row cut off at the edge reads as something else; the other screen
+            # shows it whole, so the misread one is left out.
+            if got and step == "new" and b == 0 and rows:
+                at[b] = len(rows) - 1
+                continue
+            if got and step == "old" and a == n - 1 and j < m:
+                continue
+            row = old[a] if a is not None else dict(new[b])
+            if a is not None and b is not None and row.get("value") is None and new[b].get("value") is not None:
+                row = dict(new[b])          # the first time it was cut off at the edge
+            if b is not None:
+                at[b] = len(rows)
+            rows.append(row)
+        self.rows, self.last = rows, min(at, default=self.last)
+        return at
+
+    def options(self):
+        return [{k: o[k] for k in ("label", "value", "kind")} | ({"group": g} if g else {})
+                for o, g in zip(self.rows, groups_of(self.rows))]
+
+
 class BiosNav:
     def __init__(self, read, press, cancelled=lambda: False, max_steps=MAX_STEPS, click=None):
         self._click = click
@@ -210,9 +347,10 @@ class BiosNav:
         if not s.get("pointer"):
             return
         names = [o["label"] for o in s.get("options", [])]
-        hits = find(label, names) if label else []
+        groups = groups_of(s.get("options", []))
+        hits = find_option(label, s.get("options", []), groups) if label else []
         if len(hits) > 1:
-            pick(label, names, s, "這一頁", "OPTION_NOT_FOUND")
+            pick_option(label, s["options"], groups, s, "OPTION_NOT_FOUND")
         k = hits[0] if hits else None
         where = f"「{names[k]}」目前是 {s['options'][k].get('value') or '（看截圖）'}，位置 {s['options'][k].get('at')}。" if k is not None else ""
         if label and k is None:
@@ -231,20 +369,29 @@ class BiosNav:
         """Move the focus to option ``label`` on this page; returns the screen."""
         s = s or self.read()
         self.no_keys(s, label)
-        close = []
-        for _round in range(4):
-            names = [o["label"] for o in focusable(s)]
+        close, page, known = [], PageRows(), None
+
+        def look():
+            """Focusable options on screen, and the one ``label`` means. Headings that
+            have scrolled off still count."""
+            at, groups = page.add(s.get("options", [])), groups_of(page.rows)
+            shown = [(o, groups[k]) for o, k in zip(s.get("options", []), at) if o.get("kind") != "section"]
+            opts, groups = [o for o, _g in shown], [g for _o, g in shown]
+            hit = find_option(label, opts, groups)
+            return [o["label"] for o in opts], pick_option(label, opts, groups, s, "OPTION_NOT_FOUND") if hit else None
+        for _round in range(16):
+            names, want = look()
             close += [n for n in near(label, names) if n not in close]
-            want = pick(label, names, s, "這一頁", "OPTION_NOT_FOUND") if find(label, names) else None
             if want is None:
                 # Not on screen: it may be further down a long page.
                 if not names:
                     raise Stop("OPTION_NOT_FOUND", f"這一頁沒有可以選的項目，找不到「{label}」。", s)
-                before = [squash(n) for n in names]
-                self.press("Down", len(names))
+                if len(page.rows) == known:
+                    break                   # the last keys brought nothing new
+                known, cur = len(page.rows), self.focus_index(s)
+                # Down to the last one shown and on, but so that the screens overlap.
+                self.press("Down", len(names) if cur is None else len(names) - 1 - cur + max(1, len(names) // 2))
                 s = self.read()
-                if [squash(o["label"]) for o in focusable(s)] == before:
-                    break
                 continue
             last = None
             for _try in range(4):
@@ -252,8 +399,7 @@ class BiosNav:
                 if cur is None:
                     s = self.enter_page(s)
                     cur = self.focus_index(s)
-                names = [o["label"] for o in focusable(s)]
-                want = pick(label, names, s, "這一頁", "OPTION_NOT_FOUND") if find(label, names) else None
+                names, want = look()
                 if want is None:
                     break
                 if want == cur:
@@ -342,15 +488,10 @@ class BiosNav:
         """The page from here to its end, scrolled with the scroll bar's arrow. The
         thumb says how far each click went; when it no longer moves, or the bar
         is gone, the page is over. Never more than MAX_SCROLL clicks."""
-        start, seen, order = s, {}, []
+        start, page = s, PageRows()
 
         def take(screen):
-            for o in screen.get("options", []):
-                key = squash(o["label"])
-                if key not in seen:
-                    order.append(key)
-                if key not in seen or (seen[key]["value"] is None and o["value"] is not None):
-                    seen[key] = {k: o[k] for k in ("label", "value", "kind")}
+            page.add(screen.get("options", []))
         take(s)
         down = (s.get("scroll") or {}).get("down")     # later the pointer lies on it
         budget, batch, still = MAX_SCROLL, 1, 0
@@ -390,11 +531,13 @@ class BiosNav:
             if exc.code not in POINTER_LOST:
                 raise
             problem = exc.message
-        out = {"page": start.get("page"), "options": [seen[k] for k in order], "focus": start.get("focus"),
-               "changes": s.get("changes"), "complete": bool(end and not skipped and not problem)}
+        out = {"page": start.get("page"), "options": page.options(), "focus": start.get("focus"),
+               "changes": s.get("changes"),
+               "complete": bool(end and not skipped and not problem and not page.doubt)}
         if not out["complete"]:
             out["note"] = (f"捲動時找不到滑鼠游標，只讀到這裡：{problem}" if problem
                            else "捲動後捲軸不見了，不確定下面還有沒有內容。" if lost
+                           else DOUBT if page.doubt and end
                            else "下面可能還有內容，沒有全部讀到。")
         return out
 
@@ -430,23 +573,22 @@ class BiosNav:
         s = self.read()
         if s.get("pointer"):
             return self._read_by_mouse(s)
-        seen, order = {}, []
+        page = PageRows()
+
         def take(screen):
-            new = 0
-            for o in screen.get("options", []):
-                key = squash(o["label"])
-                if key not in seen:
-                    order.append(key)
-                    new += 1
-                seen[key] = {k: o[k] for k in ("label", "value", "kind")}
-            return new
+            before = len(page.rows)
+            page.add(screen.get("options", []))
+            return len(page.rows) - before
         take(s)
         start = s
         moved = 0
-        for _round in range(6):
-            count = len(focusable(s))
-            if not count or self.focus_index(s) is None:
+        for _round in range(16):
+            cur, shown = self.focus_index(s), len(focusable(s))
+            if cur is None:
                 break
+            # To the last one shown, then half a screen: the next screen has to
+            # overlap this one, or rows between the two would be missed.
+            count = shown - 1 - cur + max(1, shown // 2)
             self.press("Down", count)
             moved += count
             s = self.read()
@@ -457,9 +599,14 @@ class BiosNav:
             s = self.read()
             back = self.focus_index(start)
             if back is not None and start["focus"] and s.get("focus") != start["focus"]:
-                s = self.focus_to(focusable(start)[back]["label"], s)
-        return {"page": start.get("page"), "options": [seen[k] for k in order],
-                "focus": start.get("focus"), "changes": s.get("changes")}
+                try:
+                    s = self.focus_to(focusable(start)[back]["label"], s)
+                except Stop as exc:
+                    if exc.code != "AMBIGUOUS_TARGET":      # the page is read; the focus is a courtesy
+                        raise
+        out = {"page": start.get("page"), "options": page.options(),
+               "focus": start.get("focus"), "changes": s.get("changes")}
+        return dict(out, complete=False, note=DOUBT) if page.doubt else out
 
     # ------------------------------------------------------------------ values
     def set(self, option, value):
@@ -549,7 +696,7 @@ def find_page(map_pages, option):
     """The page of the map that has ``option``: (page name, option) or (None, None).
     Stops when several pages have it."""
     rows = [(page["name"], o) for page in map_pages for o in page.get("options", [])]
-    hits = [rows[k] for k in find(option, [o["label"] for _p, o in rows])]
+    hits = [rows[k] for k in find_option(option, [o for _p, o in rows], [o.get("group") for _p, o in rows])]
     if len({name for name, _o in hits}) > 1:
         raise Stop("AMBIGUOUS_TARGET", f"地圖裡有好幾頁都有像「{option}」的選項，請用 page 指定哪一頁："
                    + "、".join(f"{name}（{o['label']}）" for name, o in hits),

@@ -984,6 +984,7 @@ class MemoryManager:
                 nid = _new_id("uin")
                 ids.append(nid)
                 anchors = [{"label": o["label"], "kind": o.get("kind"), "value": o.get("value")}
+                           | ({"group": o["group"]} if o.get("group") else {})
                            for o in page.get("options", [])]
                 self._db.execute(
                     "INSERT INTO ui_nodes (id, project_id, platform, bios_version, title, anchors,"
