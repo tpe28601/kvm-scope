@@ -77,6 +77,9 @@ MAX_QUEUED = 64      # pointer moves are coalesced, so this is a safety valve
 MIN_FRAME_GAP_SEC = 0.0025
 PING_SEC = 2.0           # idle GET_INFO: notices unplug, power loss, target USB state
 RETRY_SEC = 1.0          # pause between attempts to reopen a missing port
+QUICK_ANSWER_SEC = 0.15  # asking a chip that worked a moment ago (it answers in 15 ms)
+QUIET_LIMIT_SEC = 1.5    # silent this long: refuse input instead of queueing it
+RATE_TRUST_SEC = 3.0     # a chip that answered at this rate may be silent this long before trying another
 MAX_MISSES = 2           # unanswered requests in a row before input is refused
 FIRST_PROBE_WAIT_SEC = 1.5  # the constructor waits this long for the first answer
 # Getting a stuck chip back without a person replugging it (2026-12-19). After
@@ -221,6 +224,12 @@ class Ch9329:
         self.reason = None                  # why input is refused, if it is
         self.reconnects = 0
         self._misses = 0
+        self.missed = 0             # unanswered requests so far (diagnostics)
+        self._heard = 0.0           # when the chip last sent any valid frame
+        self._info_asked = None     # a GET_INFO is on its way, nobody waits for it
+        self._quiet_since = None    # a working chip went silent (see _ask)
+        self._good_baud = None      # the rate the chip last answered at
+        self._rel_tail = None       # (queued item, buttons, dx, dy) of the newest pure relative move
         self._resync = False        # an answer went missing: zero the reports again
         self._carry = bytearray()
         self._buttons = 0
@@ -281,33 +290,28 @@ class Ch9329:
                 self.responding = None
                 self.reason = None
                 self._misses = 0
+                self._info_asked = self._quiet_since = None
         if self._probe:
             self._ping()
 
     def _ping(self):
         """GET_INFO: liveness, firmware version and the target's USB state."""
         try:
-            payload = self._transact(ch9329_frame(CMD_GET_INFO, b""), CMD_GET_INFO)
+            payload = self._transact(ch9329_frame(CMD_GET_INFO, b""), CMD_GET_INFO,
+                                     QUICK_ANSWER_SEC if self._quiet_since else None)
             if len(payload) < 2:
                 raise ToolError("HID_NO_RESPONSE", "CH9329 的回應不完整。", 504)
         except ToolError as exc:
             if exc.code == "HID_DISCONNECTED":
                 return
-            if self.responding and self._misses < MAX_MISSES:
+            if self.responding and (self._misses < MAX_MISSES if self._quiet_since is None
+                                    else time.monotonic() - self._quiet_since < QUIET_LIMIT_SEC):
                 return  # one lost answer is not an outage: _next_ping is 0, ask again
             self._next_ping = time.monotonic() + PING_SEC
+            self._quiet_since = None
             self._silent()
             return
-        self._next_ping = time.monotonic() + PING_SEC
-        self.chip = ChipInfo(payload)
-        self._silent_since = None
-        if self.chip.usb_connected:
-            self._unseen_since = None
-            if self._step or self._resets:
-                self._note_recovery("ok", "晶片有回應，SUT 也認到鍵鼠")
-            self._step = self._resets = 0
-        elif self._unseen_since is None:
-            self._unseen_since = time.monotonic()
+        self._on_info(payload)
         if self.responding is True and not self._resync:
             return
         # First answer after an open or a silence: whatever the target still
@@ -320,11 +324,57 @@ class Ch9329:
             self.reason = None
             self._resync = False
 
+    def _ask(self):
+        """The regular GET_INFO while the chip works: send it and go on.
+
+        Waiting for the answer here would hold every mouse move behind it: one
+        answer lost by a busy chip used to stop the pointer for half a second,
+        two of them for almost six (2026-12-23). Answers to the moves count as
+        a sign of life; only a chip that says nothing at all is asked again
+        the slow way (_ping)."""
+        now = time.monotonic()
+        if self._info_asked is None:
+            self._info_asked = now
+            self._next_ping = now + RESPONSE_TIMEOUT_SEC
+            try:
+                self._transact(ch9329_frame(CMD_GET_INFO, b""), None)
+            except ToolError:
+                pass    # the port died: _lost() has dealt with it
+            return
+        asked, self._info_asked = self._info_asked, None
+        alive = self._heard > asked
+        if alive:
+            self._next_ping = now       # only that answer was lost
+            return
+        self._misses += 1
+        self.missed += 1
+        self._quiet_since = asked
+        self._ping()
+
+    def _on_info(self, payload):
+        """Take in a GET_INFO answer. Worker thread only."""
+        self._next_ping = time.monotonic() + PING_SEC
+        self._info_asked = self._quiet_since = None
+        self._good_baud = self.baud
+        self._misses = 0
+        self.chip = ChipInfo(payload)
+        self._silent_since = None
+        if self.chip.usb_connected:
+            self._unseen_since = None
+            if self._step or self._resets:
+                self._note_recovery("ok", "晶片有回應，SUT 也認到鍵鼠")
+            self._step = self._resets = 0
+        elif self._unseen_since is None:
+            self._unseen_since = time.monotonic()
+
     def _silent(self):
         """The port works but the chip does not answer: refuse input, and try
         the other usual rate next time (a chip keeps its own baud setting)."""
         self._set_unresponsive()
         if self._opener is None:
+            return
+        if self._good_baud == self.baud and time.monotonic() - self._silent_since < RATE_TRUST_SEC:
+            self._next_ping = time.monotonic() + 0.1    # it worked a moment ago: the rate is right
             return
         rates = [self.configured_baud] + [b for b in FALLBACK_BAUDS if b != self.configured_baud]
         self.baud = rates[(rates.index(self.baud) + 1) % len(rates)] if self.baud in rates else rates[0]
@@ -417,14 +467,29 @@ class Ch9329:
 
     def send_mouse_rel(self, buttons, dx, dy, wheel=0):
         frame = ch9329_frame(CMD_MS_REL, mouse_rel_report(buttons, dx, dy, wheel))
-        # Never coalesced: a relative delta is part of a path, dropping one
-        # teleports the pointer. The queue bound and MIN_FRAME_GAP_SEC keep a
-        # flood honest.
+        # Never dropped: a relative delta is part of a path. While earlier moves
+        # still wait for a busy chip, one in the same direction is added to the
+        # last of them, so the queue does not fill up and refuse input.
+        pure = bool(dx or dy) and not wheel
+        with self._lock:
+            tail = self._rel_tail
+            if (pure and tail and self._work and self._work[-1] is tail[0] and tail[1] == buttons
+                    and tail[2] * dx >= 0 and tail[3] * dy >= 0
+                    and abs(tail[2] + dx) <= 127 and abs(tail[3] + dy) <= 127):
+                self._require_online_locked()
+                dx2, dy2 = tail[2] + dx, tail[3] + dy
+                item = (ch9329_frame(CMD_MS_REL, mouse_rel_report(buttons, dx2, dy2, 0)), False, None, None)
+                self._work[-1] = item
+                self._rel_tail = (item, buttons, dx2, dy2)
+                self._record_locked({"kind": "mouse_rel", "buttons": buttons, "dx": int(dx),
+                                     "dy": int(dy), "wheel": wheel}, frame)
+                return
         self._submit(frame, expect=False,
                      detail={"kind": "mouse_rel", "buttons": buttons,
-                             "dx": int(dx), "dy": int(dy), "wheel": wheel})
+                             "dx": int(dx), "dy": int(dy), "wheel": wheel},
+                     move=(buttons, dx, dy) if pure else None)
 
-    def _submit(self, frame, expect, detail):
+    def _submit(self, frame, expect, detail, move=None):
         if self._stop.is_set():
             raise ToolError("HID_CLOSED", "CH9329 後端已關閉。", 409)
         done = threading.Event() if expect else None
@@ -435,7 +500,9 @@ class Ch9329:
                 raise ToolError("HID_QUEUE_FULL",
                                 "CH9329 指令佇列已滿（裝置可能沒在回應），請先確認連線。", 429)
             self._record_locked(detail, frame)
-            self._work.append((frame, expect, done, box))
+            item = (frame, expect, done, box)
+            self._work.append(item)
+            self._rel_tail = (item, *move) if move else None
             self._wake.notify()
         if done is None:
             return
@@ -466,8 +533,16 @@ class Ch9329:
             self._recover()
             if self._port is None:
                 continue
+            try:
+                self._drain_locked(self._carry)     # answers nobody waits for
+            except Exception as exc:  # noqa: BLE001 - the port died under us
+                self._lost(f"序列埠中斷：{exc}")
+                continue
             if self._probe and time.monotonic() >= self._next_ping:
-                self._ping()
+                if self.responding is True and not self._resync and not self._misses:
+                    self._ask()
+                else:
+                    self._ping()
                 self._first_probe.set()
                 continue
             self._first_probe.set()
@@ -585,7 +660,7 @@ class Ch9329:
         self._unseen_since = None
         self._next_ping = time.monotonic() + RESET_SETTLE_SEC
 
-    def _transact(self, frame, reply_to):
+    def _transact(self, frame, reply_to, timeout=None):
         """Write one frame; with ``reply_to`` wait for that command's answer."""
         try:
             if reply_to is None:
@@ -604,14 +679,15 @@ class Ch9329:
             if reply_to is None:
                 return b""
             reply = self._read_response(self._carry, reply_to,
-                                        time.monotonic() + RESPONSE_TIMEOUT_SEC)
+                                        time.monotonic() + (timeout or RESPONSE_TIMEOUT_SEC))
         except Exception as exc:  # noqa: BLE001 - the port died under us
             self._lost(f"序列埠中斷：{exc}")
             raise ToolError("HID_DISCONNECTED", f"鍵鼠模組斷線：{exc}（接回後會自動恢復）",
                             503) from exc
         if reply is None:
             self._misses += 1
-            self._resync = True
+            self.missed += 1
+            self._resync = self._resync or reply_to != CMD_GET_INFO    # a lost report, not a lost question
             self._next_ping = 0.0   # find out now whether the chip is still there
             self._mark_error("等待 CH9329 回應逾時。")
             raise ToolError("HID_NO_RESPONSE", "等待 CH9329 回應逾時。", 504)
@@ -634,8 +710,11 @@ class Ch9329:
             if parsed is not None:
                 cmd, payload, consumed = parsed
                 del carry[:consumed]
+                self._heard = time.monotonic()
                 if (cmd & ~RESPONSE_ERROR_MASK) == reply_to:
                     return cmd, payload
+                if self._late_info(cmd, payload):
+                    continue
                 if is_error(cmd):
                     code = payload[0] if payload else 0xE6
                     self._mark_error(f"CH9329 回報錯誤 0x{code:02X}（{error_text(code)}）")
@@ -670,9 +749,20 @@ class Ch9329:
                 return
             cmd, payload, consumed = parsed
             del carry[:consumed]
+            self._heard = time.monotonic()
+            if self._late_info(cmd, payload):
+                continue
             if is_error(cmd):
                 code = payload[0] if payload else 0xE6
                 self._mark_error(f"CH9329 回報錯誤 0x{code:02X}（{error_text(code)}）")
+
+    def _late_info(self, cmd, payload):
+        """The answer to _ask(). False if this is something else."""
+        if is_error(cmd) or (cmd & ~RESPONSE_ERROR_MASK) != CMD_GET_INFO or len(payload) < 2:
+            return False
+        if self.responding is True and not self._resync:
+            self._on_info(payload)
+        return True
 
     def _mark_error(self, message):
         with self._lock:
@@ -712,7 +802,7 @@ class Ch9329:
                    "port": self.device_label, "baud": self.baud,
                    "configured_baud": self.configured_baud,
                    "reports": self.reports, "errors": self.errors,
-                   "dropped_moves": self.dropped_moves, "queued": len(self._work),
+                   "dropped_moves": self.dropped_moves, "queued": len(self._work), "missed": self.missed,
                    "last_error": self.last_error, "pointer": list(self._pos),
                    "recovery": list(self.recovery)[-10:]}
         chip = self.chip

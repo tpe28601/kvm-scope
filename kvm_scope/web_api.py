@@ -197,6 +197,7 @@ class Api:
         interval = 1.0 / fps if fps is not None else 0.0
         sent_at = 0.0
         deadline = time.monotonic() + self.MJPEG_MAX_SECONDS
+        self.service.stutter.on_stream(True)
         try:
             while time.monotonic() < deadline:
                 out = self.service.video_wait_frame(after_seq=last_seq, timeout=2.0)
@@ -226,6 +227,8 @@ class Api:
                     probe.on_send(meta["seq"], (time.perf_counter() - write_at) * 1000)
         except (ConnectionError, OSError, TimeoutError):
             pass  # the viewer closed the tab: normal end of a live stream
+        finally:
+            self.service.stutter.on_stream(False)
 
     # ------------------------------------------------------------------
     def route(self, method, path, query, body):
@@ -368,7 +371,10 @@ class Api:
                                                   body_int(body, "every_sec", 60, 10, 600),
                                                   body_int(body, "hours", 2, 1, 24)))
         if method == "POST" and path == "/api/kvm/input":
-            return ok(self.service.kvm.input(body.get("events")))
+            events = body.get("events")
+            if self.service.stutter.active and isinstance(events, list):
+                self.service.stutter.on_input(sum(isinstance(ev, dict) and ev.get("t") in ("mr", "mm") for ev in events))
+            return ok(self.service.kvm.input(events))
         if method == "POST" and path == "/api/kvm/release":
             return ok(self.service.kvm.release_all(body_str(body, "reason", required=False,
                                                             default="page") or "page"))

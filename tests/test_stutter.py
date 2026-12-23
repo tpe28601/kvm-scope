@@ -66,6 +66,22 @@ class AnalyzeTests(unittest.TestCase):
         out = stutter.analyze(rec(self.frames(times), sends=[(1, 1, 1), (2, 34, 1), (3, 67, 1)]), page)
         self.assertEqual(out["page_gaps_by_cause"]["page"], 1)
 
+    def test_the_same_picture_while_the_mouse_moves(self):
+        frames = [(i + 1, i * 17, 1.0, 1000 + i) for i in range(100)]
+        for i in range(30, 60):
+            frames[i] = (i + 1, i * 17, 1.0, 5000)             # half a second of the same picture
+        times = [f[1] for f in frames]
+        page = {"drawn": self.drawn(times), "received": []}
+        idle = stutter.analyze(rec(frames), page)
+        self.assertEqual((idle["frozen"], idle["page_gaps"]), (0, 0))      # nobody moved: that is not a stutter
+        moving = {**rec(frames), "inputs": [(t, 1) for t in times]}
+        out = stutter.analyze(moving, page)
+        self.assertEqual((out["frozen"], out["frozen_hid"], out["frozen_max_ms"]), (1, 0, 493))
+        self.assertIn("SUT 的畫面卻完全沒變", out["verdict"])
+        out = stutter.analyze({**moving, "hid_base": 4, "hid": [(900, 5, 1)]}, page)
+        self.assertEqual((out["frozen_hid"], out["hid_missed"]), (1, 1))
+        self.assertIn("1 次鍵鼠模組沒有回應", out["verdict"])
+
     def test_no_page_half(self):
         out = stutter.analyze(rec(self.frames([0, 33, 500])), None)
         self.assertEqual(out["page"], "missing")

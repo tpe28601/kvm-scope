@@ -169,6 +169,7 @@ class Service:
         # with 6 GB working set). Started by the daemon; harmless when not.
         self.stutter = StutterProbe(self.storage.root / "diag", context=self._stutter_context)
         self.video.probe = self.stutter
+        self.stutter.hid = lambda: (getattr(self.kvm.backend, "missed", 0), self.kvm.backend.info().get("ready", True))
         self.memdiag = MemDiag(self.storage.root / "diag",
                                context_fn=self._memdiag_context,
                                event_sink=self._memdiag_event,

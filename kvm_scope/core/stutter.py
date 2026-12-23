@@ -13,6 +13,11 @@ tasks of the browser, and whether the tab was hidden. Frames are matched by
 their sequence number, so the clocks of the page and the service never need
 to agree.
 
+A picture can also stand still while every frame arrives on time: the SUT did
+not move because the mouse did not reach it. So the recording also notes when
+input came in and when the keyboard/mouse module failed to answer, and counts
+the times the picture stayed exactly the same while the mouse was moving.
+
 The report holds times and counts only, never a picture, so it can be sent
 on from a company PC. It is written to <data>/diag/stutter-<time>.json.
 """
@@ -30,6 +35,7 @@ from pathlib import Path
 from .errors import ToolError
 
 GAP_MS = 100           # a pause a person notices
+FROZEN_MS = 200        # the same picture this long while the mouse moves
 WATCH_TICK = 0.010
 WATCH_LATE_MS = 40
 GC_SLOW_MS = 5
@@ -43,6 +49,7 @@ class StutterProbe:
         self.diag_dir = Path(diag_dir)
         self._context = context or (lambda: {})
         self._lock = threading.Lock()
+        self.hid = None         # () -> (unanswered requests so far, ready); set by the service
         self._rec = None        # the recording in progress
         self._last = None       # {"summary", "file"} of the last finished one
         self.active = False     # read without the lock on hot paths
@@ -57,7 +64,7 @@ class StutterProbe:
                 raise ToolError("STUTTER_BUSY", "已經在記錄了，等這一次結束。", 409)
             rec = {"t0": time.perf_counter(), "utc_ms": int(time.time() * 1000),
                    "seconds": seconds, "frames": [], "sends": [], "stalls": [], "gc": [],
-                   "cpu": [], "stop": threading.Event(), "gc_start": None,
+                   "cpu": [], "inputs": [], "hid": [], "streams": [], "stop": threading.Event(), "gc_start": None,
                    "context": self._safe_context()}
             self._rec = rec
             self.active = True
@@ -103,6 +110,22 @@ class StutterProbe:
         if rec is not None and len(rec["sends"]) < MAX_ROWS:
             rec["sends"].append((seq, _ms(rec), round(write_ms, 1)))
 
+    def on_input(self, moves):
+        rec = self._rec
+        if rec is not None and len(rec["inputs"]) < MAX_ROWS:
+            rec["inputs"].append((_ms(rec), moves))
+
+    def on_stream(self, opened):
+        rec = self._rec
+        if rec is not None and len(rec["streams"]) < MAX_ROWS:
+            rec["streams"].append((_ms(rec), int(opened)))
+
+    def _hid_state(self):
+        try:
+            return self.hid() if self.hid else None
+        except Exception:  # noqa: BLE001 - diagnostics must not end the recording
+            return None
+
     def _on_gc(self, phase, info):
         rec = self._rec
         if rec is None:
@@ -119,6 +142,8 @@ class StutterProbe:
     def _watch(self, rec):
         cpu_at, cpu_used = time.perf_counter(), time.process_time()
         end = rec["t0"] + rec["seconds"] + GRACE_SECONDS
+        hid = self._hid_state()
+        rec["hid_base"] = hid[0] if hid else 0
         while not rec["stop"].is_set():
             before = time.perf_counter()
             time.sleep(WATCH_TICK)
@@ -126,6 +151,9 @@ class StutterProbe:
             late = (now - before - WATCH_TICK) * 1000
             if late >= WATCH_LATE_MS and len(rec["stalls"]) < MAX_ROWS:
                 rec["stalls"].append((_ms(rec) - round(late), round(late)))
+            was, hid = hid, self._hid_state()
+            if hid != was and hid is not None and len(rec["hid"]) < MAX_ROWS:
+                rec["hid"].append((_ms(rec), hid[0], int(hid[1])))
             if now - cpu_at >= 1.0:
                 used = time.process_time()
                 rec["cpu"].append((_ms(rec), round((used - cpu_used) / (now - cpu_at) * 100)))
@@ -148,7 +176,8 @@ class StutterProbe:
         summary = analyze(rec, page)
         report = {"format": 1, "started_utc_ms": rec["utc_ms"], "seconds": rec["seconds"],
                   "context": rec["context"], "summary": summary,
-                  "service": {k: rec[k] for k in ("frames", "sends", "stalls", "gc", "cpu")},
+                  "service": {k: rec[k] for k in ("frames", "sends", "stalls", "gc", "cpu",
+                                                 "inputs", "hid", "streams")},
                   "page": page}
         name = time.strftime("stutter-%Y%m%dT%H%M%SZ.json", time.gmtime(rec["utc_ms"] / 1000))
         try:
@@ -187,7 +216,7 @@ def _clean_browser(data):
                 break
         return out
     page = {"received": rows("received", 2), "drawn": rows("drawn", 3),
-            "longtasks": rows("longtasks", 2), "hidden": rows("hidden", 2)}
+            "longtasks": rows("longtasks", 2), "hidden": rows("hidden", 2), "posts": rows("posts", 2)}
     for key in ("path", "agent"):
         if isinstance(data.get(key), str):
             page[key] = data[key][:200]
@@ -201,6 +230,26 @@ def _gaps(times):
 def _max_gap_between(times, start, end):
     inside = [t for t in times if start <= t <= end]
     return max(_gaps(inside), default=0)
+
+
+def _frozen(rec):
+    """Times the picture stayed the same while the mouse was moving:
+    [[start_ms, length_ms, the module failed to answer]]. A frame of the same
+    size to the byte is taken as the same picture."""
+    frames, out, i = rec["frames"], [], 0
+    moving = [t for t, moves in rec.get("inputs", []) if moves]
+    trouble = [row[0] for row in rec.get("hid", [])]
+    while i < len(frames):
+        j = i
+        while j + 1 < len(frames) and frames[j + 1][3] == frames[i][3]:
+            j += 1
+        start, end = frames[i][1], frames[j][1]
+        if end - start >= FROZEN_MS:
+            hid = any(start - 100 <= t <= end + 600 for t in trouble)
+            if hid or sum(start + 50 <= t <= end for t in moving) >= 3:
+                out.append([start, end - start, hid])
+        i = j + 1
+    return out
 
 
 def analyze(rec, page):
@@ -219,6 +268,15 @@ def analyze(rec, page):
         out["capture_median_ms"] = statistics.median(gaps)
         out["capture_max_ms"] = max(gaps)
         out["capture_gaps"] = sum(g > GAP_MS for g in gaps)
+    frozen = _frozen(rec)
+    out["frozen"] = len(frozen)
+    out["frozen_max_ms"] = max((f[1] for f in frozen), default=0)
+    out["frozen_hid"] = sum(f[2] for f in frozen)
+    out["frozen_examples"] = frozen[:20]
+    counts = [rec.get("hid_base", 0)] + [row[1] for row in rec.get("hid", [])]
+    out["hid_missed"] = max(counts) - counts[0]
+    out["stream_restarts"] = sum(opened for _t, opened in rec.get("streams", []))
+    out["slow_posts"] = sum(took > GAP_MS for _t, took in (page or {}).get("posts", []))
     out["slow_writes"] = sum(w > 50 for _seq, _t, w in sends)
     out["service_pauses"] = len(rec["stalls"])
     out["service_pause_max_ms"] = max((ms for _t, ms in rec["stalls"]), default=0)
@@ -271,6 +329,15 @@ def analyze(rec, page):
 
 
 def _verdict(out, where):
+    text = _verdict_picture(out, where)
+    if out.get("frozen"):
+        text += (f"另外有 {out['frozen']} 次在動滑鼠，SUT 的畫面卻完全沒變（最長 {out['frozen_max_ms']} ms）")
+        text += (f"，其中 {out['frozen_hid']} 次鍵鼠模組沒有回應。" if out["frozen_hid"]
+                 else "，鍵鼠模組沒有明顯異常，可能是 SUT 自己停住，或模組短暫忙碌。")
+    return text
+
+
+def _verdict_picture(out, where):
     if not out["frames"]:
         return "記錄期間沒有收到任何畫面：畫面沒開，或擷取卡沒有訊號。"
     if where is None:

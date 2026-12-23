@@ -2204,9 +2204,10 @@ function kvmPush(ev) {
 async function kvmFlush() {
   if (kvmSending || !kvmQueue.length || !kvmActive) return;
   kvmSending = true;
-  const batch = kvmQueue.splice(0, 200);
+  const batch = kvmQueue.splice(0, 200), rec = stutterRec, from = rec ? stutterNow() : 0;
   try {
     await post("/api/kvm/input", { events: batch });
+    if (rec && rec === stutterRec && rec.posts.length < 20000) rec.posts.push([from, stutterNow() - from]);
   } catch (err) {
     kvmSending = false;
     const msg = err.message;
@@ -3328,7 +3329,7 @@ const stutterNow = () => Math.round(performance.now() - stutterRec.t0);
 async function stutterStart() {
   const seconds = Number($("stutter-sec").value);
   try { await post("/api/diag/stutter/start", { seconds }); } catch (e) { fail(e); return; }
-  const rec = { t0: performance.now(), received: [], drawn: [], longtasks: [], hidden: [], obs: null };
+  const rec = { t0: performance.now(), received: [], drawn: [], longtasks: [], hidden: [], posts: [], obs: null };
   stutterRec = rec;
   try {
     rec.obs = new PerformanceObserver((list) => {
@@ -3354,7 +3355,7 @@ async function stutterStart() {
     const path = vidPlayer ? "canvas" : vidImgStream ? "img" : "none";
     try {
       const st = await post("/api/diag/stutter/page", { received: rec.received, drawn: rec.drawn, longtasks: rec.longtasks,
-                                                          hidden: rec.hidden, path, agent: navigator.userAgent });
+                                                          hidden: rec.hidden, posts: rec.posts, path, agent: navigator.userAgent });
       stutterShow(st);
       toast("卡頓診斷完成，結果在 設定 › 診斷", "ok");
     } catch (e) { fail(e); }
@@ -3371,6 +3372,7 @@ function stutterShow(st) {
     `擷取 ${s.capture_fps ?? "—"} fps，最長間隔 ${s.capture_max_ms ?? "—"} ms`,
     s.drawn != null ? `畫出 ${s.drawn} 張，停頓 ${s.page_gaps}（擷取卡 ${by.capture || 0}／服務 ${by.service || 0}／傳送 ${by.network || 0}／網頁 ${by.page || 0}）` : "網頁沒有送回資料",
     `服務停住 ${s.service_pauses} 次（最長 ${s.service_pause_max_ms} ms），慢的 GC ${s.slow_gc} 次，CPU 最高 ${s.cpu_max_pct ?? "—"}%`,
+    s.frozen != null ? `動滑鼠時 SUT 畫面沒變 ${s.frozen} 次（最長 ${s.frozen_max_ms} ms），鍵鼠模組沒回應 ${s.hid_missed} 次，送出鍵鼠太慢 ${s.slow_posts} 次，串流重接 ${s.stream_restarts} 次` : "",
     s.longtasks != null ? `瀏覽器長任務 ${s.longtasks} 次${s.tab_hidden ? "，記錄中分頁曾被切走" : ""}` : "",
   ].filter(Boolean).join("\n");
   $("stutter-save").disabled = !st.file;

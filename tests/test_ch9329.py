@@ -802,5 +802,78 @@ class BaudToolCase(unittest.TestCase):
             self.assertFalse(ch9329_baud.verify_at("COM10", 9600, attempts=1))
 
 
+class BusyChipTests(unittest.TestCase):
+    """A chip that is busy for a moment must not stop the mouse for longer (2026-12-23)."""
+
+    class Port(EchoPort):
+        def __init__(self):
+            super().__init__()
+            self.baudrate = 115200
+            self.rates = []
+            self.quiet_until = 0.0
+            self.lose_info = 0
+
+        def __setattr__(self, name, value):
+            if name == "baudrate" and hasattr(self, "rates"):
+                self.rates.append(value)
+            super().__setattr__(name, value)
+
+        def _answer(self, cmd, payload):
+            if cmd == CMD_GET_INFO and self.lose_info:
+                self.lose_info -= 1
+                return
+            if time.monotonic() >= self.quiet_until:
+                super()._answer(cmd, payload)
+
+        def read(self, size=1):
+            data = super().read(size)
+            if not data:
+                time.sleep(0.002)
+            return data
+
+        def moved(self):
+            return sum((p[-3] ^ 0x80) - 0x80 for cmd, p in self.requests if cmd == CMD_MS_REL)
+
+    def setUp(self):
+        self.port = self.Port()
+        self.backend = Ch9329("COM9", baud=115200, opener=lambda baud: self.port)
+        self.addCleanup(self.backend.close)
+
+    def test_a_lost_status_answer_does_not_hold_the_mouse(self):
+        self.port.lose_info = 1
+        self.backend._next_ping = 0.0
+        wait_until(lambda: not self.port.lose_info, what="GET_INFO sent")
+        began = time.monotonic()
+        self.backend.send_mouse_rel(0, 7, 0)
+        wait_until(lambda: self.port.moved() == 7, what="the move reaches the chip")
+        self.assertLess(time.monotonic() - began, 0.3)          # used to wait 0.5 s for the answer
+        self.assertTrue(self.backend.info()["ready"])
+
+    def test_a_short_silence_neither_refuses_input_nor_changes_the_rate(self):
+        self.backend._next_ping = 0.0
+        self.port.quiet_until = time.monotonic() + 0.9
+        end = time.monotonic() + 1.4
+        while time.monotonic() < end:
+            self.backend.send_mouse_rel(0, 1, 0)                # raises when refused
+            time.sleep(0.01)
+        wait_until(lambda: self.backend.info()["queued"] == 0, what="queue empty")
+        self.assertTrue(self.backend.info()["ready"])
+        self.assertEqual(self.port.rates, [])
+
+    def test_waiting_moves_are_added_up_not_dropped(self):
+        with mock.patch.object(self.backend, "_transact", side_effect=lambda *a, **k: time.sleep(0.3) or b""):
+            self.backend.send_mouse_rel(0, 1, 0)
+            time.sleep(0.05)                                    # the worker is busy with that one
+            for _ in range(200):
+                self.backend.send_mouse_rel(0, 1, 1)
+            self.backend.send_mouse_rel(0, -5, 0)               # the other way: must stay a move of its own
+            self.backend.send_mouse_rel(1, 0, 0)                # a press keeps its place
+            self.backend.send_mouse_rel(1, 3, 0)
+            with self.backend._lock:
+                waiting = [bytes(item[0])[-5:-2] for item in self.backend._work]
+        self.assertEqual([tuple((v ^ 0x80) - 0x80 for v in w) for w in waiting],
+                         [(0, 127, 127), (0, 73, 73), (0, -5, 0), (1, 0, 0), (1, 3, 0)])
+
+
 if __name__ == "__main__":
     unittest.main()
