@@ -268,8 +268,9 @@ def reread(image, lines, again):
 
 
 def shapes(image, top, left):
-    """Outlined boxes in an accent colour (the focus frame of a graphical setup)
-    and pill switches, with whether each switch is on."""
+    """Outlined boxes in an accent colour (the focus frame of a graphical setup),
+    pill switches with whether each is on, thin accent bars (they mark the open
+    page in a left menu) and scroll bar thumbs at the right edge."""
     import cv2
     import numpy as np
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -293,20 +294,45 @@ def shapes(image, top, left):
     frames = [f for f in frames if not any(
         o is not f and o["x"] <= f["x"] and o["y"] <= f["y"] and o["x"] + o["w"] >= f["x"] + f["w"]
         and o["y"] + o["h"] >= f["y"] + f["h"] and o["w"] - f["w"] < 16 for o in frames)]
-    grey = ((sat < 50) & (val > 120) & (val < 225)).astype(np.uint8)
+    bars, thumbs = [], []
+    grey = ((sat < 50) & (val > 80) & (val < 225)).astype(np.uint8)
+    white = (sat < 60) & (val > 225)
     for mask, on in ((accent, True), (grey, False)):
-        # RETR_LIST: a switch sits inside the focus frame, which has the same colour.
-        contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        for c in contours:
+        # RETR_CCOMP also gives what sits inside a focus frame of the same colour.
+        # Holes are left out: the hole a switch cuts in a grey card looks like one.
+        contours, tree = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        for k, c in enumerate(contours):
+            if tree[0][k][3] >= 0:
+                continue
             x, y, w, h = cv2.boundingRect(c)
+            if on and 2 <= w <= 10 and 14 <= h <= 70 and h >= 3 * w and mask[y:y + h, x:x + w].mean() > 0.6:
+                bars.append({"x": x + left, "y": y + top, "w": w, "h": h})
+            if not on and 8 <= w <= 30 and h >= 60 and h >= 4 * w and x > image.shape[1] * 0.9:
+                thumbs.append({"x": x + left, "y": y + top, "w": w, "h": h})
             if any(abs(x - o["x"] + left) < 6 and abs(y - o["y"] + top) < 6 for o in switches):
                 continue
             if not (12 <= h <= 60 and 1.5 <= w / h <= 3.0):
                 continue
             fill = cv2.contourArea(c) / float(w * h)
-            if 0.65 <= fill <= 0.92:
+            if not 0.35 <= fill <= 0.92:
+                continue
+            found = fill >= 0.65 and (on or val[y:y + h, x:x + w][mask[y:y + h, x:x + w] > 0].mean() > 120)
+            if not found and w >= 24:
+                # A white knob on the side that fits the colour. It may reach the
+                # edge, so that the pill is open on that side (a low fill).
+                knob = np.nonzero(white[y + 2:y + h - 2, x:x + w])[1]
+                found = 0.12 <= len(knob) / float(w * h) <= 0.5 and (np.median(knob) > w / 2) == on
+            if found:
                 switches.append({"x": x + left, "y": y + top, "w": w, "h": h, "on": on})
-    return frames, switches
+    marks = [cv2.boundingRect(c) for c in cv2.findContours(grey, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]]
+    for t in thumbs:                        # the arrow at the lower end of the scroll bar
+        cx = t["x"] - left + t["w"] / 2
+        below = [(y, x, w, h) for x, y, w, h in marks if 8 <= w <= 24 and 4 <= h <= 16
+                 and abs(x + w / 2 - cx) < 5 and y + top > t["y"] + t["h"]]
+        if below:
+            y, x, w, h = min(below)
+            t["down"] = [x + left + w // 2, y + top + h // 2]
+    return {"frames": frames, "switches": switches, "bars": bars, "thumbs": thumbs}
 
 
 def layout(engine, jpeg, region):
@@ -332,7 +358,7 @@ def layout(engine, jpeg, region):
     for line, probe in doubtful:
         if probe.get("reread"):
             line.update(text=probe["text"], score=probe["score"], reread=True)
-    out["frames"], out["switches"] = shapes(image, top, left)
+    out.update(shapes(image, top, left))
     return out
 
 

@@ -241,5 +241,89 @@ class StableReadTests(unittest.TestCase):
         self.assertFalse(out["stable"])
 
 
+def mouse_setup(mark=2, title="Storage", shapes=True):
+    """A setup driven by the mouse: switches in cards, a left menu with a bar at
+    the open page, a banner with the page title, values under or beside names."""
+    def line(text, x, y, h=24, fg=(110, 110, 110), bg=(255, 255, 255), w=None):
+        return {"text": text, "x": x, "y": y, "w": w or 9 * len(text), "h": h, "score": 0.99, "fg": list(fg), "bg": list(bg)}
+    card, dark = (215, 215, 215), (60, 60, 60)
+    names = ["Overview", "Boot Configuration", "Storage", "Display", "Power", "Security"]
+    lines = [line("BIOS Setup", 100, 10, 33), line("Advanced", 11, 111, bg=card), line("Setup", 11, 135, bg=card),
+             line("ON", 52, 166, bg=card, w=31), line("Help Text", 127, 112, bg=card), line("OFF", 167, 164, bg=card, w=33),
+             line(title, 412, 68, 40, (255, 255, 255), (0, 139, 245)), line("SEARCH", 1693, 95), line("About", 9, 974),
+             line("Drive Mode", 400, 140, fg=dark), line("RAID On", 400, 164, fg=(135, 135, 135)),
+             line("SATA-0", 400, 300, fg=dark), line("ON", 450, 330, w=31),
+             line("SATA-1", 400, 390, fg=dark), line("OFF", 450, 420, w=33),
+             line("EXIT", 1800, 1010), line("0", 895, 1008, w=12), line("changes were made", 940, 1005)]
+    lines += [line(n, 9, 237 + 31 * k) for k, n in enumerate(names)]
+    def sw(x, y, on):
+        return {"x": x, "y": y, "w": 32, "h": 19, "on": on}
+    out = {"width": 1920, "height": 1080, "lines": lines, "frames": [], "switches": [], "bars": [], "thumbs": []}
+    if shapes:
+        out["switches"] = [sw(16, 169, True), sw(132, 167, False), sw(408, 332, True), sw(408, 422, False)]
+        out["bars"] = [{"x": 0, "y": 235 + 31 * mark, "w": 4, "h": 29}]
+        out["thumbs"] = [{"x": 1859, "y": 152, "w": 19, "h": 358, "down": [1867, 960]}]
+    return out
+
+
+class MouseSetupTests(unittest.TestCase):
+    def test_menu_switches_and_options(self):
+        o = screen.parse(mouse_setup())
+        self.assertEqual((o["kind"], o["style"], o["pointer"], o["page"], o["changes"]),
+                         ("bios", "graphical", True, "Storage", 0))
+        self.assertEqual([m["name"] for m in o["menu"]],
+                         ["Overview", "Boot Configuration", "Storage", "Display", "Power", "Security"])
+        self.assertEqual([m["name"] for m in o["menu"] if m["selected"]], ["Storage"])
+        self.assertEqual([(s["label"], s["value"]) for s in o["side"]], [("Advanced Setup", "ON"), ("Help Text", "OFF")])
+        self.assertEqual(opts(o), {"Drive Mode": "RAID On", "SATA-0": "ON", "SATA-1": "OFF"})
+        self.assertTrue(o["more"])
+        right = max(9 + 9 * len(m["name"]) for m in o["menu"])
+        self.assertTrue(all(right < m["at"][0] < 400 for m in o["menu"]))      # beside the text, inside the row
+
+    def test_the_title_names_the_page_not_the_highlight(self):
+        o = screen.parse(mouse_setup(mark=4))
+        self.assertEqual(o["page"], "Storage")
+
+    def test_still_a_mouse_setup_without_bar_and_switches(self):
+        o = screen.parse(mouse_setup(shapes=False))      # greyed out behind a dialog
+        self.assertTrue(o["pointer"])
+        self.assertEqual([m["name"] for m in o["menu"] if m["selected"]], ["Storage"])
+
+
+try:
+    import cv2
+    import numpy as np
+except ImportError:
+    cv2 = None
+
+
+@unittest.skipIf(cv2 is None, "needs the OCR packages")
+class ShapeTests(unittest.TestCase):
+    def draw(self):
+        im = np.full((1080, 1920, 3), 255, np.uint8)
+        im[105:198, 12:353] = 215                                   # a grey card
+        def pill(x, y, colour, on):
+            cv2.rectangle(im, (x + 9, y), (x + 31, y + 18), colour, -1)
+            for cx in (x + 9, x + 31):
+                cv2.circle(im, (cx, y + 9), 9, colour, -1)
+            cv2.circle(im, (x + 33 if on else x + 7, y + 9), 8, (255, 255, 255), -1)
+        pill(16, 168, (176, 116, 0), True)
+        pill(408, 400, (176, 116, 0), True)
+        pill(408, 500, (110, 110, 110), False)
+        im[234:263, 0:4] = (160, 20, 120)                           # the bar in the menu
+        im[152:600, 1859:1878] = 184                                # scroll bar and its arrow
+        cv2.fillPoly(im, [np.array([[1861, 956], [1873, 956], [1867, 963]])], (184, 184, 184))
+        im[1005:1033, 871:930] = (0, 200, 255)                      # a yellow counter is no switch
+        return im
+
+    def test_shapes(self):
+        from kvm_scope.core import ocr_worker
+        out = ocr_worker.shapes(self.draw(), 0, 0)
+        self.assertEqual(sorted((s["y"] // 100, s["on"]) for s in out["switches"]), [(1, True), (4, True), (5, False)])
+        self.assertEqual([(b["x"], b["y"], b["h"]) for b in out["bars"]], [(0, 234, 29)])
+        self.assertEqual(len(out["thumbs"]), 1)
+        self.assertAlmostEqual(out["thumbs"][0]["down"][0], 1867, delta=2)
+
+
 if __name__ == "__main__":
     unittest.main()

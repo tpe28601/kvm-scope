@@ -255,5 +255,100 @@ class PageAndMapTests(unittest.TestCase):
         self.assertFalse(bios_nav.same("", "x"))
 
 
+class MouseSetup:
+    """A graphical setup driven by the mouse: the first click on a menu entry only
+    highlights it, a click without moving does nothing, long pages scroll with the
+    arrow of the scroll bar, and any key flips the switch above the menu."""
+
+    PAGES = [("Overview", ["BIOS Version", "Memory"]), ("Boot Configuration", [f"Boot item {k}" for k in range(30)]),
+             ("Storage", ["SATA-0"]), ("Performance", ["Turbo"])]
+    ROWS = 10
+
+    def __init__(self, stuck=(), counts_up=False):
+        self.page, self.hover, self.top, self.last = 0, None, 0, None
+        self.stuck, self.counts_up = stuck, counts_up
+        self.changes, self.keys, self.clicks = 0, [], []
+
+    def press(self, keys, repeat=1):
+        self.keys.append(keys)
+        self.changes += 1
+
+    def click(self, x, y, action="click"):
+        self.clicks.append((x, y, action))
+        moved, self.last = self.last != (x, y), (x, y)
+        if action == "move":
+            return
+        if x == 1867:
+            self.top = min(self.top + 1, max(0, len(self.PAGES[self.page][1]) - self.ROWS))
+            return
+        k = (y - 250) // 30
+        if not moved:
+            return
+        if self.hover != k:
+            self.hover = k
+        elif k not in self.stuck:
+            self.page, self.top = k, 0
+            self.changes += self.counts_up
+
+    def read(self):
+        name, rows = self.PAGES[self.page]
+        seen, more = rows[self.top:self.top + self.ROWS], self.top + self.ROWS < len(rows)
+        thumb = 800 * self.ROWS // max(self.ROWS, len(rows))
+        return {"kind": "bios", "pointer": True, "page": name, "focus": name, "changes": self.changes, "tabs": [],
+                "menu": [{"name": n, "selected": k == (self.hover or 0), "at": [230, 250 + 30 * k]}
+                         for k, (n, _r) in enumerate(self.PAGES)],
+                "options": [{"label": r, "value": "1.4.2" if r == "BIOS Version" else None, "at": [420, 300],
+                             "kind": "text" if r == "BIOS Version" else "section", "focused": False} for r in seen],
+                "more": more, "scroll": {"down": None if self.last and self.last[0] == 1867 else [1867, 960],
+                                         "top": 152 + self.top * thumb // self.ROWS, "height": thumb}}
+
+
+class MouseTests(unittest.TestCase):
+    def nav(self, fake, **kw):
+        return BiosNav(fake.read, fake.press, click=fake.click, **kw)
+
+    def test_goto_clicks_until_the_title_changes_and_sends_no_key(self):
+        fake = MouseSetup()
+        self.assertEqual(self.nav(fake).goto("storage")["page"], "Storage")
+        self.assertEqual(len(fake.clicks), 2)
+        self.assertEqual(fake.keys, [])
+
+    def test_a_page_that_does_not_open_stops(self):
+        fake = MouseSetup(stuck=(2,))
+        with self.assertRaises(ToolError) as ctx:
+            self.nav(fake).goto("Storage")
+        self.assertEqual(ctx.exception.code, "PAGE_DID_NOT_OPEN")
+        self.assertEqual(fake.keys, [])
+
+    def test_a_setting_that_changes_on_the_way_stops_it(self):
+        with self.assertRaises(ToolError) as ctx:
+            self.nav(MouseSetup(counts_up=True)).goto("Storage")
+        self.assertEqual(ctx.exception.code, "SETTING_CHANGED")
+
+    def test_long_page_is_scrolled_with_the_arrow(self):
+        fake = MouseSetup()
+        n = self.nav(fake)
+        n.goto("Boot Configuration")
+        out = n.read_page()
+        self.assertEqual((len(out["options"]), out["complete"]), (30, True))
+        self.assertEqual(fake.keys, [])
+
+    def test_map_keeps_the_other_pages_when_one_does_not_open(self):
+        fake = MouseSetup(stuck=(2,))
+        m = self.nav(fake, max_steps=500).build_map()
+        self.assertEqual([p["name"] for p in m["pages"]], ["Overview", "Boot Configuration", "Performance"])
+        self.assertEqual(m["failed"], ["Storage"])
+        self.assertEqual(bios_nav.map_version(m["pages"]), "1.4.2")
+        self.assertEqual((fake.keys, fake.changes, fake.page), ([], 0, 0))
+
+    def test_set_never_presses_a_key(self):
+        fake = MouseSetup()
+        with self.assertRaises(ToolError) as ctx:
+            self.nav(fake).set("BIOS Version", "2")
+        self.assertEqual(ctx.exception.code, "USE_MOUSE")
+        self.assertIn("[420, 300]", ctx.exception.message)
+        self.assertEqual((fake.keys, fake.clicks), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

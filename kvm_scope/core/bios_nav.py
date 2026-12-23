@@ -10,8 +10,14 @@ main keyboard). Never Esc or F10: Esc may leave Setup or restart the SUT,
 F10 saves. So sub-pages that need Esc to come back from are not walked by
 build_map(); it maps the pages of the tab bar or the left menu.
 
+A graphical setup whose left menu is marked by a coloured bar (screen.py calls
+it ``pointer``) is driven with the mouse only. Its arrow keys also reach the
+switches above the menu, and Enter or Space there changes a setting, so no key
+is ever sent: pages are opened by clicking the menu, long pages scrolled with
+the arrow of the scroll bar, and set() leaves the change to the caller.
+
 ``read()`` returns a screen.parse() result, ``press(keys, repeat)`` sends one
-key ``repeat`` times. Both come from the service, which keeps this module free
+key ``repeat`` times. Both come from the service, like ``click(x, y, action)``, which keeps this module free
 of hardware and easy to test against a fake setup.
 """
 
@@ -24,6 +30,8 @@ from .errors import ToolError
 
 MAX_STEPS = 60            # key presses per action, a safety stop
 MAX_VALUE_TRIES = 16      # +/- presses while looking for a value
+CLICK_TRIES = 4           # the first click on a menu entry often only highlights it
+MAX_SCROLL = 60           # clicks on the scroll arrow per page
 PLUS = ("NumpadAdd", "Shift+Equal")
 MINUS = ("NumpadSubtract", "Minus")
 TWO_STATE = {"on", "off", "enabled", "disabled", "enable", "disable", "true", "false", "yes", "no"}
@@ -69,7 +77,8 @@ class Stop(ToolError):
 
 
 class BiosNav:
-    def __init__(self, read, press, cancelled=lambda: False, max_steps=MAX_STEPS):
+    def __init__(self, read, press, cancelled=lambda: False, max_steps=MAX_STEPS, click=None):
+        self._click = click
         self._read, self._press, self._cancelled = read, press, cancelled
         self.steps = 0
         self.max_steps = max_steps
@@ -95,6 +104,36 @@ class BiosNav:
         self.steps += repeat
         self.log.append(f"{keys}×{repeat}" if repeat > 1 else keys)
 
+    def click(self, x, y, action="click"):
+        if self._click is None:
+            raise ToolError("MOUSE_NEEDED", "這個畫面要用滑鼠操作，但沒有滑鼠可用。", 409)
+        if self.steps + 1 > self.max_steps:
+            raise ToolError("TOO_MANY_STEPS", f"已經操作了 {self.steps} 次，先停下來，請看截圖確認。", 409)
+        if self._cancelled():
+            raise ToolError("CANCELLED", "已取消。", 409)
+        self._click(x, y, action)
+        self.steps += 1
+        self.log.append(f"{'移到' if action == 'move' else '點'}({x},{y})")
+
+    @staticmethod
+    def unchanged(before, s):
+        """Opening or scrolling a page must not change a setting."""
+        a, b = before.get("changes"), s.get("changes")
+        if a is not None and b is not None and b > a:
+            raise Stop("SETTING_CHANGED", f"只是換頁或捲動，變更計數卻從 {a} 變成 {b}，先停下來。"
+                       "不要存檔，請操作者確認改到哪一項。", s)
+        return s
+
+    def no_keys(self, s, label):
+        """Stop before a key press on a setup where keys can reach a switch."""
+        if not s.get("pointer"):
+            return
+        names = [o["label"] for o in s.get("options", [])]
+        k = best(label, names) if label else None
+        where = f"「{names[k]}」目前是 {s['options'][k].get('value') or '（看截圖）'}，位置 {s['options'][k].get('at')}。" if k is not None else ""
+        raise Stop("USE_MOUSE", "這種圖形介面按方向鍵可能跑到上方的開關、誤改設定，所以不送按鍵。" + where
+                   + "要改值請先 capture_frame 確認，再用 click_at 點，點完用 read_screen 檢查值和變更計數。", s)
+
     # ------------------------------------------------------------------ focus
     @staticmethod
     def focus_index(s):
@@ -104,6 +143,7 @@ class BiosNav:
     def focus_to(self, label, s=None):
         """Move the focus to option ``label`` on this page; returns the screen."""
         s = s or self.read()
+        self.no_keys(s, label)
         for _round in range(4):
             names = [o["label"] for o in focusable(s)]
             want = best(label, names)
@@ -143,6 +183,7 @@ class BiosNav:
         """Nothing on the page has the focus: with a left menu it is on the menu,
         so Right (then Enter) moves it onto the page; otherwise Down picks the
         first item. The page must stay the same."""
+        self.no_keys(s, None)
         page = s.get("page")
         for key in (["Right", "Enter"] if s.get("menu") else ["Down"]):
             self.press(key)
@@ -161,7 +202,9 @@ class BiosNav:
         if s.get("page") and same(s["page"], page):
             return s
         top = path[0] if path else page
-        if s.get("tabs"):
+        if s.get("pointer"):
+            s = self._open(s, top)
+        elif s.get("tabs"):
             s = self._walk(s, "tabs", top, "Right", "Left")
         elif s.get("menu"):
             s = self._walk(s, "menu", top, "Down", "Up")
@@ -176,6 +219,74 @@ class BiosNav:
         if not (s.get("page") and same(s["page"], page)):
             raise Stop("PAGE_NOT_REACHED", f"沒有到「{page}」。", s)
         return s
+
+    def _open(self, s, name):
+        """Click an entry of the left menu until its page is open. Only the page
+        title counts: a highlighted entry need not be the open one."""
+        start = s
+        for k in range(CLICK_TRIES):
+            names = [m["name"] for m in s.get("menu", [])]
+            want = best(name, names)
+            if want is None:
+                raise Stop("PAGE_NOT_FOUND", f"左側選單裡沒有「{name}」：" + "、".join(names), s)
+            x, y = s["menu"][want]["at"]
+            # A click where the pointer already is often does nothing: come from
+            # a little further left every other time.
+            self.click(x - 40 * (k % 2), y)
+            s = self.unchanged(start, self.read())
+            if s.get("page") and same(s["page"], names[want]):
+                return s
+        raise Stop("PAGE_DID_NOT_OPEN", f"點了 {CLICK_TRIES} 次「{name}」，頁面標題還是"
+                   f"「{s.get('page') or '讀不到'}」。可能有對話框或搜尋頁蓋住，請看截圖。", s)
+
+    def _scroll(self, s, down):
+        """One screenful down with the scroll bar's arrow; None when it did not move."""
+        bar = s.get("scroll")
+        if not s.get("more") or not bar or not down:
+            return None
+        x, y = down
+        for _try in range(2):
+            self.click(x, y)
+            after = self.unchanged(s, self.read())
+            now = after.get("scroll")
+            if not now:
+                return None
+            step = now["top"] - bar["top"]
+            if step > 0:
+                break
+            self.click(x - 60, y + 30, "move")      # below the page, on nothing
+        else:
+            return None
+        # The thumb is as long as one screen: click the rest of most of a screen.
+        left = min(int(bar["height"] * 0.8 / step) - 1, 15)
+        if left > 0 and after.get("more"):
+            for _ in range(left):
+                self.click(x, y)
+            after = self.unchanged(s, self.read())
+        return after
+
+    def _read_by_mouse(self, s):
+        start, seen, order = s, {}, []
+        clicks = self.steps
+        down = (s.get("scroll") or {}).get("down")     # later the pointer lies on it
+        while True:
+            for o in s.get("options", []):
+                key = squash(o["label"])
+                if key not in seen:
+                    order.append(key)
+                if key not in seen or (seen[key]["value"] is None and o["value"] is not None):
+                    seen[key] = {k: o[k] for k in ("label", "value", "kind")}
+            if not s.get("more") or self.steps - clicks > MAX_SCROLL:
+                break
+            nxt = self._scroll(s, down)
+            if nxt is None:
+                break
+            s = nxt
+        out = {"page": start.get("page"), "options": [seen[k] for k in order],
+               "focus": start.get("focus"), "changes": s.get("changes"), "complete": not s.get("more")}
+        if s.get("more"):
+            out["note"] = "捲軸顯示下面還有內容，沒有全部讀到。"
+        return out
 
     def _walk(self, s, kind, name, fwd, back):
         names = [t["name"] for t in s[kind]]
@@ -210,6 +321,8 @@ class BiosNav:
         """Every option of the current page, scrolling down if the page is long,
         then the focus goes back where it was. Values are not touched."""
         s = self.read()
+        if s.get("pointer"):
+            return self._read_by_mouse(s)
         seen, order = {}, []
         def take(screen):
             new = 0
@@ -293,24 +406,30 @@ class BiosNav:
     # ------------------------------------------------------------------ map
     def build_map(self, on_page=None):
         """Visit every page of the tab bar or left menu and read it whole.
-        Only arrow keys and Enter; no value is changed."""
+        Only arrow keys and Enter, or clicks on the left menu; no value is changed."""
         s = self.read()
         kind = "tabs" if s.get("tabs") else "menu" if s.get("menu") else None
         if kind is None:
             raise Stop("NO_PAGE_LIST", "這個畫面沒有分頁列，也沒有左側選單，沒辦法建地圖。", s)
         start = next((t["name"] for t in s[kind] if t["selected"]), None)
-        pages = []
+        pages, failed = [], []
         for name in [t["name"] for t in s[kind]]:
-            self.goto(name)
+            try:
+                self.goto(name)
+            except Stop as exc:
+                if not s.get("pointer") or exc.code != "PAGE_DID_NOT_OPEN" or len(failed) >= 2:
+                    raise
+                failed.append(name)         # one page that will not open must not lose the others
+                continue
             page = self.read_page()
             page["via"] = kind
             page["name"] = name
             pages.append(page)
             if on_page:
                 on_page(page)
-        if start:
+        if start and start not in failed:
             self.goto(start)
-        return {"kind": kind, "title": s.get("title"), "pages": pages}
+        return {"kind": kind, "title": s.get("title"), "pages": pages, "failed": failed}
 
 
 def find_page(map_pages, option):

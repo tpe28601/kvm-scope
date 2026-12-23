@@ -101,20 +101,20 @@ class PartialReader:
             # frame at a time must still add up to a difference.
             return dict(base["read"], ocr_mode="same", regions=[], ms=0)
         lines = [dict(n) for n in base["read"]["lines"] if not any(_hit(n, r) for r in plan)]
-        frames = [f for f in base["read"].get("frames") or [] if not any(_hit(f, r) for r in plan)]
-        switches = [s for s in base["read"].get("switches") or [] if not any(_hit(s, r) for r in plan)]
+        shapes = {k: [s for s in base["read"].get(k) or [] if not any(_hit(s, r) for r in plan)]
+                  for k in ("frames", "switches", "bars", "thumbs")}
         ms = 0
         for r in plan:
             part = self._read(jpeg, r)
             ms += part.get("ms", 0)
             lines += part["lines"]
-            frames += part.get("frames") or []
-            switches += part.get("switches") or []
+            for k, kept in shapes.items():
+                kept += part.get(k) or []
         for n in lines:
             n.pop("highlight", None)
         lines.sort(key=lambda n: (n["y"], n["x"]))
         ocr.mark_highlights(lines)
-        out = dict(base["read"], lines=lines, frames=frames, switches=switches,
+        out = dict(base["read"], lines=lines, **shapes,
                    text=ocr.as_text(lines), ms=ms)
         self._base = {"grey": grey, "read": out, "partial": base["partial"] + 1}
         return dict(out, ocr_mode="partial", regions=plan)

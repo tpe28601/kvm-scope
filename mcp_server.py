@@ -191,7 +191,8 @@ TOOLS = {
         {"sut_id": ID}, ["sut_id"]),
     "bios_goto": tool(
         "BIOS Setup: go to a page of the tab bar or the left menu by name (OCR slips are "
-        "tolerated). Presses arrow keys (and Enter where the menu needs it) and checks after "
+        "tolerated). Presses arrow keys (and Enter where the menu needs it), or clicks the menu in "
+        "a graphical setup driven by the mouse (read_screen says pointer: true), and checks after "
         "each step that the page really changed; stops with what it saw when it did not.",
         {"sut_id": ID, "page": {"type": "string", "minLength": 1, "maxLength": 120}},
         ["sut_id", "page"]),
@@ -202,13 +203,14 @@ TOOLS = {
         "those offered (it then lists the ones it saw). Returns before/after and the change "
         "counter before/after. Give page when the option is not on the current page; without "
         "it the BIOS map (bios_map_build) is used to find the page. Never saves: saving and "
-        "leaving Setup stay with the operator.",
+        "leaving Setup stay with the operator. In a setup with pointer: true it sends no key and "
+        "answers USE_MOUSE with where to click.",
         {"sut_id": ID, "option": {"type": "string", "minLength": 1, "maxLength": 120},
          "value": {"type": "string", "minLength": 1, "maxLength": 120},
          "page": {"type": "string", "minLength": 1, "maxLength": 120}},
         ["sut_id", "option", "value"]),
     "bios_map_build": tool(
-        "BIOS Setup: visit every page of the tab bar or left menu with arrow keys only, read "
+        "BIOS Setup: visit every page of the tab bar or left menu with arrow keys or clicks on the menu, read "
         "each whole, and save the map in memory for this platform and BIOS version (rebuild "
         "after a BIOS update). Changes no value and opens no sub-page. Takes minutes: returns a "
         "task; poll get_task.",

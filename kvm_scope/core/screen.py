@@ -16,6 +16,12 @@ out, without any image library:
     buttons   short labels in the footer (APPLY CHANGES, EXIT)
     keys      the key legend (F10: Save & Exit, ...)
     help      the help text beside the options
+    pointer   True for a graphical setup driven by the mouse: a left menu whose
+              open page is marked by a coloured bar, with switches above it.
+              Arrow keys reach those switches there, so bios_nav clicks instead.
+    side      [{label, value, at}] the switches above such a menu
+    more      a scroll bar shows that the page goes on below
+    scroll    {down: [x, y], top, height} the arrow to click and the thumb, or None
 
 Everything here is a reading of pixels, not a fact from the firmware: OCR
 mixes up look-alikes and layouts differ between vendors. ``confidence`` says
@@ -48,11 +54,6 @@ def _inside(n, box, slack=4):
     cx, cy = _mid(n)
     return (box["x"] - slack <= cx <= box["x"] + box["w"] + slack
             and box["y"] - slack <= cy <= box["y"] + box["h"] + slack)
-
-
-def _overlap(a, b):
-    return not (a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"]
-                or a["y"] + a["h"] <= b["y"] or b["y"] + b["h"] <= a["y"])
 
 
 def _dist(a, b):
@@ -103,6 +104,119 @@ def _value(text):
     return v
 
 
+def _covered(s, lines):
+    """Is this "switch" a letter? Then a text line lies over most of it."""
+    for n in lines:
+        w = min(s["x"] + s["w"], n["x"] + n["w"]) - max(s["x"], n["x"])
+        h = min(s["y"] + s["h"], n["y"] + n["h"]) - max(s["y"], n["y"])
+        if w > 0 and h > 0 and w * h > s["w"] * s["h"] * 0.25:
+            return True
+    return False
+
+
+def _side_menu(body, bars, switches, width):
+    """The left menu of a setup that is driven by the mouse, or None. The menu is
+    the longest evenly spaced run of the left column: the switches above it and
+    a lone "About" below it are not pages."""
+    column = [n for n in body if n["x"] < width * 0.25 and n["x"] + n["w"] < width * 0.3]
+    if not column:
+        return None
+    x0 = min(n["x"] for n in column)
+    column = sorted((n for n in column if n["x"] - x0 < width * 0.02), key=lambda n: n["y"])
+    gaps = [b["y"] + b["h"] / 2 - a["y"] - a["h"] / 2 for a, b in zip(column, column[1:])]
+    if len(gaps) < 3:
+        return None
+    pitch, runs = sorted(gaps)[len(gaps) // 2], [[column[0]]]
+    for n, gap in zip(column[1:], gaps):
+        if gap > pitch * 2.2:
+            runs.append([])
+        runs[-1].append(n)
+    menu = max(runs, key=len)
+    if len(menu) < 4:
+        return None
+    top, bottom = menu[0]["y"], menu[-1]["y"] + menu[-1]["h"]
+    right = max(n["x"] + n["w"] for n in menu)
+    content = min([n["x"] for n in body if n["x"] > right and top <= _mid(n)[1] <= bottom] or [width * 0.25])
+    side = [n for n in body if n not in menu and n["x"] + n["w"] < content]
+    marks = [k for k, n in enumerate(menu) if any(
+        b["x"] + b["w"] <= n["x"] + 2 and n["x"] - b["x"] < width * 0.02
+        and b["y"] <= _mid(n)[1] <= b["y"] + b["h"] for b in bars)]
+    above = [s for s in switches if s["x"] + s["w"] < content and s["y"] < top]
+    if not (marks or above or any(n["text"].strip().lower() in ("on", "off") for n in side)):
+        return None
+    # The whole row is the button. Beside the text the pointer hides no letters.
+    at = round(min(right + (content - right) * 0.3, content - 20))
+    toggles = []
+    for s in above:
+        card = sorted((n for n in side if abs(n["x"] - s["x"]) < 15 and 0 < s["y"] - n["y"] < s["h"] * 5),
+                      key=lambda n: n["y"])
+        toggles.append({"label": " ".join(n["text"].strip() for n in card) or None,
+                        "value": "ON" if s["on"] else "OFF",
+                        "at": [round(_mid(s)[0]), round(_mid(s)[1])]})
+    return {"menu": menu, "marks": marks, "side": side, "toggles": toggles, "click_x": at}
+
+
+def _squash(text):
+    return re.sub(r"\W+", "", text or "").lower()
+
+
+def _pointer_page(found, body, switches, height, out):
+    """Fill in page, menu and options of a setup driven by the mouse."""
+    menu = found["menu"]
+    content = [n for n in body if n not in menu and n not in found["side"]]
+    # The banner over the content names the open page. Only it: the mark in the
+    # menu can sit on an entry that is not open yet.
+    heights = sorted(n["h"] for n in content)
+    usual = heights[len(heights) // 2] if heights else 0
+    banner = max((n for n in content if _mid(n)[1] < height * 0.15 and n["h"] >= usual * 1.2),
+                 key=lambda n: n["h"], default=None)
+    if banner:
+        out["page"] = banner["text"].strip()
+        edge = banner["y"] + banner["h"] * 1.25
+        out["buttons"] += [n["text"].strip() for n in content if n is not banner and _mid(n)[1] < edge]
+        content = [n for n in content if _mid(n)[1] >= edge]
+    marks = found["marks"]
+    named = [k for k, n in enumerate(menu) if out["page"] and _squash(n["text"]) == _squash(out["page"])]
+    if len(marks) != 1 and named:
+        marks = named
+    out["menu"] = [{"name": n["text"].strip(), "selected": k in marks[:1],
+                    "at": [found["click_x"], round(_mid(n)[1])]} for k, n in enumerate(menu)]
+    out["side"], out["pointer"] = found["toggles"], True
+
+    order = [n for r in _rows(content) for n in r["parts"]]
+    prose = [n for n in order if len(n["text"].split()) > 8 or n["text"].strip().endswith((".", ":"))]
+    names = [n for n in order if n not in prose]
+    values, taken = {}, []
+    for s in sorted((s for s in switches if height * HEADER < s["y"] < height * FOOTER), key=lambda s: s["y"]):
+        word = next((n for n in names if n["text"].strip().lower() in SWITCH_WORDS
+                     and 0 <= n["x"] - s["x"] < s["w"] * 3 and abs(_mid(n)[1] - _mid(s)[1]) < s["h"]), None)
+        above = [n for n in names if n is not word and id(n) not in values and abs(n["x"] - s["x"]) < 15
+                 and 0 < s["y"] - n["y"] and not n["text"].strip().startswith("-")]
+        if word is not None:
+            taken.append(word)
+        if above:
+            values[id(max(above, key=lambda n: n["y"]))] = ("switch", "ON" if s["on"] else "OFF", s)
+    for n in names:                         # a grey value right under its dark name
+        if id(n) in values or n in taken:
+            continue
+        under = [o for o in names if o is not n and o not in taken and abs(o["x"] - n["x"]) < 12
+                 and -n["h"] * 0.3 <= o["y"] - n["y"] - n["h"] < n["h"] * 0.5
+                 and _bright(o.get("fg")) > _bright(n.get("fg")) + 160]
+        if under:
+            taken.append(under[0])
+            values[id(n)] = ("text", under[0]["text"].strip(), n)
+    options = []
+    for n in names:
+        if n in taken or not _squash(n["text"]):
+            continue
+        kind, value, at = values.get(id(n), ("section", None, n))
+        options.append({"label": n["text"].strip(), "value": value, "kind": kind, "focused": False,
+                        "at": [round(_mid(at)[0]), round(_mid(at)[1])]})
+    out["options"] = options
+    out["help"] = [" ".join(n["text"].strip() for n in prose)] if prose else []
+    return options
+
+
 def classify(text, has_options):
     low = text.lower()
     if SHELL.search(text):
@@ -122,11 +236,20 @@ def parse(read):
     lines = [dict(n) for n in read.get("lines", []) if n.get("text", "").strip()]
     frames = list(read.get("frames") or [])
     # A "switch" drawn over text is a letter, not a switch.
-    switches = [s for s in read.get("switches") or [] if not any(_overlap(s, n) for n in lines)]
+    switches = [s for s in read.get("switches") or [] if not _covered(s, lines)]
+    bars = list(read.get("bars") or [])
     text = "\n".join(" ".join(p["text"] for p in r["parts"]) for r in _rows(lines))
-    out = {"kind": "unknown", "style": "graphical" if frames or switches else "text",
+    out = {"kind": "unknown", "style": "graphical" if frames or switches or bars else "text",
            "title": None, "changes": None, "tabs": [], "menu": [], "page": None, "options": [],
-           "focus": None, "buttons": [], "keys": [], "help": [], "text": text}
+           "focus": None, "buttons": [], "keys": [], "help": [],
+           "pointer": False, "side": [], "text": text,
+           "more": False, "scroll": None}
+    thumb = max(read.get("thumbs") or [], key=lambda t: t["h"], default=None)
+    if thumb:
+        down = thumb.get("down")
+        end = down[1] if down else height * 0.88
+        out["more"] = end - thumb["y"] - thumb["h"] > 16
+        out["scroll"] = {"down": down, "top": thumb["y"], "height": thumb["h"]}
     m = CHANGES.search(text)
     if m:
         out["changes"] = int(m.group(1))
@@ -148,6 +271,14 @@ def parse(read):
         t = n["text"].strip()
         if len(t.split()) <= 3 and not CHANGES.search(t) and "copyright" not in t.lower():
             out["buttons"].append(t)
+
+    menu_in_frame = any(f["x"] < width * 0.1 and f["w"] < width * 0.3 for f in frames)
+    found = None if menu_in_frame or out["tabs"] else _side_menu(body, bars, switches, width)
+    if found:
+        real = [o for o in _pointer_page(found, body, switches, height, out) if o["kind"] != "section"]
+        out["style"] = "graphical"
+        out["focus"] = next((m["name"] for m in out["menu"] if m["selected"]), None)
+        return _finish(out, text, real)
 
     # Help panel and key legend on the right (text-mode setups).
     side = [n for n in body if n["x"] > width * HELP_FROM]
@@ -249,10 +380,14 @@ def parse(read):
     out["focus"] = focused["label"] if focused else None
     if focused is None and out["menu"] and menu_sel:
         out["focus"] = menu_sel      # nothing chosen on the right: the menu has the focus
+    return _finish(out, text, real)
 
+
+def _finish(out, text, real):
     out["kind"] = classify(text, bool(real))
     if out["kind"] != "bios":
         out["tabs"], out["menu"], out["options"], out["focus"], out["page"] = [], [], [], None, None
+        out["pointer"], out["side"] = False, []
     fitted = sum(1 for o in real if o["value"]) + len(out["menu"]) + len(out["tabs"])
     out["confidence"] = round(min(1.0, fitted / 6), 2) if out["kind"] == "bios" else 0.0
     return out

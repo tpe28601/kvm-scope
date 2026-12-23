@@ -589,12 +589,15 @@ class Service:
             self.guard.check(sut_id, [keys], any_input=False)
             self.kvm.key(sut_id, keys, repeat=repeat, interval_ms=120)
 
+        def click(x, y, how):
+            self.click_at(sut_id, x, y, action=how)
+
         def read():
             return self.read_screen(settle_ms=400, timeout_ms=5000)
 
         def work(cancel):
             nav = bios_nav.BiosNav(read, press, cancel.is_set,
-                                   max_steps=600 if action == "map_build" else bios_nav.MAX_STEPS)
+                                   max_steps=1500 if action == "map_build" else bios_nav.MAX_STEPS, click=click)
             try:
                 out = self._bios_run(sut_id, nav, action, page, option, value)
             except ToolError as exc:
@@ -624,8 +627,9 @@ class Service:
             built = nav.build_map()
             version = bios_nav.map_version(built["pages"]) or "unknown"
             saved = self.memory.save_bios_map(platform, version, built["pages"], built["kind"])
-            return {"platform": platform, "bios_version": version, "via": built["kind"],
-                    "pages": [{"name": p["name"], "options": len(p["options"])} for p in built["pages"]],
+            return {"platform": platform, "bios_version": version, "via": built["kind"], "failed": built["failed"],
+                    "pages": [{"name": p["name"], "options": len(p["options"])}
+                              | ({} if p.get("complete", True) else {"complete": False}) for p in built["pages"]],
                     "saved": saved}
         map_version, pages = self.memory.bios_map(platform)
         if action == "goto":

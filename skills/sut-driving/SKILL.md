@@ -35,6 +35,7 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 
 - **一動一驗證**。連續注入不看結果是事故主要來源。結果可預期又可復原的一串動作可以合成一次 `hid_actions`，那一整串算一動，做完就驗證。
 - **BIOS Setup 裡用高階動作，不要自己一鍵一鍵試**：換頁用 `bios_goto(page)`，讀整頁用 `bios_read_page`，改值用 `bios_set(option, value)`。它們每按一下鍵就重讀畫面確認有照預期變化，沒變就停下來並回報看到什麼（錯誤碼和 `screen`）；照錯誤訊息處理，不要改用 `hid_key` 硬按同一件事。`bios_set` 回傳前後值和變更計數，不會存檔；存檔和離開 Setup 交給操作者。值是用 Space（開關）或 +／- 改的；要按 Enter 開清單選的值、需要按 Enter 進去的子頁面，目前還要自己處理（每一步都用 `read_screen` 驗證）。`read_screen` 的 `tools` 會列出目前畫面適合用的工具。
+- **`read_screen` 回 `pointer: true`（用滑鼠操作的圖形 Setup）時，不要送方向鍵、Enter、Space**：焦點會跑到上方的開關（`side`），一按就改設定。換頁用 `bios_goto`、讀頁用 `bios_read_page`，它們會改用滑鼠點左側選單和捲軸箭頭。改值時 `bios_set` 會回 `USE_MOUSE` 和位置：先 `capture_frame` 確認，用 `click_at` 點一次，再 `read_screen` 檢查值和變更計數。有些頁（例如開機順序）改了立刻生效，計數器不一定會變。
 - **BIOS Setup 裡先 `read_screen`**：它等畫面穩定才讀，回傳頁面、左側選單或分頁、每個選項和目前值、焦點在哪一項、變更計數和底部按鈕。改設定前用它確認焦點和目前值，改完再讀一次確認值和變更計數有變。`confidence` 低、`focus` 是 null、值看起來不對，或要存檔前，再用 `capture_frame` 看圖。
 - **先讀字，再看圖**：確認在哪一頁、某項的值、要點哪裡，用 `read_screen_text`（只看一塊就帶 `region`，更快）；等重開機或長指令，用 `wait_for_text`，不要一直截圖。`*` 是底色不同的那一列，多半就是選到的項目，但分頁和按鈕也會被標。
 - **這些時候一定用 `capture_frame`**：改值前後、存檔或任何確認對話框之前；序號、金鑰、檔名這類 0/O、1/l/I 認錯就出事的內容；讀出來的字不合理，或畫面是圖示。回 `OCR_NOT_INSTALLED` 就改用截圖，並告訴使用者怎麼裝。
