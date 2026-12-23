@@ -10,8 +10,11 @@ watches the picture and presses:
                          screen goes black after "Restarting" or Setup, stays
                          black for OFF_SEC, or the capture shows "no signal". A
                          short black flash, or a black screen that ends with the
-                         same picture as before, was no restart. After a gap
-                         without frames the new picture is read first.
+                         same picture as before, was no restart. After a short
+                         black or a gap without frames the new picture is read
+                         first, and only one that names boot keys counts. The
+                         same text without any of that before it is a page
+                         about boot keys, not a boot screen.
     black, no picture    one press a second (the firmware may be listening)
     a picture            quick presses, for GRACE_SEC until the text on it has
                          been read; then on, unless it says to stop. Once a boot
@@ -43,6 +46,8 @@ DARK_MAX, LIT_MAX = 30, 24              # presses in one run
 GRACE_SEC = 0.7                         # presses on a picture nobody has read yet
 SETTLE_SEC = 3.0                        # kept quiet after the target appeared
 DARK_SEC = 0.3                          # black this long: not just a redraw
+BLACK_SEC = 0.2                         # black this long, then a boot screen: a fast restart
+FRESH_SEC = 15.0                        # how long after it the boot screen may take to say so
 OFF_SEC = 2.0                           # black this long: off, also when nothing announced a restart
 GAP_SEC = 1.0                           # no new frame this long: no picture
 NEW_PAGE = 0.04                         # share of cells; a spinner or progress bar changes less
@@ -60,7 +65,6 @@ ACCEPTED = re.compile(r"(entering|preparing|loading|starting)\b.{0,24}(setup|boo
 SETUP_NAMES = ("system setup", "bios setup", "setup utility", "aptio setup", "insydeh2o setup",
                "boot configuration")
 OFFER = re.compile(r"\b(setup|boot|boot\s*menu|bios|diagnostics?|recovery)\b", re.I)
-BOOT_SCREENS = {"dark", "no_signal", "post", "accepted"}
 RESTARTS = {"leaving", "setup", "boot_menu"}        # a black screen after these is a restart
 MIN_ROWS = 6
 MAX_BOOT_ROWS = 12      # more text than this is not a logo screen (a web page may well say "press F12")
@@ -166,7 +170,9 @@ class BootKey:
         deadline = clock() + timeout_sec
         seq, frame_at, taken_until = 0, clock(), float("-inf")
         grey = jpeg = page_grey = read_grey = None
-        page, gapped, verdict, unread_since = 0, None, None, None
+        page, verdict, unread_since = 0, None, None
+        came_page, came_at = None, float("-inf")     # the first picture after black or a gap
+        off_only = False                # black for long, but nothing said that a restart was coming
         dark_since, gap, last_press, last_read = None, False, float("-inf"), float("-inf")
         before = None                   # the picture before the screen went black
         while not cancelled():
@@ -184,6 +190,7 @@ class BootKey:
                 if is_dark(grey):
                     dark_since = now if dark_since is None else dark_since
                     if now - dark_since >= (DARK_SEC if self._due else OFF_SEC):
+                        off_only = not self._due and "booted" in self.seen and (off_only or not self.armed)
                         self.armed = True
                         self._note("dark")
                     before = page_grey or before
@@ -192,12 +199,13 @@ class BootKey:
                     if dark_since is not None and before is not None and not self._due \
                             and self._share(before, grey) <= NEW_PAGE:
                         self.armed = self._booting = False      # only the display was off
+                    elif gap or dark_since is not None and now - dark_since >= BLACK_SEC:
+                        came_page, came_at, last_read = page + 1, now, float("-inf")
                     # A picture that keeps changing gets the grace time once.
                     if unread_since is None or dark_since is not None or verdict is not None:
                         unread_since = now
                     page, page_grey, verdict, dark_since, before = page + 1, grey, None, None, None
-                    if gap:
-                        gapped = page           # it went away and came back as something else
+                    if gap:                     # it went away and came back as something else
                         self.armed = self.armed or self._due
                 gap = False
             job = self._finished()
@@ -205,8 +213,9 @@ class BootKey:
                 what = judge(job["lines"])
                 self._note(what)
                 here = job["page"] == page and page_grey is not None
-                # Only screens of the boot itself so far, or a gap just before it.
-                boot_only = job["page"] == gapped or not set(self.seen[:-1]) - BOOT_SCREENS
+                fresh = came_page is not None and job["page"] >= came_page and now - came_at < FRESH_SEC
+                if what in ("booted", "busy", "leaving") and fresh:
+                    came_page = None                            # that was no boot
                 if job["armed"] and what in ("setup", "boot_menu"):
                     return self._arrived(what, cancelled, seq)
                 if job["armed"] and what == "booted" and self._booting:
@@ -215,10 +224,8 @@ class BootKey:
                     self.armed = self._booting = False          # still (or again) the system from before the restart
                 elif what == "no_signal":
                     self.armed = True
-                elif what in ("post", "accepted") and boot_only and len(job["lines"]) <= MAX_BOOT_ROWS:
+                elif what in ("post", "accepted") and fresh and len(job["lines"]) <= MAX_BOOT_ROWS:
                     self.armed = True
-                elif what == "other" and here and page == gapped:
-                    self.armed = True               # a logo without text
                 if what == "accepted" and self.armed:
                     taken_until = now + TAKEN_SEC
                 self._due = self._due if not here and what not in RESTARTS else what in RESTARTS or self.armed and what != "booted"
@@ -240,7 +247,7 @@ class BootKey:
             else:
                 may = (self.presses["lit"] < LIT_MAX and now - last_press >= LIT_EVERY
                        and (verdict in ("post", "other")
-                            or verdict is None and not self._booting and now - unread_since < GRACE_SEC))
+                            or verdict is None and not self._booting and not off_only and now - unread_since < GRACE_SEC))
             if may and not cancelled():
                 last_press = now
                 sent = self._press()

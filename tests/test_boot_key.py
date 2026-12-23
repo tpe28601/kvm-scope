@@ -147,6 +147,43 @@ class RunTests(unittest.TestCase):
             m = Machine(plan + [(1, 0, []), (3, 200, LOGO), *BOOTED], window=(10, 13), target=(240, MENU))
             self.assertTrue(m.run()["found"], plan)
 
+    def test_a_fast_restart_nobody_announced(self):
+        for black in (0.3, 1, 1.9, 2.5):
+            for rest in (BOOTED, ((1, 0, []), (999, 120, DESKTOP)), ((999, 120, DESKTOP),)):
+                plan = [(4, 120, DESKTOP), (black, 0, []), (4, 195, LOGO), *rest]
+                m = Machine(plan, window=(4 + black, 7 + black), target=(230, SETUP), read_sec=.4)
+                self.assertTrue(m.run(30)["found"], (black, m.keys))
+                m = Machine(plan, read_sec=.4)                  # the key was not taken: none into the desktop
+                m.run(40)
+                self.assertGreater(len(m.keys), 3)
+                up = sum(p[0] for p in plan[:-1])
+                self.assertEqual([t for t in m.keys if t > up + .1], [], black)
+
+    def test_a_logo_before_the_one_that_names_the_keys(self):
+        m = Machine([(4, 120, DESKTOP), (1, 0, []), (2, 60, page("ACME")), (4, 195, LOGO), *BOOTED],
+                    window=(7, 11), target=(230, SETUP), read_sec=.4)
+        self.assertTrue(m.run(30)["found"])
+
+    def test_a_page_about_boot_keys_as_the_first_picture(self):
+        hint = page("Press F2 to enter BIOS Setup", "Press F12 for the boot menu")
+        for plan in ([(999, 120, hint)], [(5, 120, hint), (999, 90, page("Press F2 to enter BIOS Setup"))],
+                     [(5, 120, hint), (1, 0, []), (999, 120, hint)],
+                     [(5, 120, DESKTOP), (1, 0, []), (5, 100, page("Notes", "This PC")), (999, 120, hint)]):
+            self.assertEqual(Machine(plan).run(30)["presses"], 0, plan)
+        m = Machine([(5, 120, hint), (4, 60, SPINNER), (1, 0, []), (4, 200, LOGO), *BOOTED],
+                    window=(10, 14), target=(230, SETUP), read_sec=.4)
+        self.assertTrue(m.run(30)["found"], "the restart still counts")
+
+    def test_a_capture_that_stopped_for_a_moment(self):
+        for gap in (1.25, 3):
+            m = Machine([(4, 120, DESKTOP), (gap, None, []), (999, 190, page("Notes"))])
+            self.assertEqual(m.run(30)["presses"], 0, gap)
+
+    def test_the_display_comes_back_with_another_picture(self):
+        m = Machine([(5, 120, DESKTOP), (4, 0, []), (999, 90, DESKTOP)])
+        m.run(30)
+        self.assertEqual([t for t in m.keys if t > 9.1], [])
+
     def test_a_busy_screen_gets_no_key(self):
         m = Machine([(5, 0, []), (999, 120, page(*[f"File {k}" for k in range(20)]))])
         m.run(40)
