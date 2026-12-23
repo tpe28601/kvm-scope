@@ -755,12 +755,12 @@ class Service:
             s = nav.read()
             if not bios_nav.find_option(option, s["options"], bios_nav.groups_of(s["options"])) and pages:
                 where, _o = bios_nav.find_page(pages, option)
-                if where and not (s.get("page") and bios_nav.same(s["page"], where)):
+                if where and not nav.is_on(s, where):
                     nav.goto(where)
                     page = where
         # Only one may be on screen while the page has more of that name further down.
         here = (nav.read().get("page") or page) if pages else None
-        for known in (p["options"] for p in pages if here and bios_nav.same(p["name"], here)):
+        for known in (pages[k]["options"] for k in (bios_nav.find(here, [p["name"] for p in pages]) if here else [])):
             groups = [o.get("group") for o in known]
             if len(bios_nav.find_option(option, known, groups)) > 1:
                 bios_nav.pick_option(option, known, groups, None, "OPTION_NOT_FOUND")

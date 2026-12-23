@@ -479,11 +479,22 @@ class BiosNav:
         raise Stop("NO_FOCUS", "看不出焦點在哪一項（沒有框，也沒有顏色不同的那一列）。", s)
 
     # ------------------------------------------------------------------ pages
+    @staticmethod
+    def is_on(s, name):
+        """Is ``name`` the open page? Its title must mean that entry of the tab bar or
+        menu and no other one: "Processor" is not "Processors" when both are there."""
+        page = s.get("page")
+        if not page or not same(page, name):
+            return False
+        names = [t["name"] for t in s.get("tabs") or s.get("menu") or []]
+        meant = find(page, names)
+        return not meant or set(find(name, names)) == set(meant)
+
     def goto(self, page, path=None):
         """Go to a page of the tab bar or the left menu. ``path`` (from the map)
         names the top-level page to go through when ``page`` is not one."""
         s = self.read()
-        if s.get("page") and same(s["page"], page):
+        if self.is_on(s, page):
             return s
         top = path[0] if path else page
         if s.get("pointer"):
@@ -498,9 +509,9 @@ class BiosNav:
             s = self.focus_to(sub, s)
             self.press("Enter")
             s = self.read()
-            if not (s.get("page") and same(s["page"], sub)):
+            if not self.is_on(s, sub):
                 raise Stop("PAGE_DID_NOT_OPEN", f"在「{sub}」按 Enter 之後，頁面不是「{sub}」。", s)
-        if not (s.get("page") and same(s["page"], page)):
+        if not self.is_on(s, page):
             raise Stop("PAGE_NOT_REACHED", f"沒有到「{page}」。", s)
         return s
 
@@ -516,7 +527,7 @@ class BiosNav:
             # a little further left every other time.
             self.click(x - 40 * (k % 2), y)
             s = self.unchanged(start, self.read())
-            if s.get("page") and same(s["page"], names[want]):
+            if self.is_on(s, names[want]):
                 return s
         raise Stop("PAGE_DID_NOT_OPEN", f"點了 {CLICK_TRIES} 次「{name}」，頁面標題還是"
                    f"「{s.get('page') or '讀不到'}」。可能有對話框或搜尋頁蓋住，請看截圖。", s)
@@ -606,7 +617,7 @@ class BiosNav:
             if cur == last:
                 break                       # the last keys moved nothing
             if cur == want:
-                if kind == "menu" and not (s.get("page") and same(s["page"], name)):
+                if kind == "menu" and not self.is_on(s, name):
                     self.press("Enter")       # some setups open the page only on Enter
                     s = self.read()
                 return s

@@ -110,6 +110,26 @@ class GotoTests(unittest.TestCase):
         self.assertEqual(s["page"], "Boot")
         self.assertEqual(fake.pressed, ["Right", "Right"])
 
+    TWINS = (("CPU Configuration", "GPU Configuration"), ("Processor", "Processors"), ("Performance", "Perfomance"))
+
+    def test_a_page_with_a_similar_name_is_not_the_page(self):
+        for style in ("tabs", "menu"):
+            for a, b in self.TWINS:
+                for start, name in ((0, b), (1, a)):
+                    fake = FakeSetup([(a, [opt("First", "1", ["1"])]), (b, [opt("Second", "2", ["2"])])], style=style)
+                    fake.page = start
+                    with self.subTest(style=style, name=name):
+                        self.assertEqual(nav(fake).goto(name)["page"], name)
+                        self.assertEqual(fake.page, 1 - start)
+
+    def test_the_map_keeps_similar_pages_apart(self):
+        for style in ("tabs", "menu"):
+            for a, b in self.TWINS:
+                fake = FakeSetup([(a, [opt("First", "1", ["1"])]), (b, [opt("Second", "2", ["2"])])], style=style)
+                pages = nav(fake).build_map()["pages"]
+                self.assertEqual([(p["name"], p["page"], [o["label"] for o in p["options"]]) for p in pages],
+                                 [(a, a, ["First"]), (b, b, ["Second"])], style)
+
     def test_already_there_presses_nothing(self):
         fake = setup()
         nav(fake).goto("main")
@@ -461,6 +481,17 @@ class MouseTests(unittest.TestCase):
         self.assertEqual(self.nav(fake).goto("storage")["page"], "Storage")
         self.assertEqual(len(fake.clicks), 2)
         self.assertEqual(fake.keys, [])
+
+    def test_a_click_that_opens_a_similar_page_is_not_enough(self):
+        class Twins(MouseSetup):
+            PAGES = [("CPU Configuration", ["First"]), ("GPU Configuration", ["Second"])]
+        fake = Twins()
+        self.assertEqual(self.nav(fake).goto("GPU Configuration")["page"], "GPU Configuration")
+        self.assertGreater(len(fake.clicks), 0)
+        stuck = Twins(stuck=(1,))
+        with self.assertRaises(ToolError) as ctx:
+            self.nav(stuck).goto("GPU Configuration")
+        self.assertEqual(ctx.exception.code, "PAGE_DID_NOT_OPEN")
 
     def test_a_page_that_does_not_open_stops(self):
         fake = MouseSetup(stuck=(2,))

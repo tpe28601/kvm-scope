@@ -11,6 +11,7 @@
 - 同一頁有同名選項時（例如每個 SATA Port 都有 Status），`bios_read_page` 和 BIOS 地圖會全部保留，並在 `group` 記下它上方的標題；捲動時重複看到的同一項仍只算一次。`bios_set` 遇到同名選項會停下並列出候選，可以用「群組 > 名稱」指定。
 - MCP 用戶端設定文件改成三種用戶端都呼叫 `Run-MCP.bat`，只要填 KVM Scope 的資料夾位置，不用再填 Python 的位置。
 - AI 的工具說明補上：鍵鼠被停下（`SCREEN_NOT_CHANGING`）時，可以從 `list_suts` 的 `guard.stopped` 查有沒有解除，不用再送按鍵去試。
+- 修正 AI 換頁可能停在名稱相近的另一頁：人在 CPU Configuration 要去 GPU Configuration 時，以前會當成已經到了，BIOS 地圖也會把 CPU 的內容記成 GPU 頁。用舊版建的地圖如果有這種相近的頁名，請重建一次。
 - 修正 AI 可能改到另一個群組的選項：指定「CPU > Power Management」，畫面上卻只有 GPU 群組時，以前會改到 GPU 的那一個。現在名稱裡只要有一個字不同（CPU／GPU、RX／TX、Read／Load）就不算同一個，只容許看錯的字元（0/O、1/l、rn/m）、標點，以及長單字裡錯一個字母。找不到指定的群組時會停下，並列出同名選項各在哪個群組。
 - F12 開機選單不再被當成 BIOS Setup：`read_screen` 會回 `kind: boot_menu`，`bios_goto`、`bios_map_build`、`bios_set`、`bios_read_page` 在這個畫面會拒絕（`BOOT_MENU`）並說明原因，不送任何按鍵或點擊。以前左邊的開機裝置可能被當成頁面點下去，直接開機。操作者自己用鍵鼠不受影響。
 - AI 可以在開機時自動連按 F2、F12 等熱鍵（新工具 `boot_key`）。先呼叫、再讓 SUT 重開機：畫面變黑或沒訊號之後才開始按（黑畫面每秒 1 次、有畫面每秒最多 4 次，一輪最多 54 次），看到 BIOS Setup 或開機選單就停，系統已開機或時間到（預設 2 分鐘）也會停。停下後先安靜 3 秒再看一次畫面，才回報結果。工作台會顯示正在連按，操作者可以按「停止連按」。這台 SUT 設定不讓 AI 按的鍵（預設 Esc、F10）不能拿來連按。目前只用模擬的開機過程測過。
