@@ -353,7 +353,7 @@ function eventView(e) {
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
     "guard.key_blocked": [`擋下 AI 按 ${[].concat(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
     "guard.released": ["讓 AI 繼續操作", ""],
-    "boot.key": [`AI 開機連按 ${d.key || ""} ${d.presses || 0} 次：${{ reached: d.screen === "boot_menu" ? "進到開機選單" : "進到 BIOS Setup", booted: "沒趕上，系統已開機", timeout: "時間到", cancelled: "被停止" }[d.reason] || "中斷"}`, d.reason === "reached" ? "ok" : "warn"],
+    "boot.key": [`AI 開機連按 ${d.key || ""} ${d.presses || 0} 次：${{ reached: d.screen === "boot_menu" ? "進到開機選單" : "進到 BIOS Setup", booted: "沒趕上，系統已開機", unclear: "停下，分不清是 BIOS Setup 還是開機選單", timeout: "時間到", cancelled: "被停止" }[d.reason] || "中斷"}`, d.reason === "reached" ? "ok" : "warn"],
     "sut.registered": ["新增 SUT", "ok"], "sut.updated": ["修改 SUT", ""], "sut.removed": ["移除 SUT", "warn"],
     "dut.registered": ["新增 SUT", "ok"], "dut.updated": ["修改 SUT", ""], "dut.removed": ["移除 SUT", "warn"],  // 0.7.0 and older
   };
@@ -467,7 +467,7 @@ document.querySelectorAll("#bench-src [data-src]").forEach((b) => b.addEventList
 /* 右側：Log 或「畫面解析」（AI 的 read_screen 看到的樣子）。 */
 var scrView = localStorage.getItem("bench.view") === "screen" ? "screen" : "log";
 var scrBusy = false, scrSeq = 0, scrTimer = null;
-var SCR_KIND = { bios: "BIOS Setup", boot_menu: "開機選單", uefi_shell: "UEFI Shell", post: "開機畫面", os: "作業系統", unknown: "認不出來的畫面" };
+var SCR_KIND = { bios: "BIOS Setup", boot_menu: "開機選單", unclear: "分不清是 BIOS Setup 還是開機選單", uefi_shell: "UEFI Shell", post: "開機畫面", os: "作業系統", unknown: "認不出來的畫面" };
 function scrSetView(view) {
   scrView = view;
   localStorage.setItem("bench.view", view);

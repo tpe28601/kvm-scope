@@ -178,7 +178,8 @@ TOOLS = {
     "read_screen": tool(
         "Read the SUT's screen as a structure, after waiting until it stops changing (spots that "
         "never stop, such as an animation, are not waited for and are listed in moving): kind "
-        "(bios / boot_menu / uefi_shell / post / os / unknown); for BIOS Setup also the page, the left menu or "
+        "(bios / boot_menu / unclear / uefi_shell / post / os / unknown; unclear = BIOS Setup or a boot menu, "
+        "bios_* refuse it: ask the operator to look at a screenshot); for BIOS Setup also the page, the left menu or "
         "the tab bar with the selected entry, every option with its current value (switches read "
         "ON/OFF from the picture), which option has the focus, the 'N changes were made' "
         "counter, footer buttons and the key legend. Use this first in BIOS Setup instead of "
@@ -225,7 +226,7 @@ TOOLS = {
         "restart. Call it FIRST, then restart or power on the SUT right away; it returns a task at "
         "once. It presses nothing until the screen goes black or shows no signal, then presses by "
         "itself and stops when it reads BIOS Setup or a boot menu, when a system has booted, or at "
-        "timeout_sec (default 120). Poll get_task: found, screen (setup / boot_menu), presses, "
+        "timeout_sec (default 120). Poll get_task: found, screen (setup / boot_menu / unclear: ask the operator to look), presses, "
         "still_there. Send no other key while it runs. cancel_task stops it; the operator can stop "
         "it on the page too (state cancelled): then ask before starting it again. Needs the capture "
         "device open and OCR. Do not repeat hid_key for this: late presses are kept by the firmware "

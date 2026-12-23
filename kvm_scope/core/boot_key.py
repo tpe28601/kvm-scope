@@ -37,7 +37,6 @@ import threading
 import time
 
 from . import framediff, screen
-from .bios_guard import SETUP_ONLY
 from .errors import ToolError
 
 KEYS = tuple(f"F{n}" for n in range(1, 13)) + ("Delete", "Escape")    # never Enter: it boots the default
@@ -65,7 +64,7 @@ ACCEPTED = re.compile(r"(entering|preparing|loading|starting)\b.{0,24}(setup|boo
 SETUP_NAMES = ("system setup", "bios setup", "setup utility", "aptio setup", "insydeh2o setup",
                "boot configuration")
 OFFER = re.compile(r"\b(setup|boot|boot\s*menu|bios|diagnostics?|recovery)\b", re.I)
-RESTARTS = {"leaving", "setup", "boot_menu"}        # a black screen after these is a restart
+RESTARTS = {"leaving", "setup", "boot_menu", "unclear"}        # a black screen after these is a restart
 MIN_ROWS = 6
 MAX_BOOT_ROWS = 12      # more text than this is not a logo screen (a web page may well say "press F12")
 
@@ -85,7 +84,7 @@ def is_dark(grey):
 
 
 def judge(lines):
-    """What a read screen means: setup / boot_menu / accepted / leaving /
+    """What a read screen means: setup / boot_menu / unclear (one of the two) / accepted / leaving /
     no_signal / booted (a system or a shell runs) / post (a boot screen that
     says what its keys open) / busy (more text than a boot screen) / other."""
     rows = [" ".join(n["text"] for n in r["parts"]) for r in screen._rows(
@@ -95,9 +94,12 @@ def judge(lines):
     body = "\n".join(plain).lower()
     if len(rows) <= MIN_ROWS and NO_SIGNAL.search(text):
         return "no_signal"
-    if screen.is_boot_menu("\n".join(r for r in rows if not ACCEPTED.search(r))):
+    known = "\n".join(r for r in rows if not ACCEPTED.search(r))
+    if screen.is_boot_menu(known):
         return "boot_menu"
-    if any(w in text.lower() for w in SETUP_ONLY) or (
+    if screen.may_be_boot_menu(known):
+        return "unclear"
+    if screen.edits_settings(text) or (
             len(rows) >= MIN_ROWS and any(w in body for w in SETUP_NAMES)):
         return "setup"
     if len(rows) <= MAX_BOOT_ROWS and ACCEPTED.search(text):
@@ -216,7 +218,7 @@ class BootKey:
                 fresh = came_page is not None and job["page"] >= came_page and now - came_at < FRESH_SEC
                 if what in ("booted", "busy", "leaving") and fresh:
                     came_page = None                            # that was no boot
-                if job["armed"] and what in ("setup", "boot_menu"):
+                if job["armed"] and what in ("setup", "boot_menu", "unclear"):
                     return self._arrived(what, cancelled, seq)
                 if job["armed"] and what == "booted" and self._booting:
                     return self._result("booted")
@@ -265,7 +267,7 @@ class BootKey:
             got = self._next(seq, 0.1)
             if got is not None:
                 seq, jpeg = got
-        out = self._result("reached", screen=what)
+        out = self._result("unclear" if what == "unclear" else "reached", screen=what)
         try:
             now = judge(self._read(jpeg)) if jpeg is not None else None
         except ToolError:

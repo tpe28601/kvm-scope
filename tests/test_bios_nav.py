@@ -170,6 +170,17 @@ class GotoTests(unittest.TestCase):
             n.goto("Boot")
         self.assertEqual((ctx.exception.code, fake.pressed), ("VIDEO_STALLED", []))
 
+    def test_an_unclear_screen_for_a_moment_does_not_stop_the_work(self):
+        fake, count = setup(), [0]
+        real = fake.read
+
+        def read():
+            count[0] += 1
+            return dict(real(), kind="unclear", page=None, options=[]) if count[0] % 3 == 0 else real()
+        fake.read = read
+        self.assertEqual(nav(fake).goto("Boot")["page"], "Boot")
+        self.assertEqual(nav(fake, max_steps=500).build_map()["failed"], [])
+
     def test_boot_menu_gets_no_input(self):
         clicks = []
         for run in (lambda n: n.goto("Boot"), lambda n: n.build_map(), lambda n: n.read_page(),

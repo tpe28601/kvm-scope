@@ -43,8 +43,6 @@ POST = re.compile(r"press\s+(f\d+|del|esc|delete)\b|<f\d+>|\bf\d+\s*=\s*\w", re.
 OS_WORDS = ("recycle bin", "type here to search", "login:", "password:", "this pc",
             "task manager", "command prompt", "powershell", "ubuntu", "localhost login")
 KEY_NAME = re.compile(r"\bf\d{1,2}\b|\b(del|delete|esc|escape)\b", re.I)
-MENU_SURE = re.compile(r"pre-?\s*boot\s*tasks", re.I)
-SETUP_TITLES = ("system setup", "setup utility", "boot configuration")
 MENU_TITLE = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot\s*(settings|menu)|select\s*(a\s*)?boot\s*device"
                         r"|boot\s*(device|option)?\s*(menu|manager)", re.I)
 BOOT_DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\bpxe\b|\bipv[46]\b|\bnic\b|\bssd\b|\bhdd\b"
@@ -52,8 +50,12 @@ BOOT_DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\b
 CHANGES = re.compile(r"(\d+)\s*changes?\s*(?:were|was|have\s+been|has\s+been)?\s*made", re.I)
 # Only Setup lets options be changed and saved, so only its boot page looks like this.
 SETUP_PAGE = re.compile(r"\bf10\b\W*save|change\s*opt|select\s*screen|boot\s*option\s*#?\s*\d+\W*\[|boot\s*option\s*priorit", re.I)
-MENU_STRONG = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot|select\s*(a\s*)?boot\s*device", re.I)
-SETUP_ENTRY = re.compile(r"\b(system|bios|uefi|enter|device)\s*(setup|configuration)\b|\bsetup\s*utility\b|\bdiagnostics\b", re.I)
+FIRMWARE_MENU = re.compile(r"\buefi\s+(?=boot\s*(device|option)?\s*(menu|manager))", re.I)
+KEY_TITLE = re.compile(r"\W*f\d{1,2}\W{1,3}(one.?time\s*)?boot\s*(device|option|selection)?\s*menu\W*", re.I)
+KEY_OPENS = re.compile(r"\b(setup|bios|boot|menu|diagnostics?|recovery|network)\b", re.I)
+SETUP_PAGES = {"main", "advanced", "security", "storage", "power", "power management", "performance", "passwords",
+               "display", "overview", "system logs", "boot", "exit", "save & exit", "chipset", "boot configuration",
+               "integrated devices", "connection", "virtualization support", "system management", "authentication"}
 LEGEND = re.compile(r"^\s*(?:[^\s:：]{1,8}|\S+/\S+)?\s*[:：]\s*\S")
 
 
@@ -231,37 +233,70 @@ def _pointer_page(found, body, switches, height, out):
     return options
 
 
+def _menu_title(rows):
+    """(row number of a boot menu's title, sure) or (None, False). A title is a short
+    row that names the menu itself. "F12 Boot Menu" is one only when no other row
+    offers a key: on a logo screen it is an offer."""
+    offers = sum(bool(KEY_NAME.search(r) and KEY_OPENS.search(r)) for r in rows)
+    for k, row in enumerate(rows):
+        plain = FIRMWARE_MENU.sub("", row)            # "UEFI Boot Menu" is a title, "UEFI: USB Disk" a device
+        if len(row.split()) > 6 or not MENU_TITLE.search(row) or BOOT_DEVICE.search(plain):
+            continue
+        if not KEY_NAME.search(row):
+            return k, True
+        if offers == 1 and KEY_TITLE.fullmatch(row.strip()):
+            return k, True
+    return None, False
+
+
 def is_boot_menu(text):
-    """The one-time boot menu (F12), not BIOS Setup: a title of its own above a
-    list of devices. Choosing an entry there starts the machine from it, so
-    nothing may treat the list as Setup pages. ``text``: one row per line."""
-    low = text.lower()
-    if CHANGES.search(text) or SETUP_PAGE.search(text) or any(w in low for w in SETUP_ONLY):
+    """Surely the one-time boot menu (F12): its title above at least one device, and
+    nothing that only Setup shows. ``text``: one row per line."""
+    if edits_settings(text):
         return False                # Setup has a boot page with the same devices
-    # "F12 Boot Menu" on the logo screen is an offer, not the menu.
-    rows = [r for r in text.split("\n") if not KEY_NAME.search(r)]
-    # "UEFI Boot Menu" is a title, "Windows Boot Manager" and "UEFI: USB Disk" are devices.
-    title = next((k for k, r in enumerate(rows) if MENU_TITLE.search(r)
-                  and not BOOT_DEVICE.search(re.sub(r"\buefi\s+(?=boot\s*(device|option)?\s*(menu|manager))", "", r, flags=re.I))), None)
-    if title is None:
+    rows = text.split("\n")
+    title, sure = _menu_title(rows)
+    if not sure or any(re.search(r"\bsetup\b", r, re.I) for r in rows[:title]):
         return False
-    if not MENU_SURE.search(text):
-        # Above the title it is Setup's own name; below, an entry that opens Setup.
-        above, below = "\n".join(rows[:title + 1]).lower(), "\n".join(rows[title + 1:]).lower()
-        if any(w in above for w in SETUP_TITLES) or any(re.search(r"\bsetup\b", r, re.I) for r in rows[:title]) or "boot configuration" in below or "copyright" in below:
-            return False
-    devices = sum(bool(BOOT_DEVICE.search(r)) for k, r in enumerate(rows) if k != title)
-    return devices >= 2 or devices == 1 and any(MENU_STRONG.search(r) or SETUP_ENTRY.search(r) for r in rows)
+    return any(BOOT_DEVICE.search(r) for r in rows[title + 1:] if not KEY_NAME.search(r))
 
 
-def classify(text, has_options):
+def may_be_boot_menu(text):
+    """Not surely a menu, but it has the title of one and no proof of Setup."""
+    return not edits_settings(text) and _menu_title(text.split("\n"))[1]
+
+
+def edits_settings(text):
+    """Does the text say that settings can be changed and saved here?"""
     low = text.lower()
-    if is_boot_menu(text):
+    return bool(CHANGES.search(text) or SETUP_PAGE.search(text) or any(w in low for w in SETUP_ONLY))
+
+
+def proves_setup(text, options, names):
+    """What only Setup shows. Its name alone proves nothing: a boot menu lists "BIOS
+    Setup" too, and choosing the wrong entry there starts the machine. ``names``:
+    the tab bar or left menu."""
+    if edits_settings(text) or sum(n.strip().lower() in SETUP_PAGES for n in names) >= 3:
+        return True
+    return not may_be_boot_menu(text) and any(o["kind"] in ("choice", "switch") for o in options)
+
+
+def classify(text, has_options, proven):
+    """``proven``: see proves_setup(). A screen that looks like Setup without that is
+    "unclear": nothing may work on it as if it were Setup."""
+    low = text.lower()
+    if is_boot_menu(text) and not proven:
         return "boot_menu"
     if SHELL.search(text):
         return "uefi_shell"
     if looks_like_bios(text) or (has_options and re.search(r"select (item|screen)|change opt", low)):
-        return "bios"
+        if proven:
+            return "bios"
+        rows = text.split("\n")
+        logo = any(KEY_NAME.search(r) and KEY_OPENS.search(r) for r in rows) and not any(BOOT_DEVICE.search(r) for r in rows)
+        return "post" if logo and not may_be_boot_menu(text) else "unclear"
+    if may_be_boot_menu(text):
+        return "unclear"
     if POST.search(text):
         return "post"
     if any(w in low for w in OS_WORDS):
@@ -424,7 +459,8 @@ def parse(read):
 
 
 def _finish(out, text, real):
-    out["kind"] = classify(text, bool(real))
+    names = [t["name"] for t in out["tabs"] + out["menu"]]
+    out["kind"] = classify(text, bool(real), proves_setup(text, real, names))
     if out["kind"] != "bios":
         out["tabs"], out["menu"], out["options"], out["focus"], out["page"] = [], [], [], None, None
         out["pointer"], out["side"] = False, []
@@ -438,7 +474,8 @@ def summary(screen):
     old = (f"注意：畫面已 {screen['frame_age_ms'] / 1000:.0f} 秒沒有更新，這是舊畫面"
            if screen.get("stalled") else None)
     if screen["kind"] != "bios":
-        what = "開機選單（選裝置會直接開機）" if screen["kind"] == "boot_menu" else screen["kind"]
+        what = {"boot_menu": "開機選單（選裝置會直接開機）",
+                "unclear": "分不清是 BIOS Setup 還是開機選單，請看截圖確認"}.get(screen["kind"], screen["kind"])
         return f"畫面：{what}" + (f" · {old}" if old else "")
     parts = [f"BIOS Setup（{'圖形化' if screen['style'] == 'graphical' else '文字模式'}）"]
     if screen["page"]:
@@ -457,6 +494,7 @@ def summary(screen):
 TOOLS = {
     "bios": ["bios_read_page", "bios_goto", "bios_set", "bios_map_build", "hid_key", "click_at"],
     "boot_menu": ["capture_frame", "read_screen_text", "hid_key", "click_at"],
+    "unclear": ["capture_frame", "read_screen_text"],
     "uefi_shell": ["hid_type", "hid_key", "wait_for_text", "read_screen_text"],
     "post": ["wait_for_text", "hid_key"],
     "os": ["hid_type", "hid_key", "hid_mouse", "click_at", "read_screen_text"],

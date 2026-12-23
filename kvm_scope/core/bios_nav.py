@@ -336,11 +336,16 @@ class BiosNav:
         any key, and then stops the work. Nothing goes on without knowing the page."""
         for _ in range(READ_AGAIN):
             s = self._look()
+            if s.get("kind") == "unclear":
+                continue
             if self._on is None or self.is_on(s, self._on):
                 return s
             page, names = s.get("page"), self.names_of(s)
             if page and names and find(page, names):
                 break                       # clearly another page
+        if s.get("kind") == "unclear":
+            raise Stop("SCREEN_UNCLEAR", "分不清這是 BIOS Setup 還是開機選單（F12），沒有送任何鍵。在開機選單上選下去會直接開機，"
+                       "所以請操作者看截圖確認；確定是 BIOS Setup 的話，換到別頁或等畫面完整再試。", s)
         raise Stop("PAGE_CHANGED", f"應該在「{self._on}」，" + (f"畫面卻是「{page}」" if page else "但現在讀不到頁面標題")
                    + "，不確定是不是同一頁，先停下來。請看截圖確認。", s)
 
@@ -355,7 +360,7 @@ class BiosNav:
         if s.get("kind") == "boot_menu":
             raise Stop("BOOT_MENU", "目前是開機選單（F12），不是 BIOS Setup。左邊是開機裝置，選下去會直接開機，"
                        "所以 bios_* 動作在這裡一律不做。要進 BIOS Setup，先看截圖，再選選單上的 BIOS Setup。", s)
-        if s.get("kind") != "bios":
+        if s.get("kind") not in ("bios", "unclear"):
             raise Stop("SCREEN_NOT_BIOS", "目前畫面不是 BIOS Setup，bios_* 動作不適用。", s)
         if s.get("stalled"):
             raise Stop("VIDEO_STALLED", f"畫面已經 {s['frame_age_ms'] / 1000:.1f} 秒沒有更新，看到的是舊畫面，先停下來。"

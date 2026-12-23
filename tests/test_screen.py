@@ -11,6 +11,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kvm_scope.core.bios_nav import BiosNav  # noqa: E402
+from kvm_scope.core.errors import ToolError  # noqa: E402
 from kvm_scope.core.boot_key import judge  # noqa: E402
 from kvm_scope.core import screen  # noqa: E402
 from kvm_scope.core.storage import now_ms  # noqa: E402
@@ -143,10 +145,48 @@ class KindTests(unittest.TestCase):
                      ("Aptio Setup", "Boot Menu", *devices[:2], "F10: Save", "Esc: Exit"),
                      ("Aptio Setup", "Boot Menu", *devices[:2], "Esc: Exit"),
                      ("Aptio Setup", "Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "F10: Save", "Esc: Exit"),
-                     ("Aptio Setup", "Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "Select Screen"),
-                     ("Aptio Setup Utility", "Boot Manager", "Windows Boot Manager", "UEFI: USB Disk")):
+                     ("InsydeH2O Setup Utility", "Boot Menu", "Windows Boot Manager", "USB HDD", "F10: Save"),
+                     ("Aptio Setup", "Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "Select Screen")):
             self.assertEqual(self.kind(*page)["kind"], "bios", page)
-            self.assertNotEqual(judge([self.line(t, 200 + 40 * k) for k, t in enumerate(page)]), "boot_menu", page)
+            self.assertEqual(judge([self.line(t, 200 + 40 * k) for k, t in enumerate(page)]) in ("boot_menu", "unclear"), False, page)
+
+    def test_nothing_works_on_a_screen_that_may_be_a_boot_menu(self):
+        """Only what is proven to be Setup is "bios"; the rest is a menu or unclear."""
+        entries = ("BIOS Setup", "Diagnostics", "Device Configuration")
+        for menu, kind in (
+                (("F12 Boot Menu", "Windows Boot Manager", "USB HDD", *entries), "boot_menu"),
+                (("One Time Boot Settings", "UEFI Boot Devices", "Windows Boot Manager", *entries, "Copyright 2026 Acme"), "boot_menu"),
+                (("Boot Menu", "UEFI: SSD", "Windows Boot Manager", "Enter Setup", "Copyright 2026 Acme"), "boot_menu"),
+                (("One-Time Boot Menu", "Windows Boot Manager", "Boot Configuration", "BIOS Setup"), "boot_menu"),
+                (("UEFI Boot Menu", "Windows Boot Manager", "Esc: Exit"), "boot_menu"),
+                (("Boot Menu", "Windows Boot Manager"), "boot_menu"),
+                (("Boot Manager", "OS Boot Manager", "Boot From EFI File", "BIOS Setup", "System Diagnostics", "System Setup"), "unclear"),
+                (("Boot Menu", "Disk 1", "BIOS Setup", "Esc: Exit"), "unclear"),
+                (("Please select boot devlce:", "Windows Boot Manager", "BIOS Setup"), "unclear"),       # misread
+                (("Please select boot devlce:", "Windows Boot Managar", "BIOS Setup"), "unclear"),
+                (("Windows Boot Manager", "USB HDD", "BIOS Setup", "ESC to boot using defaults"), "unclear"),
+                (("Aptio Setup Utility", "Boot Manager", "Windows Boot Manager", "UEFI: USB Disk"), "unclear"),
+                (("System Setup", "Welcome"), "unclear")):
+            out = self.kind(*menu)
+            self.assertEqual((out["kind"], out["menu"], out["options"]), (kind, [], []), menu)
+            self.assertFalse([t for t in screen.tools_for(kind) if t.startswith("bios_")])
+            self.assertIn("截圖" if kind == "unclear" else "開機選單", screen.summary(out))
+            n, sent = BiosNav(lambda: out, lambda *a: sent.append(a), click=lambda *a: sent.append(a)), []  # noqa: B023
+            for run in (lambda: n.goto("BIOS Setup"), n.build_map, n.read_page, lambda: n.set("BIOS Setup", "On")):
+                with self.assertRaises(ToolError) as ctx:
+                    run()
+                self.assertEqual(ctx.exception.code, "BOOT_MENU" if kind == "boot_menu" else "SCREEN_UNCLEAR")
+            self.assertEqual(sent, [])
+
+    def test_a_logo_screen_is_neither(self):
+        for logo in (("F2 BIOS Setup", "F12 Boot Menu"), ("Press F2 to enter BIOS Setup", "Press F12 for the boot menu"),
+                     ("ACME", "F2 System Setup")):
+            self.assertEqual(self.kind(*logo)["kind"], "post", logo)
+
+    def test_the_pages_in_the_tab_bar_or_menu_prove_setup(self):
+        read = mouse_setup(title="Boot Configuration")
+        read["lines"] = [n for n in read["lines"] if "change" not in n["text"]]
+        self.assertEqual(screen.parse(read)["kind"], "bios")
 
     def test_empty(self):
         out = screen.parse({"width": 0, "height": 0, "lines": []})
