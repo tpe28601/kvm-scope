@@ -22,7 +22,7 @@ from .capture import CaptureManager
 from .sut import SutManager, has_console
 from . import bios_nav, cursor, framediff, screen
 from .ocr_cache import PartialReader
-from .settle import Settler
+from .settle import STALLED_MS, Settler, frame_age_ms
 from .combos import KeyCombos
 from .memdiag import MemDiag
 from .stutter import StutterProbe
@@ -425,12 +425,21 @@ class Service:
         A menu that is still drawing, or a page half-way through switching, reads
         as nonsense: wait until the picture has been the same for ``settle_ms``,
         at most ``timeout_ms``; ``stable`` says whether that happened. Spots that
-        never stop (an animation) are not waited for and are listed in ``moving``."""
+        never stop (an animation) are not waited for and are listed in ``moving``.
+        ``stalled``: no new frame arrives, so this is an old picture."""
         last_out = self.last_screen
         if since is not None and last_out is not None and last_out["seq"] == since:
             meta, jpeg = self.video.frame(wait_ms=2000)
             if not self.framediff.check(meta["seq"], jpeg, since=since)["changed"]:
-                return dict(last_out, unchanged=True)   # the page polls; no OCR for the same picture
+                # The page polls; no OCR for the same picture.
+                age = frame_age_ms(meta)
+                stalled = age >= STALLED_MS
+                if stalled == last_out["stalled"]:
+                    return dict(last_out, unchanged=True, frame_age_ms=age)
+                if stalled:
+                    self.last_screen = dict(last_out, stable=False, stalled=True, frame_age_ms=age)
+                    self.last_screen["summary"] = screen.summary(self.last_screen)
+                    return self.last_screen
         began, spent = time.monotonic(), [0.0]
 
         def read_now(jpeg):
@@ -448,9 +457,10 @@ class Service:
         out = screen.parse(read)
         out.update({"seq": meta["seq"], "captured_utc_ms": meta["captured_utc_ms"],
                     "width": read["width"], "height": read["height"], "stable": got["stable"], "moving": got["moving"],
+                    "frame_age_ms": got["frame_age_ms"], "stalled": got["stalled"],
                     "waited_ms": waited, "ocr_ms": read["ms"], "ocr_mode": read.get("ocr_mode", "full"),
-                    "ocr_regions": read.get("regions", []), "summary": screen.summary(out),
-                    "tools": screen.tools_for(out["kind"])})
+                    "ocr_regions": read.get("regions", []), "tools": screen.tools_for(out["kind"])})
+        out["summary"] = screen.summary(out)
         self.last_screen = out
         return out
 
@@ -459,8 +469,11 @@ class Service:
     HOME_STEP = 100            # out of the corner by this much to see the pointer
 
     def _pointer_frame(self):
-        jpeg = self.settler.wait(250, 2500)["jpeg"]
-        return cursor.grey(jpeg)
+        got = self.settler.wait(250, 2500)
+        if got["stalled"]:
+            raise ToolError("VIDEO_STALLED", f"畫面已經 {got['frame_age_ms'] / 1000:.1f} 秒沒有更新，看不出游標現在在哪裡，"
+                            "所以沒有點。先確認 SUT 有影像輸出、擷取畫面有在更新。", 409)
+        return cursor.grey(got["jpeg"])
 
     def _pointer_home(self, sut_id):
         """Push the pointer into the top-left corner, move it out and find it:

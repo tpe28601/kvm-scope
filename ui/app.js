@@ -487,7 +487,7 @@ function scrShow(r) {
   $("scr-body").classList.remove("tb-hidden");
   const unsure = r.kind === "bios" && r.confidence < 0.5;
   const st = $("scr-state");
-  st.textContent = !r.stable ? "畫面還在變" : unsure ? "不太確定" : "已穩定";
+  st.textContent = r.stalled ? "畫面沒有更新" : !r.stable ? "畫面還在變" : unsure ? "不太確定" : "已穩定";
   st.className = "tb-badge " + (!r.stable || unsure ? "tb-badge--warn" : "tb-badge--ok");
   const bios = r.kind === "bios";
   $("scr-summary").textContent = bios ? `${SCR_KIND.bios}（${r.style === "graphical" ? "圖形化" : "文字模式"}）${r.page ? ` · 頁 ${r.page}` : ""}` : SCR_KIND[r.kind] || r.kind;

@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from kvm_scope.core import screen  # noqa: E402
+from kvm_scope.core.storage import now_ms  # noqa: E402
 from kvm_scope.core.service import Service  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures"
@@ -122,10 +123,12 @@ class StableReadTests(unittest.TestCase):
         seq = iter(range(1, 1000))
         pics = iter(frames)
         video = types.SimpleNamespace()
-        video.frame = lambda wait_ms=0: ({"seq": 0, "captured_utc_ms": 1}, b"first")
+        video.frame = lambda wait_ms=0: ({"seq": 0, "captured_utc_ms": now_ms()}, b"first")
+
         def wait_frame(after, timeout):
+            time.sleep(0.002)
             try:
-                return ({"seq": next(seq), "captured_utc_ms": 2}, next(pics))
+                return ({"seq": next(seq), "captured_utc_ms": now_ms()}, next(pics))
             except StopIteration:
                 return None
         video.wait_frame = wait_frame
@@ -163,6 +166,29 @@ class StableReadTests(unittest.TestCase):
         self.assertFalse(out["stable"])
         self.assertEqual(len(reads), 1)
 
+    def test_no_new_frame_is_not_a_still_screen(self):
+        out, _, svc = self.run_read([], settle_ms=50, timeout_ms=1200)
+        self.assertEqual((out["stable"], out["stalled"]), (False, True))
+        self.assertGreaterEqual(out["frame_age_ms"], 1000)
+        self.assertIn("沒有更新", out["summary"])
+
+    def test_a_still_screen_that_keeps_coming_is_stable(self):
+        out, _, _ = self.run_read([b"first"] * 200, settle_ms=50, timeout_ms=1200)
+        self.assertEqual((out["stable"], out["stalled"]), (True, False))
+        self.assertLess(out["frame_age_ms"], 500)
+
+    def test_polling_notices_that_the_picture_stopped(self):
+        out, _, svc = self.run_read([b"first"] * 200, settle_ms=50, timeout_ms=1200)
+        svc.framediff.check = lambda *a, **k: {"changed": False}
+        age = [0]
+        svc.video.frame = lambda wait_ms=0: ({"seq": out["seq"], "captured_utc_ms": now_ms() - age[0]}, b"first")
+        again = Service.read_screen(svc, since=out["seq"])
+        self.assertEqual((again["unchanged"], again["stable"]), (True, True))
+        age[0] = 3000
+        old = Service.read_screen(svc, since=out["seq"])
+        self.assertEqual((old.get("unchanged"), old["stable"], old["stalled"]), (None, False, True))
+        self.assertTrue(Service.read_screen(svc, since=out["seq"])["unchanged"])
+
     def run_timed(self, cells_at, read_sec=0.0, times=1, **kw):
         """A 1920x1080 screen that looks like cells_at(seconds since the start),
         {cell: look}; a read takes read_sec. The last of `times` reads counts."""
@@ -171,7 +197,7 @@ class StableReadTests(unittest.TestCase):
 
         def now_frame():
             seq[0] += 1
-            return {"seq": seq[0], "captured_utc_ms": seq[0]}, cells_at(time.monotonic() - began)
+            return {"seq": seq[0], "captured_utc_ms": now_ms()}, cells_at(time.monotonic() - began)
 
         def wait_frame(after, timeout):
             time.sleep(0.01)

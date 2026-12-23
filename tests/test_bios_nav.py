@@ -143,6 +143,13 @@ class GotoTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "PAGE_DID_NOT_MOVE")
         self.assertEqual(ctx.exception.to_dict()["screen"]["page"], "Main")
 
+    def test_an_old_picture_stops_it_without_a_key(self):
+        fake = setup()
+        n = BiosNav(lambda: dict(fake.read(), stalled=True, frame_age_ms=4200), fake.press)
+        with self.assertRaises(ToolError) as ctx:
+            n.goto("Boot")
+        self.assertEqual((ctx.exception.code, fake.pressed), ("VIDEO_STALLED", []))
+
     def test_not_bios(self):
         with self.assertRaises(ToolError) as ctx:
             nav(setup(kind="os")).goto("Boot")

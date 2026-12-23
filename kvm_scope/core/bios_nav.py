@@ -153,6 +153,9 @@ class BiosNav:
         s = self._read()
         if s.get("kind") != "bios":
             raise Stop("SCREEN_NOT_BIOS", "目前畫面不是 BIOS Setup，bios_* 動作不適用。", s)
+        if s.get("stalled"):
+            raise Stop("VIDEO_STALLED", f"畫面已經 {s['frame_age_ms'] / 1000:.1f} 秒沒有更新，看到的是舊畫面，先停下來。"
+                       "確認 SUT 有影像輸出、擷取畫面有在更新，再用 read_screen 看現在在哪裡。", s)
         return s
 
     def press(self, keys, repeat=1):

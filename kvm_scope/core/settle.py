@@ -6,6 +6,10 @@ the wait was over, and one animated advertisement or loading placeholder kept
 the whole screen from ever counting as still (4 s lost on every read of a news
 page). So the read starts early and is thrown away if the screen changed under
 it, and a spot that keeps changing is left out: the rest has to be still.
+
+Only new frames prove that a screen is still. When none arrive (the signal is
+gone, the SUT changes its video mode, the capture hangs) the last picture says
+nothing about now, so it never counts as stable.
 """
 
 from __future__ import annotations
@@ -13,7 +17,9 @@ from __future__ import annotations
 import time
 
 from . import framediff
+from .storage import now_ms
 
+STALLED_MS = 1000       # capture sends a still screen again and again: this long without one, it hangs
 EARLY_SEC = 0.12        # this long without a change: likely done, start reading
 EARLY_READS = 2         # a picture that keeps changing is not read over and over
 MOVING_TIMES = 3        # a cell that changed this often ...
@@ -27,6 +33,10 @@ def _around(cells):
     if len(cells) < 4:
         return set(cells)
     return {(x + dx, y + dy) for x, y in cells for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+
+
+def frame_age_ms(meta):
+    return max(0, now_ms() - meta["captured_utc_ms"])
 
 
 class Settler:
@@ -46,13 +56,15 @@ class Settler:
         return moving
 
     def wait(self, settle_ms, timeout_ms, early=None):
-        """{"meta", "jpeg", "stable", "read", "moving"}: the newest frame once the
+        """{"meta", "jpeg", "stable", "read", "moving", "frame_age_ms",
+        "stalled"}: the newest frame once the
         picture has been still for ``settle_ms`` (at most ``timeout_ms``).
 
         ``early(jpeg)`` reads the picture during the wait. "read" is its result
         when the screen was still the same afterwards ("meta" and "jpeg" are then
         the frame it belongs to), else None. "moving": [x, y, w, h] of spots that
-        kept changing and were not waited for."""
+        kept changing and were not waited for. "frame_age_ms": how old the newest
+        frame is; "stalled": no new one for STALLED_MS."""
         deadline = time.monotonic() + max(0, min(int(timeout_ms), 15_000)) / 1000.0
         settle = max(0, min(int(settle_ms), 5000)) / 1000.0
         meta, jpeg = self._video.frame(wait_ms=2000)
@@ -60,7 +72,7 @@ class Settler:
         began = still_since = time.monotonic()
         known = self._known(last) if settle else set()
         moving, seen = known, {}            # cell -> [first change, last change, changes]
-        done, tries, stable = None, 0, settle == 0
+        done, tries, stable = None, 0, settle == 0 and frame_age_ms(meta) < STALLED_MS
         while not stable and time.monotonic() < deadline:
             if (early is not None and tries < EARLY_READS and EARLY_SEC < settle
                     and (done is None or done[3] < still_since)
@@ -70,7 +82,9 @@ class Settler:
                 done = (meta, jpeg, early(jpeg), at)
             got = self._video.wait_frame(meta["seq"], min(1.0, max(0.05, deadline - time.monotonic())))
             now = time.monotonic()
-            if got is not None:             # None: no new frame, so no change either
+            if got is None:                 # no new frame: nothing is known about the screen now
+                time.sleep(0.02)            # a lost capture answers at once
+            else:
                 meta, jpeg = got
                 grey = framediff.shrink(jpeg)
                 if grey[:4] != last[:4]:
@@ -89,10 +103,11 @@ class Settler:
                         moving = set()
                 last = grey
                 still_since = max([began] + [e[1] for c, e in seen.items() if c not in moving])
-            if now - still_since >= settle:
+            if got is not None and now - still_since >= settle:
                 stable = True
         self._last = (time.monotonic(), last, moving) if stable and moving else None
-        out = {"meta": meta, "jpeg": jpeg, "stable": stable, "read": None,
+        age = frame_age_ms(meta)
+        out = {"frame_age_ms": age, "stalled": age >= STALLED_MS, "meta": meta, "jpeg": jpeg, "stable": stable, "read": None,
                "moving": framediff.boxes(moving, last[0], last[1])[:framediff.MAX_BOXES] if moving else []}
         if done is not None and done[3] >= still_since:
             out.update(meta=done[0], jpeg=done[1], read=done[2])

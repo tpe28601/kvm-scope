@@ -399,8 +399,10 @@ def _finish(out, text, real):
 
 def summary(screen):
     """A few lines of plain text for the AI and the timeline."""
+    old = (f"注意：畫面已 {screen['frame_age_ms'] / 1000:.0f} 秒沒有更新，這是舊畫面"
+           if screen.get("stalled") else None)
     if screen["kind"] != "bios":
-        return f"畫面：{screen['kind']}"
+        return f"畫面：{screen['kind']}" + (f" · {old}" if old else "")
     parts = [f"BIOS Setup（{'圖形化' if screen['style'] == 'graphical' else '文字模式'}）"]
     if screen["page"]:
         parts.append(f"頁 {screen['page']}")
@@ -408,6 +410,8 @@ def summary(screen):
         parts.append(f"焦點 {screen['focus']}")
     if screen["changes"] is not None:
         parts.append(f"變更 {screen['changes']} 項")
+    if old:
+        parts.append(old)
     return " · ".join(parts)
 
 
