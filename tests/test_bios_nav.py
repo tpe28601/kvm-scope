@@ -254,6 +254,51 @@ class PageAndMapTests(unittest.TestCase):
         self.assertFalse(bios_nav.same("Enabled", "Disabled"))
         self.assertFalse(bios_nav.same("", "x"))
 
+    def test_a_different_number_is_another_entry(self):
+        for a, b in (("Boot Option #1", "Boot Option #2"), ("Boot Option #1", "Boot Option #11"),
+                     ("Boot Option #1", "Boot Option #?"), ("PCIe Slot 1 Configuration", "PCIe Slot 2 Configuration"),
+                     ("IPv4 PXE Support", "IPv6 PXE Support"), ("Memory Channel A", "Memory Channel B"),
+                     ("Memory DIMM A1 Slot", "Memory DIMM B1 Slot"), ("DDR5-6400 Profile", "DDR5-6000 Profile")):
+            with self.subTest(a=a, b=b):
+                self.assertFalse(bios_nav.same(a, b))
+                self.assertFalse(bios_nav.same(b, a))
+        for a, b in (("Boot Option #1", "Boot Option #l"), ("Onboard SATA Port 0", "Onboard SATA Port O"),
+                     ("Secure Boot", "Secure 8oot"), ("Update,Recovery", "Update, Recovery"),
+                     ("Virtualization Support", "Virtuallzation Support"), ("M.2 PCIe SSD-0", "M.2 PCle SSD-0")):
+            with self.subTest(a=a, b=b):
+                self.assertTrue(bios_nav.same(a, b))
+
+    def test_find(self):
+        names = ["Boot Option #1", "Boot Option #2", "Boot Option #3"]
+        self.assertEqual(bios_nav.find("boot option #2", names), [1])
+        self.assertEqual(bios_nav.find("Boot Option #4", names), [])
+        self.assertEqual(bios_nav.find("Boot Option #?", names), [])
+        self.assertEqual(bios_nav.near("Boot Option #4", names), names)
+        self.assertEqual(bios_nav.find("Secure Boot", ["Secure Boot", "Secure Boat"]), [0])       # equal wins
+        self.assertEqual(bios_nav.find("Secure Boot", ["Secure Boat", "Secure Bost"]), [0, 1])
+
+    def test_an_option_that_cannot_be_told_apart_stops_before_any_key(self):
+        fake = FakeSetup([("Main", [opt("Secure Boat", "Off", ["Off", "On"]), opt("Secure Bost", "Off", ["Off", "On"])])])
+        with self.assertRaises(ToolError) as ctx:
+            nav(fake).set("Secure Boot", "On")
+        err = ctx.exception.to_dict()
+        self.assertEqual((err["code"], err["candidates"]), ("AMBIGUOUS_TARGET", ["Secure Boat", "Secure Bost"]))
+        self.assertEqual((fake.pressed, fake.changes), ([], 0))
+
+    def test_a_missing_number_is_not_replaced_by_its_neighbour(self):
+        fake = FakeSetup([("Main", [opt(f"Boot Option #{k}", "Off", ["Off", "On"]) for k in (1, 3)])])
+        with self.assertRaises(ToolError) as ctx:
+            nav(fake).set("Boot Option #2", "On")
+        err = ctx.exception.to_dict()
+        self.assertEqual((err["code"], err["candidates"]), ("OPTION_NOT_FOUND", ["Boot Option #1", "Boot Option #3"]))
+        self.assertEqual(fake.changes, 0)
+
+    def test_an_option_on_several_pages_of_the_map(self):
+        pages = [{"name": n, "options": [{"label": "Status", "value": n}]} for n in ("Storage", "Network")]
+        with self.assertRaises(ToolError) as ctx:
+            find_page(pages, "Status")
+        self.assertEqual([c["page"] for c in ctx.exception.to_dict()["candidates"]], ["Storage", "Network"])
+
 
 class MouseSetup:
     """A graphical setup driven by the mouse: the first click on a menu entry only

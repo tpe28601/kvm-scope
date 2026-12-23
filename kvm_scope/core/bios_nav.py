@@ -34,6 +34,8 @@ MAX_VALUE_TRIES = 16      # +/- presses while looking for a value
 CLICK_TRIES = 4           # the first click on a menu entry often only highlights it
 MAX_SCROLL = 60           # clicks on the scroll arrow per page
 POINTER_LOST = ("POINTER_NOT_FOUND", "POINTER_OFF_TARGET")    # click_at gave up; nothing was clicked
+TOO_CLOSE = 0.03          # two entries this close in score cannot be told apart
+LOOKALIKE = str.maketrans("oilbs", "01185")      # after lower-casing: 0/O, 1/I/l, 8/B, 5/S
 PLUS = ("NumpadAdd", "Shift+Equal")
 MINUS = ("NumpadSubtract", "Minus")
 TWO_STATE = {"on", "off", "enabled", "disabled", "enable", "disable", "true", "false", "yes", "no"}
@@ -43,21 +45,65 @@ def squash(text):
     return re.sub(r"[\s\[\]<>]+", "", str(text or "")).lower()
 
 
+def _id_letters(text):
+    """Positions in squash(text) of letters that tell two entries apart: a word of
+    one letter ("Channel A"), or a short one with a digit ("DIMM B1")."""
+    out, at = set(), 0
+    for word in re.findall(r"[^\W_]+|[\W_]", str(text or "")):
+        n = len(squash(word))
+        if n == 1 or (n <= 3 and re.search(r"\d", word)):
+            out.update(range(at, at + n))
+        at += n
+    return out
+
+
+def _look(text):
+    """Characters OCR takes for one another become the same."""
+    return text.translate(LOOKALIKE)
+
+
+def score(a, b):
+    """How alike two labels are, 0 to 1. Numbers tell entries apart (Port 0 and
+    Port 1, IPv4 and IPv6), so a different number is 0 however long the rest
+    is; only a digit read as the letter it looks like (0/O, 1/l) is forgiven."""
+    x, y = squash(a), squash(b)
+    if not x or not y:
+        return 0.0
+    if x == y:
+        return 1.0
+    match = difflib.SequenceMatcher(None, x, y, autojunk=False)
+    marks_x, marks_y = _id_letters(a), _id_letters(b)
+    for op, i0, i1, j0, j1 in match.get_opcodes():
+        if op == "equal" or _look(x[i0:i1]) == _look(y[j0:j1]):
+            continue
+        if re.search(r"\d", x[i0:i1] + y[j0:j1]):
+            return 0.0
+        if op == "replace" and marks_x & set(range(i0, i1)) and marks_y & set(range(j0, j1)):
+            return 0.0
+    return match.ratio()
+
+
 def same(a, b, cutoff=0.86):
     """OCR-tolerant equality: case, spaces and brackets do not count, and a
-    letter or two may be misread (0/O, 1/l)."""
-    a, b = squash(a), squash(b)
-    if not a or not b:
-        return False
-    return a == b or difflib.SequenceMatcher(None, a, b).ratio() >= cutoff
+    letter or two may be misread, but not a number (see score)."""
+    return score(a, b) >= cutoff
 
 
-def best(name, names, cutoff=0.86):
-    """Index of the entry that matches ``name`` best, or None."""
-    scored = [(difflib.SequenceMatcher(None, squash(name), squash(n)).ratio(), k)
-              for k, n in enumerate(names)]
-    scored = [s for s in scored if s[0] >= cutoff]
-    return max(scored)[1] if scored else None
+def find(name, names, cutoff=0.86):
+    """Indexes of the entries ``name`` can mean: the equal ones, else the closest.
+    More than one: they cannot be told apart, so the caller must not choose."""
+    scored = [(score(name, n), k) for k, n in enumerate(names)]
+    top = max(scored, default=(0.0, 0))[0]
+    if top < cutoff:
+        return []
+    return [k for v, k in scored if v == top or (top < 1.0 and v >= max(cutoff, top - TOO_CLOSE))]
+
+
+def near(name, names, limit=6):
+    """Entries that look like ``name`` but are not it, for the caller to choose from."""
+    want = squash(name)
+    scored = [(difflib.SequenceMatcher(None, want, squash(n)).ratio(), -k) for k, n in enumerate(names)]
+    return [names[-k] for v, k in sorted(scored, reverse=True)[:limit] if v >= 0.7]
 
 
 def focusable(screen):
@@ -76,6 +122,20 @@ class Stop(ToolError):
 
     def to_dict(self):
         return {**super().to_dict(), **self.detail}
+
+
+def pick(name, names, screen, what, code):
+    """The one entry of ``names`` that ``name`` means, or a Stop with the candidates."""
+    hits = find(name, names)
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        found = [names[k] for k in hits]
+        raise Stop("AMBIGUOUS_TARGET", f"{what}有 {len(hits)} 個都像「{name}」，分不出是哪一個，沒有選："
+                   + "、".join(found), screen, candidates=found)
+    close = near(name, names)
+    raise Stop(code, f"{what}沒有「{name}」" + (f"，只有相近的：{'、'.join(close)}" if close else "：" + "、".join(names)),
+               screen, candidates=close)
 
 
 class BiosNav:
@@ -147,8 +207,14 @@ class BiosNav:
         if not s.get("pointer"):
             return
         names = [o["label"] for o in s.get("options", [])]
-        k = best(label, names) if label else None
+        hits = find(label, names) if label else []
+        if len(hits) > 1:
+            pick(label, names, s, "這一頁", "OPTION_NOT_FOUND")
+        k = hits[0] if hits else None
         where = f"「{names[k]}」目前是 {s['options'][k].get('value') or '（看截圖）'}，位置 {s['options'][k].get('at')}。" if k is not None else ""
+        if label and k is None:
+            close = near(label, names)
+            where = f"目前畫面上沒有「{label}」" + (f"，只有相近的：{'、'.join(close)}" if close else "") + "。"
         raise Stop("USE_MOUSE", "這種圖形介面按方向鍵可能跑到上方的開關、誤改設定，所以不送按鍵。" + where
                    + "要改值請先 capture_frame 確認，再用 click_at 點，點完用 read_screen 檢查值和變更計數。", s)
 
@@ -162,9 +228,11 @@ class BiosNav:
         """Move the focus to option ``label`` on this page; returns the screen."""
         s = s or self.read()
         self.no_keys(s, label)
+        close = []
         for _round in range(4):
             names = [o["label"] for o in focusable(s)]
-            want = best(label, names)
+            close += [n for n in near(label, names) if n not in close]
+            want = pick(label, names, s, "這一頁", "OPTION_NOT_FOUND") if find(label, names) else None
             if want is None:
                 # Not on screen: it may be further down a long page.
                 if not names:
@@ -182,7 +250,7 @@ class BiosNav:
                     s = self.enter_page(s)
                     cur = self.focus_index(s)
                 names = [o["label"] for o in focusable(s)]
-                want = best(label, names)
+                want = pick(label, names, s, "這一頁", "OPTION_NOT_FOUND") if find(label, names) else None
                 if want is None:
                     break
                 if want == cur:
@@ -195,7 +263,8 @@ class BiosNav:
             if want is None:
                 continue                    # scrolled out of sight: look again
             raise Stop("FOCUS_DID_NOT_MOVE", f"按了方向鍵，焦點還是沒有到「{label}」。", s)
-        raise Stop("OPTION_NOT_FOUND", f"這一頁找不到「{label}」。", s)
+        raise Stop("OPTION_NOT_FOUND", f"這一頁找不到「{label}」"
+                   + (f"，只有相近的：{'、'.join(close)}" if close else "") + "。", s, candidates=close)
 
     def enter_page(self, s):
         """Nothing on the page has the focus: with a left menu it is on the menu,
@@ -244,9 +313,7 @@ class BiosNav:
         start = s
         for k in range(CLICK_TRIES):
             names = [m["name"] for m in s.get("menu", [])]
-            want = best(name, names)
-            if want is None:
-                raise Stop("PAGE_NOT_FOUND", f"左側選單裡沒有「{name}」：" + "、".join(names), s)
+            want = pick(name, names, s, "左側選單裡", "PAGE_NOT_FOUND")
             x, y = s["menu"][want]["at"]
             # A click where the pointer already is often does nothing: come from
             # a little further left every other time.
@@ -330,10 +397,7 @@ class BiosNav:
 
     def _walk(self, s, kind, name, fwd, back):
         names = [t["name"] for t in s[kind]]
-        want = best(name, names)
-        if want is None:
-            raise Stop("PAGE_NOT_FOUND", f"{'分頁' if kind == 'tabs' else '左側選單'}裡沒有「{name}」："
-                       + "、".join(names), s)
+        want = pick(name, names, s, "分頁裡" if kind == "tabs" else "左側選單裡", "PAGE_NOT_FOUND")
         if kind == "menu" and self.focus_index(s) is not None:
             # The focus is on the page; Left takes it back to the menu.
             self.press("Left")
@@ -459,7 +523,7 @@ class BiosNav:
                 self.goto(name)
                 page = self.read_page()
             except ToolError as exc:
-                if s.get("pointer") and exc.code in ("PAGE_DID_NOT_OPEN",) + POINTER_LOST and len(failed) < 2:
+                if s.get("pointer") and exc.code in ("PAGE_DID_NOT_OPEN", "AMBIGUOUS_TARGET") + POINTER_LOST and len(failed) < 2:
                     failed.append(name)     # one page that will not open must not lose the others
                     continue
                 exc.built = {"kind": kind, "title": s.get("title"), "pages": pages, "failed": failed + [name]}
@@ -473,19 +537,21 @@ class BiosNav:
             try:
                 self.goto(start)
             except ToolError as exc:
-                if not s.get("pointer") or exc.code not in ("PAGE_DID_NOT_OPEN",) + POINTER_LOST:
+                if not s.get("pointer") or exc.code not in ("PAGE_DID_NOT_OPEN", "AMBIGUOUS_TARGET") + POINTER_LOST:
                     raise
         return {"kind": kind, "title": s.get("title"), "pages": pages, "failed": failed}
 
 
 def find_page(map_pages, option):
-    """The page of the map that has ``option``: (page name, option) or (None, None)."""
-    for page in map_pages:
-        names = [o["label"] for o in page.get("options", [])]
-        k = best(option, names)
-        if k is not None:
-            return page["name"], page["options"][k]
-    return None, None
+    """The page of the map that has ``option``: (page name, option) or (None, None).
+    Stops when several pages have it."""
+    rows = [(page["name"], o) for page in map_pages for o in page.get("options", [])]
+    hits = [rows[k] for k in find(option, [o["label"] for _p, o in rows])]
+    if len({name for name, _o in hits}) > 1:
+        raise Stop("AMBIGUOUS_TARGET", f"地圖裡有好幾頁都有像「{option}」的選項，請用 page 指定哪一頁："
+                   + "、".join(f"{name}（{o['label']}）" for name, o in hits),
+                   candidates=[{"page": name, "label": o["label"], "value": o.get("value")} for name, o in hits])
+    return hits[0] if hits else (None, None)
 
 
 def map_version(pages):

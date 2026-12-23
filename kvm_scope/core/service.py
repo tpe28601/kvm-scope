@@ -657,7 +657,7 @@ class Service:
         else:
             s = nav.read()
             here = [o["label"] for o in bios_nav.focusable(s)]
-            if bios_nav.best(option, here) is None and pages:
+            if not bios_nav.find(option, here) and pages:
                 where, _o = bios_nav.find_page(pages, option)
                 if where and not (s.get("page") and bios_nav.same(s["page"], where)):
                     nav.goto(where)
