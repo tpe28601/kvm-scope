@@ -2,7 +2,11 @@
 
 `mcp_server.py` 是 stdio JSON-RPC 2.0 server；Core Service daemon 未運行時會自動以 headless 方式拉起（daemon 獨立存活，收集不受 MCP client 斷線影響）。
 
-Python 解釋器需求：3.11+（本專案以 3.12 與 3.14 雙版本驗證）。以下範例用 `C:\Python314\python.exe`，換機器時改路徑即可；用 `Run-MCP.bat` 則依內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python` 順序自動找。
+三種用戶端都呼叫 `Run-MCP.bat`，不用填 Python 的位置。它會依序找內附 Python → 共用 Python → `DEVTOOLBOX_PYTHON` → `.venv` → `py`／`python`（需要 3.11 以上）。
+
+**只有一個地方要改**：把範例裡的 `<KVM-Scope 資料夾>` 換成放 `Run-MCP.bat` 的那個資料夾。JSON 裡的 `\` 要寫成 `\\`；TOML 範例用單引號，照原樣貼上就好。
+
+指令開頭的 `cmd /c` 要留著：有些用戶端不能直接啟動 `.bat`，會回 `EINVAL`。
 
 ## OpenCode（含以 Strata 模型驅動的 OpenCode）
 
@@ -11,12 +15,7 @@ Python 解釋器需求：3.11+（本專案以 3.12 與 3.14 雙版本驗證）�
 ```json
 "kvm-scope": {
   "type": "local",
-  "command": [
-    "D:\\Dev-Toolbox\\tools\\KVM-Scope\\Run-MCP.bat"
-  ],
-  "environment": {
-    "DEVTOOLBOX_PYTHON": "C:\\Python314\\python.exe"
-  }
+  "command": ["cmd", "/c", "<KVM-Scope 資料夾>\\Run-MCP.bat"]
 }
 ```
 
@@ -26,8 +25,8 @@ Python 解釋器需求：3.11+（本專案以 3.12 與 3.14 雙版本驗證）�
 
 ```toml
 [mcp_servers.kvm-scope]
-command = "C:\\Python314\\python.exe"
-args = ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
+command = "cmd"
+args = ["/c", '<KVM-Scope 資料夾>\Run-MCP.bat']
 ```
 
 ## Claude Code
@@ -38,8 +37,8 @@ args = ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
 {
   "mcpServers": {
     "kvm-scope": {
-      "command": "C:\\Python314\\python.exe",
-      "args": ["D:\\Dev-Toolbox\\tools\\KVM-Scope\\mcp_server.py"]
+      "command": "cmd",
+      "args": ["/c", "<KVM-Scope 資料夾>\\Run-MCP.bat"]
     }
   }
 }
