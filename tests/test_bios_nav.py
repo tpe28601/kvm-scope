@@ -329,13 +329,23 @@ class PageAndMapTests(unittest.TestCase):
         for a, b in (("Boot Option #1", "Boot Option #2"), ("Boot Option #1", "Boot Option #11"),
                      ("Boot Option #1", "Boot Option #?"), ("PCIe Slot 1 Configuration", "PCIe Slot 2 Configuration"),
                      ("IPv4 PXE Support", "IPv6 PXE Support"), ("Memory Channel A", "Memory Channel B"),
-                     ("Memory DIMM A1 Slot", "Memory DIMM B1 Slot"), ("DDR5-6400 Profile", "DDR5-6000 Profile")):
+                     ("Memory DIMM A1 Slot", "Memory DIMM B1 Slot"), ("DDR5-6400 Profile", "DDR5-6000 Profile"),
+                     # one word is another: a letter apart, or a few in a long name
+                     ("CPU", "GPU"), ("CPU Configuration", "GPU Configuration"), ("CPU Power Management", "GPU Power Management"),
+                     ("RX Equalization Preset", "TX Equalization Preset"), ("LAN Controller Support", "WLAN Controller Support"),
+                     ("Enable Secure Boot Mode", "Disable Secure Boot Mode"), ("TPM Device Selection", "TCM Device Selection"),
+                     ("Internal Graphics Device", "External Graphics Device"), ("Memory Read Timing", "Memory Load Timing"),
+                     ("Symmetric Memory Mode", "Asymmetric Memory Mode"), ("Secure Boot", "Secure Boat"),
+                     ("System Fan Control", "System Pan Control"), ("處理器風扇轉速控制", "處理器風扇溫度控制")):
             with self.subTest(a=a, b=b):
                 self.assertFalse(bios_nav.same(a, b))
                 self.assertFalse(bios_nav.same(b, a))
         for a, b in (("Boot Option #1", "Boot Option #l"), ("Onboard SATA Port 0", "Onboard SATA Port O"),
                      ("Secure Boot", "Secure 8oot"), ("Update,Recovery", "Update, Recovery"),
-                     ("Virtualization Support", "Virtuallzation Support"), ("M.2 PCIe SSD-0", "M.2 PCle SSD-0")):
+                     ("Virtualization Support", "Virtuallzation Support"), ("M.2 PCIe SSD-0", "M.2 PCle SSD-0"),
+                     ("Virtualization Support", "Virtuolization Support"), ("System Management", "SystemManagement"),
+                     ("Performance", "Perfomance"), ("Modern Standby", "Modem Standby"), ("Date/Time", "Date Time"), ("Pre-boot Behavior", "Pre boot Behavior"),
+                     ("CPU Configuration", "CPU Configurat1on")):
             with self.subTest(a=a, b=b):
                 self.assertTrue(bios_nav.same(a, b))
 
@@ -346,16 +356,29 @@ class PageAndMapTests(unittest.TestCase):
         self.assertEqual(bios_nav.find("Boot Option #?", names), [])
         self.assertEqual(bios_nav.near("Boot Option #4", names), names)
         self.assertEqual(bios_nav.find("Secure Boot", ["Secure Boot", "Secure Boat"]), [0])       # equal wins
-        self.assertEqual(bios_nav.find("Secure Boot", ["Secure Boat", "Secure Bost"]), [0, 1])
+        self.assertEqual(bios_nav.find("Secure Boot", ["Secure Boat", "Secure Bost"]), [])
+        self.assertEqual(bios_nav.near("Secure Boot", ["Secure Boat", "Secure Bost"]), ["Secure Boat", "Secure Bost"])
+        self.assertEqual(bios_nav.find("Performance", ["Perfarmance", "Perfurmance"]), [0, 1])
 
     def test_an_option_that_cannot_be_told_apart_stops_before_any_key(self):
-        fake = FakeSetup([("Main", [opt("Secure Boat", "Off", ["Off", "On"]), opt("Secure Bost", "Off", ["Off", "On"])])])
+        fake = FakeSetup([("Main", [opt("Perfarmance", "Off", ["Off", "On"]), opt("Perfurmance", "Off", ["Off", "On"])])])
         with self.assertRaises(ToolError) as ctx:
-            nav(fake).set("Secure Boot", "On")
+            nav(fake).set("Performance", "On")
         err = ctx.exception.to_dict()
         self.assertEqual((err["code"], [c["label"] for c in err["candidates"]]),
-                         ("AMBIGUOUS_TARGET", ["Secure Boat", "Secure Bost"]))
+                         ("AMBIGUOUS_TARGET", ["Perfarmance", "Perfurmance"]))
         self.assertEqual((fake.pressed, fake.changes), ([], 0))
+
+    def test_the_same_option_under_another_heading_is_left_alone(self):
+        for headings in (["GPU"], ["GPU", "NPU"]):
+            rows = [o for h in headings for o in (opt(h, kind="section"), opt("Power Management", "Enabled", ["Enabled", "Disabled"]))]
+            fake = FakeSetup([("Power", rows)])
+            with self.assertRaises(ToolError) as ctx:
+                nav(fake).set("CPU > Power Management", "Disabled")
+            err = ctx.exception.to_dict()
+            self.assertEqual((err["code"], err["candidates"]),
+                             ("OPTION_NOT_FOUND", [f"{h} > Power Management" for h in headings]))
+            self.assertEqual(fake.changes, 0)
 
     def test_a_missing_number_is_not_replaced_by_its_neighbour(self):
         fake = FakeSetup([("Main", [opt(f"Boot Option #{k}", "Off", ["Off", "On"]) for k in (1, 3)])])

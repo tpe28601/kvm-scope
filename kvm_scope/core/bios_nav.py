@@ -35,6 +35,8 @@ MAX_VALUE_TRIES = 16      # +/- presses while looking for a value
 CLICK_TRIES = 4           # the first click on a menu entry often only highlights it
 MAX_SCROLL = 60           # clicks on the scroll arrow per page
 POINTER_LOST = ("POINTER_NOT_FOUND", "POINTER_OFF_TARGET")    # click_at gave up; nothing was clicked
+LONG_WORD = 6             # letters; in a shorter word another letter is another word
+PUNCTUATION = set(",.:;'\"/_-|()")     # OCR drops and swaps these
 TOO_CLOSE = 0.03          # two entries this close in score cannot be told apart
 LOOKALIKE = str.maketrans("oilbs", "01185")      # after lower-casing: 0/O, 1/I/l, 8/B, 5/S
 DOUBT = "捲動前後的畫面對不起來，同名的選項可能多列或少列。"
@@ -59,16 +61,40 @@ def _id_letters(text):
     return out
 
 
+def _words(text):
+    """For each character of squash(text): (word number, place in the word, length)."""
+    out = []
+    for k, word in enumerate(re.findall(r"[^\W_]+|[\W_]", str(text or ""))):
+        n = len(squash(word))
+        out += [(k, i, n) for i in range(n)]
+    return out
+
+
+def _slip(part, other, at, other_at, words, other_words):
+    """May ``part`` be ``other`` misread? One letter inside a long word: a word
+    spelled one letter differently is no other setting there. A short word or its
+    first letter is (CPU and GPU, Read and Load, Symmetric and Asymmetric)."""
+    if len(part) > 1 or len(other) > 1 or not (part + other).isascii():
+        return False
+    for text, k, spans in ((part, at, words), (other, other_at, other_words)):
+        # Where a letter is missing, the word it is missing from is the one before.
+        k -= not text
+        if not 0 <= k < len(spans) or spans[k][2] < LONG_WORD - (not text) or text and spans[k][1] == 0:
+            return False
+    return True
+
+
 def _look(text):
     """Characters OCR takes for one another become the same."""
-    return text.translate(LOOKALIKE)
+    return text.replace("rn", "m").replace("vv", "w").translate(LOOKALIKE)
 
 
 @functools.lru_cache(maxsize=20000)
 def score(a, b):
-    """How alike two labels are, 0 to 1. Numbers tell entries apart (Port 0 and
-    Port 1, IPv4 and IPv6), so a different number is 0 however long the rest
-    is; only a digit read as the letter it looks like (0/O, 1/l) is forgiven."""
+    """How alike two labels are, 0 to 1. One different number or word is another
+    entry (Port 0 and Port 1, CPU and GPU), so that is 0 however long the rest is.
+    Forgiven is what OCR does: a character read as one it looks like (0/O, 1/l),
+    punctuation, and one wrong letter inside a long word."""
     x, y = squash(a), squash(b)
     if not x or not y:
         return 0.0
@@ -76,6 +102,7 @@ def score(a, b):
         return 1.0
     match = difflib.SequenceMatcher(None, x, y, autojunk=False)
     marks_x, marks_y = _id_letters(a), _id_letters(b)
+    words_x, words_y, slips = _words(a), _words(b), set()
     for op, i0, i1, j0, j1 in match.get_opcodes():
         if op == "equal" or _look(x[i0:i1]) == _look(y[j0:j1]):
             continue
@@ -83,12 +110,18 @@ def score(a, b):
             return 0.0
         if op == "replace" and marks_x & set(range(i0, i1)) and marks_y & set(range(j0, j1)):
             return 0.0
+        if set(x[i0:i1] + y[j0:j1]) <= PUNCTUATION:
+            continue
+        word = words_x[min(i0, len(words_x) - 1)][0]
+        if word in slips or not _slip(x[i0:i1], y[j0:j1], i0, j0, words_x, words_y):
+            return 0.0
+        slips.add(word)
     return match.ratio()
 
 
 def same(a, b, cutoff=0.86):
-    """OCR-tolerant equality: case, spaces and brackets do not count, and a
-    letter or two may be misread, but not a number (see score)."""
+    """OCR-tolerant equality: case, spaces and brackets do not count, and small
+    misreadings are forgiven, but not another number or word (see score)."""
     return score(a, b) >= cutoff
 
 
@@ -147,6 +180,13 @@ def pick_option(name, options, groups, screen, code):
     hits = find_option(name, options, groups)
     if len(hits) == 1:
         return hits[0]
+    if not hits and ">" in str(name):
+        # The label is there, under other headings only: say which.
+        label = str(name).rsplit(">", 1)[1].strip()
+        found = [f"{groups[k]} > {options[k]['label']}" if groups[k] else options[k]["label"]
+                 for k in find(label, [o["label"] for o in options])]
+        if found:
+            raise Stop(code, f"這一頁沒有「{name}」，沒有選；同名的只有：{'、'.join(found)}", screen, candidates=found)
     if not hits:
         return pick(name, [o["label"] for o in options], screen, "這一頁", code)
     names = [f"{groups[k]} > {options[k]['label']}" if groups[k] else options[k]["label"] for k in hits]
@@ -161,7 +201,9 @@ def find_option(name, options, groups):
     hits = find(name, [o["label"] for o in options])
     if not hits and ">" in str(name):
         group, label = (t.strip() for t in str(name).rsplit(">", 1))
-        inside = [k for k, g in enumerate(groups) if g and same(g, group)]
+        headings = list(dict.fromkeys(g for g in groups if g))
+        meant = {headings[k] for k in find(group, headings)}
+        inside = [k for k, g in enumerate(groups) if g in meant]
         hits = [inside[k] for k in find(label, [options[k]["label"] for k in inside])]
     return hits
 
@@ -384,7 +426,10 @@ class BiosNav:
             return [o["label"] for o in opts], pick_option(label, opts, groups, s, "OPTION_NOT_FOUND") if hit else None
         for _round in range(16):
             names, want = look()
-            close += [n for n in near(label, names) if n not in close]
+            here = groups_of(page.rows)
+            full = [f"{g} > {o['label']}" if g and ">" in label else o["label"]
+                    for o, g in zip(page.rows, here) if o.get("kind") != "section"]
+            close += [n for n in near(label, full) if n not in close]
             if want is None:
                 # Not on screen: it may be further down a long page.
                 if not names:
