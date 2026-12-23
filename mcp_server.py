@@ -63,7 +63,11 @@ PORT_BINDING = {"type": "object", "description":
 TOOLS = {
     "service_status": tool("Core Service state: pid, uptime, SUT count, active captures and tasks."),
     "list_ports": tool("List serial ports (COM) with stable device keys and whether the daemon owns each port."),
-    "list_suts": tool("List registered SUTs with topology, live port resolution and effective permission."),
+    "list_suts": tool(
+        "List registered SUTs with topology, live port resolution and effective permission. Each has "
+        "guard: stopped=true means your keyboard/mouse input is stopped (SCREEN_NOT_CHANGING) until "
+        "the operator lets you go on; same_inputs counts inputs in a row that left the screen as it "
+        "was, and stuck_after is how many stop it (0: never)."),
     "get_sut": tool("One SUT in detail, including live device resolution and its last sessions.",
                     {"sut_id": ID}, ["sut_id"]),
     "register_sut": tool(
@@ -249,7 +253,8 @@ TOOLS = {
         "so nothing reaches the SUT; check hid_status first. BIOS_KEY_BLOCKED: this SUT does "
         "not let the AI press that key in BIOS Setup (Esc may restart it, F10 saves); ask the "
         "operator. SCREEN_NOT_CHANGING (any hid_* tool): several inputs left the screen as it "
-        "was, so input is stopped until the operator lets you go on; look and report.",
+        "was, so input is stopped until the operator lets you go on; look and report. No tool lifts "
+        "it; list_suts shows guard.stopped, so check there instead of trying keys.",
         {"sut_id": ID, "keys": {"type": "string", "minLength": 1, "maxLength": 64},
          "repeat": integer(1, 50), "interval_ms": integer(0, 5000),
          "hold_ms": integer(0, 10000)}, ["sut_id", "keys"]),

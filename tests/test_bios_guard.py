@@ -39,6 +39,15 @@ def fake_shrink(jpeg):
 
 
 @mock.patch.object(bios_guard.framediff, "shrink", fake_shrink)
+class ToolTextTests(unittest.TestCase):
+    def test_the_ai_is_told_where_to_see_the_lock(self):
+        import mcp_server
+        for name in ("list_suts", "hid_key"):
+            text = mcp_server.TOOLS[name]["description"]
+            self.assertIn("stopped", text)
+            self.assertIn("SCREEN_NOT_CHANGING", text)
+
+
 class KeyTests(unittest.TestCase):
     def setUp(self):
         self.b = Bench()
