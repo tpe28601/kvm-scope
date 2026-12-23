@@ -37,21 +37,33 @@ class RelPointerTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
-    def test_every_entry_lines_up_again(self):
+    def test_leaving_lines_up_again(self):
         out = self.run_js("""
           await go(300, 200); out.first = off(300, 200);
-          await go(310, 260); m.leave();
-          bios = { x: 1500, y: 900 };            // moved by something else, or lost at an edge
+          bios = { x: 1500, y: 900 };            // lost at an edge
+          await go(310, 260); m.leave(); await idle(); poll(); out.parked = off(310, 260);
           await go(1000, 700); out.again = off(1000, 700);
           for (let i = 0; i < 300; i++) await go(1000 + i * 0.4, 700 - i * 0.3);
           out.slow = off(1119.6, 610.3);""")
         self.assertLessEqual(max(out.values()), 1.5, out)
 
+    def test_coming_back_goes_straight_to_the_pointer(self):
+        out = self.run_js("""
+          await go(300, 200); m.leave(); await idle(); poll();
+          const seen = []; m.drop();              // the window lost focus while the mouse was away
+          m.move({ x: 400, y: 250 }, W, H); seen.push({ ...sum }); await idle(); poll();
+          out.seen = seen; out.off = off(400, 250);
+          m.leave(); m.move({ x: 900, y: 600 }, W, H); m.then(click); await idle();   // back before it is done
+          out.clicks = clicks;""")
+        self.assertEqual(out["seen"], [{"x": 100, "y": 50}])
+        self.assertLessEqual(out["off"], 1.5)
+        self.assertEqual(out["clicks"], [[900, 600]])
+
     def test_a_click_waits_until_the_pointer_is_there(self):
         out = self.run_js("""
           m.move({ x: 500, y: 300 }, W, H); m.then(click); m.leave();
           await idle(); out.clicks = clicks;
-          bios = { x: 5, y: 5 }; await go(800, 600); out.back = off(800, 600);""")
+          bios = { x: 5, y: 5 }; m.lost(); await go(800, 600); out.back = off(800, 600);""")
         self.assertEqual(out["clicks"], [[500, 300]])
         self.assertLessEqual(out["back"], 1.5)
 

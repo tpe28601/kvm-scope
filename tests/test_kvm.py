@@ -273,6 +273,14 @@ class KvmManagerTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             self.mgr.key("sut1", "F2", repeat=3, hold_ms=10_000)
 
+    def test_status_counts_ai_mouse_actions_only(self):
+        """The page keeps track of the BIOS pointer and re-aligns when the AI moved it."""
+        before = self.mgr.status()["ai_mouse"]
+        self.mgr.key("sut1", "Enter")
+        self.assertEqual(self.mgr.status()["ai_mouse"], before)
+        self.mgr.mouse("sut1", dx=5, dy=5)
+        self.assertEqual(self.mgr.status()["ai_mouse"], before + 1)
+
     def test_ai_key_type_mouse(self):
         self.mgr.key("sut1", "F2", repeat=3, interval_ms=0)
         r = self.mgr.receipts()["receipts"]

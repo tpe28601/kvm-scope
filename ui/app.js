@@ -1405,6 +1405,8 @@ async function kvmRefresh() {
     if (st.active && !kvmActive) { note.textContent = `${st.sut_id} 正在被其他分頁操作。`; note.classList.remove("tb-hidden"); }
     else if (kvmActive) {
       kvmAway = away;
+      // SUT 重開、模組斷線或 AI 動過滑鼠：游標不在原來的地方了
+      if (away || (chip && chip.usb_connected === false) || st.ai_mouse !== kvmAiMouse) { kvmAiMouse = st.ai_mouse; kvmRel.lost(); }
       note.classList.add("tb-hidden");
       kvmCaps = !!(chip && chip.caps_lock);
       if (away) kvmShowState("鍵鼠未連上，自動重連中", st.hid.reason);
@@ -2228,7 +2230,7 @@ function kvmReleaseAll() {
   kvmPressReset();
   kvmHeld.clear(); kvmSynthMods.clear(); kvmButtons = 0;
   kvmStopHb();
-  kvmRel.lost();
+  kvmRel.drop();
   kvmPush({ t: "ra" });
 }
 function kvmStartHb() {
@@ -2299,11 +2301,12 @@ function kvmPos(e, clamp) {
 var kvmMoveRaf = 0, kvmMoveLast = null;
 /* 相對滑鼠（BIOS Setup）：BIOS 只收相對位移，也不回報游標在哪，只能自己記帳。
  * 記帳會壞：滑鼠離開影像時的位移、BIOS 游標撞到邊、AI 動過游標，都會讓兩邊對不上。
- * 所以每次進入影像都重新對齊：先推到左上角（一定停在 0,0），等 BIOS 處理完，再移到滑鼠的位置。
+ * 所以每次離開影像都重新對齊：先推到左上角（一定停在 0,0），等 BIOS 處理完，再移回離開的位置。
+ * 在離開時做，下次進來就能直接跟著走；第一次進來或不知道游標在哪時，才在進入時對齊。
  * 等待不能省：BIOS 會把同一輪收到的位移相加才套用邊界，連著送會抵銷掉。
  * push({t:"mr"…}) 送位移；settled() 在送完且 BIOS 處理過後完成。座標都是影格像素。 */
 function relPointer(push, settled) {
-  let pos = null, target = null, size = "", scale = { x: 1, y: 1 }, run = 0, aligning = false, left = false, waiting = [];
+  let pos = null, target = null, size = "", scale = { x: 1, y: 1 }, run = 0, aligning = false, waiting = [];
   function send() {
     const dx = Math.trunc((target.x - pos.x) / scale.x), dy = Math.trunc((target.y - pos.y) / scale.y);
     if (!dx && !dy) return;
@@ -2320,26 +2323,27 @@ function relPointer(push, settled) {
     pos = { x: 0, y: 0 };
     send();
     for (const fn of waiting.splice(0)) fn();
-    if (left) pos = null;
   }
   return {
     move(p, w, h) {
-      target = p; left = false;
+      target = p;
       if (size !== w + "x" + h) { size = w + "x" + h; this.lost(); }
       if (aligning) return;
       if (pos) send(); else align(w, h);
     },
     /* 按鍵和滾輪：對齊中就等對齊完再送，不然會按在左上角。 */
     then(fn) { if (aligning) waiting.push(fn); else fn(); },
-    /* 滑鼠離開影像：對齊中就先做完（剛按下的那一下還在等）。 */
-    leave() { left = true; if (!aligning) pos = null; },
+    /* 滑鼠離開影像：趁現在對齊，下次進來就不用等。對齊中就讓它做完。 */
+    leave() { if (pos && !aligning) align(...size.split("x").map(Number)); },
+    /* 放開所有按鍵：還在等的點擊不送了，游標的位置沒有變。 */
+    drop() { waiting = []; },
     /* 不再知道游標在哪：下次移動時重新對齊。 */
     lost() { run++; aligning = false; pos = null; waiting = []; },
     setScale(x, y) { scale = { x, y }; this.lost(); },
     at(x, y) { this.lost(); pos = { x, y }; },
   };
 }
-var kvmRelMode = false;
+var kvmRelMode = false, kvmAiMouse = 0;
 var kvmRel = relPointer((ev) => kvmPush(ev), async () => { await kvmQueueIdle(); await kvmSleep(320); });
 function kvmRelScaleLoad() {
   let v = null;
@@ -2384,7 +2388,7 @@ document.querySelectorAll("#kvm-mouse [data-rel]").forEach((b) => b.addEventList
   kvmAuto = false; lsSet("kvm.mouseAuto", "0"); kvmAutoShow();        // 自己選了就不再自動切
   kvmRelSet(b.dataset.rel === "1");
 }));
-/* 對準游標：平常進入影像就會自動對齊，這裡再用畫面量出 BIOS 游標一單位走幾個像素
+/* 對準游標：平常離開影像就會自動對齊，這裡再用畫面量出 BIOS 游標一單位走幾個像素
  * （不一定是 1:1），之後照這個比例換算。釘左上角 → 退讓 60 → 再移一大段，比對影格。 */
 function kvmSleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 function kvmQueueIdle() {
@@ -2523,7 +2527,7 @@ window.addEventListener("mouseup", (e) => {
   if (!kvmButtons && e.target !== $("vid-img") && e.target !== $("vid-canvas")) kvmRel.leave();
 });
 window.addEventListener("blur", () => kvmReleaseAll());
-document.addEventListener("visibilitychange", () => { if (document.hidden) kvmReleaseAll(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { kvmReleaseAll(); kvmRel.lost(); } });
 window.addEventListener("pagehide", () => {
   if (!kvmActive) return;
   fetch("/api/kvm/stop", { method: "POST", keepalive: true,

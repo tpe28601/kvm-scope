@@ -61,6 +61,7 @@ class KvmManager:
         self._session = None
         self._last_input = time.monotonic()
         self._last_ai = 0.0
+        self._ai_mouse = 0           # AI mouse actions so far; the page re-aligns when it changes
         self._awake = None           # keep_awake(): {"sut_id", "every", "until", "next", "moves"}
         self._stop = threading.Event()
         self._watch = threading.Thread(target=self._watchdog, daemon=True, name="kvm-watchdog")
@@ -71,7 +72,8 @@ class KvmManager:
         with self._lock:
             s = self._session
             out = {"active": s is not None, "hid": self.backend.info(),
-                   "held": self.state.held(), "text_input": True}
+                   "held": self.state.held(), "text_input": True,
+                   "ai_mouse": self._ai_mouse}
             if self.config is not None:
                 out["config"] = self.config.as_dict()
             if self._awake:
@@ -354,6 +356,7 @@ class KvmManager:
         rel = bool(rel) or (action != "move" and (dx is not None or dy is not None))
         with self._lock:
             self._ensure_free(sut_id)
+            self._ai_mouse += 1
             if x is not None and y is not None:
                 self.state.mouse_move(x, y)
             if dx is not None or dy is not None:
