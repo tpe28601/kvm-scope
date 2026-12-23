@@ -2904,18 +2904,28 @@ function caseSays(a) {
   if (a.focus === "yes" || a.focus === "no") out.push(CASE_FOCUS[a.focus]);
   return out.filter(Boolean).join(" · ");
 }
+function caseAutoText(last) {       // 上一次建地圖存了多少
+  if (!last) return "";
+  if (last.running) return `正在存，已存 ${last.saved} 頁`;
+  return "上次建地圖：" + [`存了 ${last.saved} 頁`, last.same ? `${last.same} 頁和確認過的一樣，沒有重存` : "",
+    last.not_saved ? `${last.not_saved} 頁沒存成（${last.error}），地圖不受影響` : ""].filter(Boolean).join("，");
+}
 async function casesEnter() {
   try {
     const r = await get("/api/cases");
     $("case-folder").textContent = r.folder;
-    $("case-count").textContent = r.cases.length ? `${r.cases.length} 個案例，${r.cases.reduce((n, c) => n + (c.answers || 0), 0)} 題` : "";
+    $("case-count").textContent = r.cases.length ? `${r.cases.length} 個案例，${r.cases.reduce((n, c) => n + (c.answers || 0), 0)} 題`
+      + (r.cases.some((c) => c.pending) ? `，另有 ${r.cases.reduce((n, c) => n + (c.pending || 0), 0)} 題待確認（不計分）` : "") : "";
+    $("case-auto").checked = !!(r.auto && r.auto.on);
+    $("case-auto-last").textContent = caseAutoText(r.auto && r.auto.last);
     if (!r.cases.some((c) => c.id === caseId)) caseId = (r.cases.find((c) => !c.damaged) || {}).id || null;
     $("case-list").replaceChildren(...r.cases.map((c) => {
       const b = el("button", "tb-list__item ba-case" + (c.id === caseId ? " is-active" : ""));
       b.type = "button";
       const main = el("span", "ba-case__main");
       main.append(el("b", "", c.name), el("span", "tb-small tb-muted", c.damaged || `${fmtStamp(c.created_utc_ms)} · ${c.frames} 張畫面`));
-      b.append(main, c.damaged ? badge("讀不出來", "danger") : c.answers ? badge(`${c.answers} 題`, "ok") : badge("還沒標", "warn"));
+      b.append(main, c.damaged ? badge("讀不出來", "danger") : c.pending ? badge(`${c.pending} 題待確認`, "warn")
+        : c.answers ? badge(`${c.answers} 題`, "ok") : c.error ? badge("建地圖時停下", "danger") : badge("還沒標", "warn"));
       if (!c.damaged) b.addEventListener("click", () => { caseId = c.id; caseFrame = 1; caseEdit = null; casesEnter(); });
       return b;
     }));
@@ -2959,18 +2969,29 @@ function caseDraw() {
   img.src = src; img.title = "點一下用原始大小打開";
   img.addEventListener("click", () => window.open(src, "_blank", "noopener"));
   img.addEventListener("error", () => { if (img.isConnected) img.replaceWith(el("p", "tb-small", "這張畫面讀不出來，或和存檔時不同，不會拿來評分。")); });
-  const list = el("div", "tb-list");
+  const list = el("div", "tb-list"), pending = c.answers.filter((a) => a.pending).length;
+  const confirmed = (a) => { const x = { ...a }; delete x.pending; return x; };
   c.answers.forEach((a, k) => {
-    const item = el("div", "tb-list__item ba-case"), main = el("span", "ba-case__main");
+    const item = el("div", "tb-list__item ba-case" + (a.pending ? " is-pending" : "")), main = el("span", "ba-case__main");
     main.append(el("b", "", `問：${caseTarget(a)}`), el("span", "tb-small", `答：${caseSays(a)}`));
     if (a.note) main.append(el("span", "tb-small tb-muted", a.note));
-    item.append(main, btn("修改", "tb-btn--sm", () => { caseEdit = { ...a }; caseDraw(); }),
+    if (a.pending) item.append(main, btn("正確", "tb-btn--sm tb-btn--primary", () => caseSave(c.answers.map((x, i) => (i === k ? confirmed(x) : x))), "check"));
+    else item.append(main);
+    item.append(btn("修改", "tb-btn--sm", () => { caseEdit = { ...a }; caseDraw(); }),
       btn("刪除", "tb-btn--sm", () => caseSave(c.answers.filter((_a, i) => i !== k))));
     list.append(item);
   });
   const left = el("div", "ba-case__pic tb-stack"), right = el("div", "tb-stack"), body = el("div", "ba-case__body");
   left.append(...(c.frames.length > 1 ? [pick] : []), img);
-  right.append(el("h3", "ba-case__h", c.answers.length ? `正確答案（${c.answers.length} 題）` : "正確答案"), list,
+  const auto = c.auto, about = el("div", "tb-stack");
+  if (auto && auto.error) about.append(el("div", "tb-callout tb-callout--warn", `建地圖時停在這裡：${auto.error.message}`));
+  if (pending) {
+    const row = el("div", "tb-row");
+    row.append(btn("這一頁全部正確", "tb-btn--sm", () => caseSave(c.answers.map(confirmed)), "list-checks"));
+    about.append(el("div", "tb-small", `${pending} 題是 KVM Scope 自己讀的，還沒確認，不計分。請逐題對照圖片：對的按「正確」，錯的按「修改」。`), row);
+  }
+  if (auto && auto.left_out) about.append(el("div", "tb-small tb-muted", `有 ${auto.left_out} 個選項沒有帶入（同名分不清楚，或這頁沒接完整），需要的話自己加。`));
+  right.append(el("h3", "ba-case__h", c.answers.length ? `正確答案（${c.answers.length} 題）` : "正確答案"), ...(about.children.length ? [about] : []), list,
     ...(caseEdit ? [caseForm(f)] : [(() => { const r = el("div", "tb-row"); r.append(btn("加一題", "tb-btn--sm tb-btn--primary", () => {
       const s = c.frames[caseFrame - 1].screen;
       caseEdit = { ask: "option", decision: s.kind === "bios" && !f.stalled && f.stable ? "read" : "abstain", page: s.page || "",
@@ -3039,6 +3060,7 @@ function caseForm(frame) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     caseKeep();
+    delete caseEdit.pending;                       // 改過就是確認過
     const all = caseNow.answers.slice(), k = all.findIndex((x) => x.id === caseEdit.id);
     if (caseEdit.id && k >= 0) all[k] = caseEdit; else all.push(caseEdit);
     caseSave(all);
@@ -3130,6 +3152,14 @@ function caseView(view) {
   casesEnter();
 }
 for (const b of $("case-view").querySelectorAll("button")) b.addEventListener("click", () => caseView(b.dataset.view));
+
+$("case-auto").addEventListener("change", async () => {
+  const on = $("case-auto").checked;
+  try {
+    await post("/api/cases/auto", { on });
+    toast(on ? "打開了。畫面可能含機器序號和公司內容，只會存在這台電腦。" : "關掉了，已存的案例不會刪除。", "ok");
+  } catch (err) { $("case-auto").checked = !on; caseErr(err); }
+});
 
 let caseTask = null, caseTimer = null;
 async function caseWatch() {      // 重新整理頁面後，也接得回正在跑的評分

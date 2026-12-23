@@ -286,6 +286,13 @@ class ApiFlowTests(WebCase):
         status, body = self.request("GET", "/api/console/target?sut_id=sut-a", headers={})
         self.assertEqual(body["result"]["channel_kind"], "log")
 
+    def test_the_switch_for_map_pages(self):
+        auto = lambda: self.request("GET", "/api/cases")[1]["result"]["auto"]           # noqa: E731
+        self.assertEqual(auto(), {"on": False, "last": None})
+        self.assertEqual(self.request("POST", "/api/cases/auto", {"on": "yes"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/cases/auto", {"on": True})[1]["result"]["on"], True)
+        self.assertTrue(auto()["on"])
+
     def test_screen_routes_without_video(self):
         self.assertEqual(self.request("GET", "/api/screen/last")[1]["result"], None)
         status, body = self.request("POST", "/api/screen/read", {})

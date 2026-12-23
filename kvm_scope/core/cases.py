@@ -147,30 +147,52 @@ class CaseStore:
                 if case["frames"][-1]["seq"] == screen["seq"]:
                     raise ToolError("SAME_FRAME", "這張畫面已經在案例裡了，先捲動再加下一張。", 409)
             else:
-                self._folder()
-                folder = self.dir / new_id()
-                folder.mkdir()
-                case = {"format": FORMAT, "id": folder.name, "name": name or screen.get("page") or screen["kind"],
-                        "sut_id": sut_id, "created_utc_ms": now_ms(), "frames": [], "answers": []}
-            file = f"frame-{len(case['frames']) + 1}.jpg"
-            try:
+                case = self._new(name or screen.get("page") or screen["kind"], sut_id)
+                folder = self.dir / case["id"]
+            self._write(folder, case, [(screen, read, jpeg)], version)
+            return self.brief(case)
+
+    def save_page(self, shots, version, name, sut_id, auto, answers):
+        """A whole page at once, made while the BIOS map was built (page_cases.py).
+        ``shots``: (screen, read, jpeg) in order; the answers wait for the operator."""
+        with self._lock:
+            case = self._new(name, sut_id)
+            case["auto"] = auto
+            case["answers"] = [dict(check_answer(a), id=uuid.uuid4().hex[:8], pending=True) for a in answers]
+            self._write(self.dir / case["id"], case, shots, version)
+            return case["id"]
+
+    @staticmethod
+    def _new(name, sut_id):
+        return {"format": FORMAT, "id": new_id(), "name": name, "sut_id": sut_id,
+                "created_utc_ms": now_ms(), "frames": [], "answers": []}
+
+    def _write(self, folder, case, shots, version):
+        """Add the pictures, then case.json. A case that was not there before is removed when it fails."""
+        fresh = not folder.exists()
+        try:
+            self._folder()
+            folder.mkdir(exist_ok=True)
+            for screen, read, jpeg in shots:
+                file = f"frame-{len(case['frames']) + 1}.jpg"
                 (folder / file).write_bytes(jpeg)
                 case["frames"].append({k: screen.get(k) for k in STATE} | {
                     "file": file, "sha256": hashlib.sha256(jpeg).hexdigest(), "tool_version": version,
                     "read": read, "screen": screen})
-                _atomic_write(folder / "case.json", case)
-            except OSError as exc:
-                if not case_id:
-                    shutil.rmtree(folder, ignore_errors=True)
-                raise ToolError("CASE_NOT_SAVED", f"測試案例沒有存成：{exc}", 500) from exc
-            return self.brief(case)
+            _atomic_write(folder / "case.json", case)
+        except OSError as exc:
+            if fresh:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise ToolError("CASE_NOT_SAVED", f"測試案例沒有存成：{exc}", 500) from exc
 
     @staticmethod
     def brief(case):
         first = case["frames"][0]
         return {k: case[k] for k in ("id", "name", "sut_id", "created_utc_ms")} | {
             "frames": len(case["frames"]), "kind": first["screen"]["kind"], "page": first["screen"].get("page"),
-            "answers": len(case["answers"]),
+            "answers": sum(not a.get("pending") for a in case["answers"]),
+            "pending": sum(bool(a.get("pending")) for a in case["answers"]),
+            "auto": "auto" in case, "error": case.get("auto", {}).get("error"),
             "not_steady": any(f["stalled"] or not f["stable"] for f in case["frames"])}
 
     def list(self):
@@ -190,6 +212,29 @@ class CaseStore:
         for frame in case["frames"]:
             frame.pop("read")
         return case
+
+    def auto_cases(self):
+        """[(id, auto)] of the cases made while building a map."""
+        out = []
+        for c in self.list():
+            if c.get("auto"):
+                try:
+                    out.append((c["id"], self.full(c["id"])["auto"]))
+                except ToolError:
+                    continue
+        return out
+
+    def drop_untouched(self, case_id):
+        """Remove a case nobody has worked on; False when somebody has meanwhile."""
+        with self._lock:
+            try:
+                folder = self._path(case_id)
+                if self._load(folder).get("auto", {}).get("touched", True):
+                    return False
+                shutil.rmtree(folder)
+            except (ToolError, OSError):
+                return False
+            return True
 
     def full(self, case_id):
         return self._load(self._path(case_id))
@@ -223,8 +268,12 @@ class CaseStore:
                 for raw in answers:
                     answer = check_answer(raw)
                     keep = raw.get("id") in known and raw["id"] not in {a["id"] for a in new}
+                    if raw.get("pending") is True:
+                        answer["pending"] = True        # read by the tool, not looked at yet
                     new.append(dict(answer, id=raw["id"] if keep else uuid.uuid4().hex[:8]))
                 case["answers"] = new
+            if "auto" in case:
+                case["auto"]["touched"] = True          # the operator worked on it: never replaced
             _atomic_write(folder / "case.json", case)
         return self.get(case_id)
 

@@ -717,10 +717,11 @@ class BiosNav:
         return out
 
     # ------------------------------------------------------------------ map
-    def build_map(self, on_page=None):
+    def build_map(self, on_page=None, on_failed=None):
         """Visit every page of the tab bar or left menu and read it whole.
         Only arrow keys and Enter, or clicks on the left menu; no value is changed.
-        An error carries what was read before it as ``built``."""
+        An error carries what was read before it as ``built``. ``on_page(page)`` and
+        ``on_failed(name, error)`` only look on: they must not raise."""
         s = self.read()
         kind = "tabs" if s.get("tabs") else "menu" if s.get("menu") else None
         if kind is None:
@@ -732,6 +733,8 @@ class BiosNav:
                 self.goto(name)
                 page = self.read_page()
             except ToolError as exc:
+                if on_failed:
+                    on_failed(name, exc)
                 if s.get("pointer") and exc.code in ("PAGE_DID_NOT_OPEN", "AMBIGUOUS_TARGET") + POINTER_LOST and len(failed) < 2:
                     failed.append(name)     # one page that will not open must not lose the others
                     continue

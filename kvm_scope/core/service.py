@@ -37,7 +37,7 @@ from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
-from . import boot_key, replay
+from . import boot_key, page_cases, replay
 from .bios_guard import BiosGuard
 from .ocr import OcrReader
 from .ocr_setup import OcrSetup
@@ -154,6 +154,7 @@ class Service:
         self.combos = KeyCombos(self.storage.root)
         self.last_screen = None
         self.cases = CaseStore(self.storage.root)
+        self.page_cases = page_cases.Switch(self.storage.root)
         self._replay = None                    # the scoring run in progress, for the page
         self._reads = collections.deque(maxlen=KEEP_READS)     # [screen, read, jpeg] of the same frame
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
@@ -666,11 +667,20 @@ class Service:
         def read():
             return self.read_screen(settle_ms=400, timeout_ms=5000)
 
+        keeper = self._page_keeper(sut_id) if action == "map_build" else None
+        if keeper is not None:
+            look = read
+
+            def read():
+                out = look()
+                keeper.see(out)
+                return out
+
         def work(cancel):
             nav = bios_nav.BiosNav(read, press, cancel.is_set,
                                    max_steps=1500 if action == "map_build" else bios_nav.MAX_STEPS, click=click)
             try:
-                out = self._bios_run(sut_id, nav, action, page, option, value)
+                out = self._bios_run(sut_id, nav, action, page, option, value, keeper)
             except ToolError as exc:
                 exc.message += f"（已按：{' '.join(nav.pressed()) or '沒有按鍵'}）"
                 self.storage.append_event(sut_id, f"bios.{action}",
@@ -678,6 +688,8 @@ class Service:
                 raise
             finally:
                 self._bios_busy.release()
+                if keeper is not None:
+                    keeper.close()
             out["keys"] = nav.pressed()
             self.storage.append_event(sut_id, f"bios.{action}",
                                       {k: out[k] for k in ("page", "option", "before", "after")
@@ -688,7 +700,22 @@ class Service:
             return self.tasks.submit(f"bios_{action}", work).snapshot()
         except BaseException:
             self._bios_busy.release()
+            if keeper is not None:
+                keeper.close()
             raise
+
+    def _page_keeper(self, sut_id):
+        """Keeps every page of the map as a test case when the operator switched that
+        on. Whatever goes wrong here, the map is built all the same."""
+        try:
+            if not self.page_cases.on():
+                return None
+            keeper = page_cases.Keeper(self.cases, self._sut_platform(sut_id), sut_id,
+                                       lambda out: next((e for e in reversed(list(self._reads)) if e[0] is out), None))
+            self.page_cases.last = keeper
+            return keeper
+        except Exception:                       # noqa: BLE001
+            return None
 
     # ----- boot key (boot_key.py): press F2 / F12 through a restart -----
     BOOT_KEY_LOST = {"HID_DISCONNECTED", "HID_NO_RESPONSE", "HID_CHIP_ERROR"}
@@ -784,14 +811,14 @@ class Service:
         return {"key": now["key"], "task_id": now["task_id"], "presses": now["run"].total(),
                 "restart_seen": now["run"].armed, "left_sec": max(0, round(now["until"] - time.monotonic()))}
 
-    def _bios_run(self, sut_id, nav, action, page, option, value):
+    def _bios_run(self, sut_id, nav, action, page, option, value, keeper=None):
         platform = self._sut_platform(sut_id)
         if action == "read_page":
             return nav.read_page()
         if action == "map_build":
             stopped = None
             try:
-                built = nav.build_map()
+                built = nav.build_map(keeper.page if keeper else None, keeper.failed if keeper else None)
             except ToolError as exc:
                 built, stopped = getattr(exc, "built", None), exc
                 if not built or not built["pages"]:

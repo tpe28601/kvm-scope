@@ -481,7 +481,12 @@ class Api:
             return ok(self.service.last_screen)
         # ----- test cases (the page only; on purpose not offered as MCP tools) -----
         if method == "GET" and path == "/api/cases":
-            return ok({"cases": self.service.cases.list(), "folder": str(self.service.cases.dir)})
+            return ok({"cases": self.service.cases.list(), "folder": str(self.service.cases.dir),
+                       "auto": self.service.page_cases.status()})
+        if method == "POST" and path == "/api/cases/auto":
+            # The operator's switch, like /api/permission: no MCP tool reaches it.
+            self.service.page_cases.set(body_bool(body, "on"))
+            return ok(self.service.page_cases.status())
         if method == "POST" and path == "/api/cases/save":
             return ok(self.service.save_case(body_int(body, "seq", -1, 0, 2 ** 53), body_opt_str(body, "case_id"),
                                              body_opt_str(body, "name") or "", body_opt_str(body, "sut_id") or ""), 201)

@@ -176,7 +176,7 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
     ids = [c["id"] for c in listed if c.get("answers")]
     errors = [{"case_id": c["id"], "name": c["name"], "error": c["damaged"]} for c in listed if "damaged" in c]
     if not ids:
-        raise ToolError("NO_ANSWERS", "還沒有標好答案的案例，先在「測試案例」標正確答案。", 409)
+        raise ToolError("NO_ANSWERS", "還沒有確認過答案的案例，先在「測試案例」標好或確認答案。", 409)
     results = []
     for done, case_id in enumerate(ids):
         if cancelled():
@@ -193,6 +193,8 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
             errors.append({"case_id": case_id, "name": case_id, "error": exc.message})
             continue
         for right in case["answers"]:
+            if right.get("pending"):
+                continue                            # the tool's own reading, not confirmed by anyone
             got = answer(screens, right)
             results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
                             "right": right, "fingerprint": fingerprint(right), "got": got, "ms": ms} | score(right, got))

@@ -231,3 +231,4 @@ button.ba-case { cursor: pointer; }
 .ba-case__wide { grid-column: 1 / -1; }
 @media (max-width: 800px) { .ba-cases { grid-template-columns: 1fr; overflow: auto; } .ba-cases__list { max-height: 30vh; } }
 @media (max-width: 1200px) { .ba-case__body { grid-template-columns: 1fr; } .ba-case__pic { z-index: 1; } .ba-case__img { max-height: 34vh; } }
+.ba-case.is-pending { border-style: dashed; }
