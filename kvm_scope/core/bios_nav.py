@@ -24,6 +24,7 @@ of hardware and easy to test against a fake setup.
 from __future__ import annotations
 
 import difflib
+import itertools
 import re
 
 from .errors import ToolError
@@ -32,6 +33,7 @@ MAX_STEPS = 60            # key presses per action, a safety stop
 MAX_VALUE_TRIES = 16      # +/- presses while looking for a value
 CLICK_TRIES = 4           # the first click on a menu entry often only highlights it
 MAX_SCROLL = 60           # clicks on the scroll arrow per page
+POINTER_LOST = ("POINTER_NOT_FOUND", "POINTER_OFF_TARGET")    # click_at gave up; nothing was clicked
 PLUS = ("NumpadAdd", "Shift+Equal")
 MINUS = ("NumpadSubtract", "Minus")
 TWO_STATE = {"on", "off", "enabled", "disabled", "enable", "disable", "true", "false", "yes", "no"}
@@ -111,9 +113,25 @@ class BiosNav:
             raise ToolError("TOO_MANY_STEPS", f"已經操作了 {self.steps} 次，先停下來，請看截圖確認。", 409)
         if self._cancelled():
             raise ToolError("CANCELLED", "已取消。", 409)
-        self._click(x, y, action)
+        for tries_left in (2, 1, 0):
+            try:
+                self._click(x, y, action)
+                break
+            except ToolError as exc:
+                # The screen may still be moving from the last click: let it stop.
+                if exc.code not in POINTER_LOST or not tries_left:
+                    raise
+                self.read()
         self.steps += 1
         self.log.append(f"{'移到' if action == 'move' else '點'}({x},{y})")
+
+    def pressed(self):
+        """The log with repeats counted: 點(1,2)×5."""
+        out = []
+        for what, group in itertools.groupby(self.log):
+            n = len(list(group))
+            out.append(f"{what}×{n}" if n > 1 else what)
+        return out
 
     @staticmethod
     def unchanged(before, s):
@@ -239,53 +257,75 @@ class BiosNav:
         raise Stop("PAGE_DID_NOT_OPEN", f"點了 {CLICK_TRIES} 次「{name}」，頁面標題還是"
                    f"「{s.get('page') or '讀不到'}」。可能有對話框或搜尋頁蓋住，請看截圖。", s)
 
-    def _scroll(self, s, down):
-        """One screenful down with the scroll bar's arrow; None when it did not move."""
-        bar = s.get("scroll")
-        if not s.get("more") or not bar or not down:
-            return None
-        x, y = down
-        for _try in range(2):
-            self.click(x, y)
-            after = self.unchanged(s, self.read())
-            now = after.get("scroll")
-            if not now:
-                return None
-            step = now["top"] - bar["top"]
-            if step > 0:
+    def _settled(self, before):
+        """The screen once it has stopped: clicks may still be waiting in the setup."""
+        for _ in range(3):
+            s = self.read()
+            if s.get("stable", True):
                 break
-            self.click(x - 60, y + 30, "move")      # below the page, on nothing
-        else:
-            return None
-        # The thumb is as long as one screen: click the rest of most of a screen.
-        left = min(int(bar["height"] * 0.8 / step) - 1, 15)
-        if left > 0 and after.get("more"):
-            for _ in range(left):
-                self.click(x, y)
-            after = self.unchanged(s, self.read())
-        return after
+        self.unchanged(before, s)
+        if before.get("page") and s.get("page") and not same(s["page"], before["page"]):
+            raise Stop("PAGE_CHANGED", f"只是捲動，頁面卻從「{before['page']}」變成「{s['page']}」。", s)
+        return s
 
     def _read_by_mouse(self, s):
+        """The page from here to its end, scrolled with the scroll bar's arrow. The
+        thumb says how far each click went; when it no longer moves, or the bar
+        is gone, the page is over. Never more than MAX_SCROLL clicks."""
         start, seen, order = s, {}, []
-        clicks = self.steps
-        down = (s.get("scroll") or {}).get("down")     # later the pointer lies on it
-        while True:
-            for o in s.get("options", []):
+
+        def take(screen):
+            for o in screen.get("options", []):
                 key = squash(o["label"])
                 if key not in seen:
                     order.append(key)
                 if key not in seen or (seen[key]["value"] is None and o["value"] is not None):
                     seen[key] = {k: o[k] for k in ("label", "value", "kind")}
-            if not s.get("more") or self.steps - clicks > MAX_SCROLL:
-                break
-            nxt = self._scroll(s, down)
-            if nxt is None:
-                break
-            s = nxt
-        out = {"page": start.get("page"), "options": [seen[k] for k in order],
-               "focus": start.get("focus"), "changes": s.get("changes"), "complete": not s.get("more")}
-        if s.get("more"):
-            out["note"] = "捲軸顯示下面還有內容，沒有全部讀到。"
+        take(s)
+        down = (s.get("scroll") or {}).get("down")     # later the pointer lies on it
+        budget, batch, still = MAX_SCROLL, 1, 0
+        moved = skipped = lost = False
+        end = not s.get("more")
+        problem = None
+        try:
+            while not end and down and budget > 0:
+                bar, n = s["scroll"], min(batch, budget)
+                for _ in range(n):
+                    self.click(*down)
+                budget -= n
+                now = self._settled(s)
+                if not now.get("scroll"):
+                    # Some setups draw the bar again only when the mouse moves.
+                    take(now)
+                    self.click(down[0] - 60, down[1] + 30, "move")
+                    now = self._settled(s)
+                take(now)
+                if not now.get("scroll"):
+                    lost, s = True, now
+                    break
+                step, s = now["scroll"]["top"] - bar["top"], now
+                if step <= 1:
+                    still += 1
+                    if step < -1 or still == 2:         # back to the top, or stuck: that was the end
+                        end = moved
+                        break
+                    self.click(down[0] - 60, down[1] + 30, "move")
+                    batch = 1
+                    continue
+                still, moved, end = 0, True, not now.get("more")
+                skipped = skipped or step > bar["height"]
+                # The thumb is as long as one screen: go most of a screen at a time.
+                batch = max(1, min(int(bar["height"] * 0.8 * n / step), 2 * n, 8))
+        except ToolError as exc:
+            if exc.code not in POINTER_LOST:
+                raise
+            problem = exc.message
+        out = {"page": start.get("page"), "options": [seen[k] for k in order], "focus": start.get("focus"),
+               "changes": s.get("changes"), "complete": bool(end and not skipped and not problem)}
+        if not out["complete"]:
+            out["note"] = (f"捲動時找不到滑鼠游標，只讀到這裡：{problem}" if problem
+                           else "捲動後捲軸不見了，不確定下面還有沒有內容。" if lost
+                           else "下面可能還有內容，沒有全部讀到。")
         return out
 
     def _walk(self, s, kind, name, fwd, back):
@@ -406,7 +446,8 @@ class BiosNav:
     # ------------------------------------------------------------------ map
     def build_map(self, on_page=None):
         """Visit every page of the tab bar or left menu and read it whole.
-        Only arrow keys and Enter, or clicks on the left menu; no value is changed."""
+        Only arrow keys and Enter, or clicks on the left menu; no value is changed.
+        An error carries what was read before it as ``built``."""
         s = self.read()
         kind = "tabs" if s.get("tabs") else "menu" if s.get("menu") else None
         if kind is None:
@@ -416,19 +457,24 @@ class BiosNav:
         for name in [t["name"] for t in s[kind]]:
             try:
                 self.goto(name)
-            except Stop as exc:
-                if not s.get("pointer") or exc.code != "PAGE_DID_NOT_OPEN" or len(failed) >= 2:
-                    raise
-                failed.append(name)         # one page that will not open must not lose the others
-                continue
-            page = self.read_page()
+                page = self.read_page()
+            except ToolError as exc:
+                if s.get("pointer") and exc.code in ("PAGE_DID_NOT_OPEN",) + POINTER_LOST and len(failed) < 2:
+                    failed.append(name)     # one page that will not open must not lose the others
+                    continue
+                exc.built = {"kind": kind, "title": s.get("title"), "pages": pages, "failed": failed + [name]}
+                raise
             page["via"] = kind
             page["name"] = name
             pages.append(page)
             if on_page:
                 on_page(page)
         if start and start not in failed:
-            self.goto(start)
+            try:
+                self.goto(start)
+            except ToolError as exc:
+                if not s.get("pointer") or exc.code not in ("PAGE_DID_NOT_OPEN",) + POINTER_LOST:
+                    raise
         return {"kind": kind, "title": s.get("title"), "pages": pages, "failed": failed}
 
 

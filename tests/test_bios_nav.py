@@ -264,7 +264,9 @@ class MouseSetup:
              ("Storage", ["SATA-0"]), ("Performance", ["Turbo"])]
     ROWS = 10
 
-    def __init__(self, stuck=(), counts_up=False):
+    def __init__(self, stuck=(), counts_up=False, bar="stays", lose=(), step=1):
+        self.bar, self.lose, self.step = bar, list(lose), step
+        self.shown = True
         self.page, self.hover, self.top, self.last = 0, None, 0, None
         self.stuck, self.counts_up = stuck, counts_up
         self.changes, self.keys, self.clicks = 0, [], []
@@ -274,12 +276,15 @@ class MouseSetup:
         self.changes += 1
 
     def click(self, x, y, action="click"):
+        if self.lose and self.lose[0] == self.page and x == 1867:
+            raise ToolError("POINTER_NOT_FOUND", "x", 409)
         self.clicks.append((x, y, action))
+        self.shown = self.bar != "hides" or x != 1867
         moved, self.last = self.last != (x, y), (x, y)
         if action == "move":
             return
         if x == 1867:
-            self.top = min(self.top + 1, max(0, len(self.PAGES[self.page][1]) - self.ROWS))
+            self.top = min(self.top + self.step, max(0, len(self.PAGES[self.page][1]) - self.ROWS))
             return
         k = (y - 250) // 30
         if not moved:
@@ -294,13 +299,17 @@ class MouseSetup:
         name, rows = self.PAGES[self.page]
         seen, more = rows[self.top:self.top + self.ROWS], self.top + self.ROWS < len(rows)
         thumb = 800 * self.ROWS // max(self.ROWS, len(rows))
-        return {"kind": "bios", "pointer": True, "page": name, "focus": name, "changes": self.changes, "tabs": [],
+        more = more or self.bar == "wrong"           # the bar seems to go on although nothing moves
+        last = self.top + self.ROWS >= len(rows)
+        gone = not self.shown or (self.bar == "gone at the end" and last and self.page == 1)
+        out = {"kind": "bios", "pointer": True, "page": name, "focus": name, "changes": self.changes, "tabs": [],
                 "menu": [{"name": n, "selected": k == (self.hover or 0), "at": [230, 250 + 30 * k]}
                          for k, (n, _r) in enumerate(self.PAGES)],
                 "options": [{"label": r, "value": "1.4.2" if r == "BIOS Version" else None, "at": [420, 300],
                              "kind": "text" if r == "BIOS Version" else "section", "focused": False} for r in seen],
                 "more": more, "scroll": {"down": None if self.last and self.last[0] == 1867 else [1867, 960],
                                          "top": 152 + self.top * thumb // self.ROWS, "height": thumb}}
+        return dict(out, more=False, scroll=None) if gone else out
 
 
 class MouseTests(unittest.TestCase):
@@ -332,6 +341,41 @@ class MouseTests(unittest.TestCase):
         out = n.read_page()
         self.assertEqual((len(out["options"]), out["complete"]), (30, True))
         self.assertEqual(fake.keys, [])
+
+    def test_the_end_is_noticed_however_the_bar_looks(self):
+        for bar, complete in (("stays", True), ("hides", True), ("wrong", True), ("gone at the end", False)):
+            with self.subTest(bar=bar):
+                fake = MouseSetup(bar=bar)
+                n = self.nav(fake, max_steps=500)
+                n.goto("Boot Configuration")
+                out = n.read_page()
+                self.assertEqual((len(out["options"]), out["complete"]), (30, complete))
+                # 20 to the end, 2 too many in that batch, one more batch of 8
+                # that moves nothing, and one last try.
+                self.assertLessEqual(sum(c[0] == 1867 for c in fake.clicks), 31)
+
+    def test_a_lost_pointer_ends_the_page_not_the_map(self):
+        fake = MouseSetup(lose=[1])
+        m = self.nav(fake, max_steps=500).build_map()
+        self.assertEqual(len(m["pages"]), 4)
+        self.assertEqual([p["complete"] for p in m["pages"]], [True, False, True, True])
+
+    def test_an_error_carries_the_pages_read_so_far(self):
+        fake = MouseSetup(stuck=(2,))
+        calls = []
+
+        def cancelled():
+            calls.append(1)
+            return fake.page == 3
+        with self.assertRaises(ToolError) as ctx:
+            self.nav(fake, max_steps=500, cancelled=cancelled).build_map()
+        self.assertEqual(ctx.exception.code, "CANCELLED")
+        self.assertEqual([p["name"] for p in ctx.exception.built["pages"]], ["Overview", "Boot Configuration"])
+
+    def test_the_log_counts_repeats(self):
+        n = self.nav(MouseSetup())
+        n.log = ["a", "b", "b", "b", "a"]
+        self.assertEqual(n.pressed(), ["a", "b×3", "a"])
 
     def test_map_keeps_the_other_pages_when_one_does_not_open(self):
         fake = MouseSetup(stuck=(2,))

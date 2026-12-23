@@ -80,6 +80,16 @@ class LocateTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             cursor.locate([[0, 0, 600, 300, 5000]], (10, 10))
 
+    def test_a_scroll_bar_that_comes_back_with_the_move(self):
+        bar, old, new = [1858, 452, 1878, 944, 900], [1867, 960, 1879, 980, 40], [230, 650, 242, 670, 40]
+        tip, _ = cursor.locate([bar, old, new], (-1637, -310), before=(1867, 960), icon=(12, 20))
+        self.assertEqual(tip, (230, 650))
+
+    def test_a_hidden_pointer_that_shows_up_when_moved(self):
+        self.assertEqual(cursor.locate([[100, 100, 112, 120, 40]], (100, 100)), ((100, 100), (12, 20)))
+        with self.assertRaises(LookupError):            # only the old one went away
+            cursor.locate([[0, 0, 12, 20, 40]], (100, 100))
+
     def test_blobs(self):
         old = bytes(16)
         new = bytearray(16)

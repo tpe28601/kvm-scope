@@ -325,6 +325,21 @@ class ApiFlowTests(WebCase):
         failed = run("goto", page="Chipset")
         self.assertEqual(failed["error"]["code"], "PAGE_NOT_FOUND")
         self.assertIn("已按", failed["error"]["message"])
+        # A map that stops half-way is kept, with the other pages of the old one.
+        real, seen = fake.read, []
+
+        def dies():
+            s = real()
+            seen.append(s["page"])
+            return dict(s, kind="os") if s["page"] == "Boot" else s
+        fake.page = 0
+        fake.read = dies
+        stopped = run("map_build")
+        self.assertEqual(stopped["error"]["code"], "SCREEN_NOT_BIOS")
+        self.assertIn("2 頁已存進地圖", stopped["error"]["message"])
+        self.assertEqual(sorted(p["name"] for p in self.service.memory.bios_map("A")[1]),
+                         ["Advanced", "Boot", "Exit", "Main"])
+        fake.read = real
         fake.kind = "os"
         self.assertEqual(run("read_page")["error"]["code"], "SCREEN_NOT_BIOS")
 

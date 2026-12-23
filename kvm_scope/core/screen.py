@@ -175,6 +175,9 @@ def _pointer_page(found, body, switches, height, out):
         edge = banner["y"] + banner["h"] * 1.25
         out["buttons"] += [n["text"].strip() for n in content if n is not banner and _mid(n)[1] < edge]
         content = [n for n in content if _mid(n)[1] >= edge]
+    thumb = out["scroll"]
+    if thumb:                               # its arrows read as a "4" or an "A"
+        content = [n for n in content if not thumb["left"] - 8 <= n["x"] + n["w"] / 2 <= thumb["right"] + 8]
     marks = found["marks"]
     named = [k for k, n in enumerate(menu) if out["page"] and _squash(n["text"]) == _squash(out["page"])]
     if len(marks) != 1 and named:
@@ -249,7 +252,8 @@ def parse(read):
         down = thumb.get("down")
         end = down[1] if down else height * 0.88
         out["more"] = end - thumb["y"] - thumb["h"] > 16
-        out["scroll"] = {"down": down, "top": thumb["y"], "height": thumb["h"]}
+        out["scroll"] = {"down": down, "top": thumb["y"], "height": thumb["h"],
+                         "left": thumb["x"], "right": thumb["x"] + thumb["w"]}
     m = CHANGES.search(text)
     if m:
         out["changes"] = int(m.group(1))

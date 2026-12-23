@@ -254,6 +254,7 @@ def mouse_setup(mark=2, title="Storage", shapes=True):
              line("Drive Mode", 400, 140, fg=dark), line("RAID On", 400, 164, fg=(135, 135, 135)),
              line("SATA-0", 400, 300, fg=dark), line("ON", 450, 330, w=31),
              line("SATA-1", 400, 390, fg=dark), line("OFF", 450, 420, w=33),
+             line("4", 1862, 134, 16, w=10),              # the scroll bar's arrow, misread
              line("EXIT", 1800, 1010), line("0", 895, 1008, w=12), line("changes were made", 940, 1005)]
     lines += [line(n, 9, 237 + 31 * k) for k, n in enumerate(names)]
     def sw(x, y, on):
@@ -277,6 +278,7 @@ class MouseSetupTests(unittest.TestCase):
         self.assertEqual([(s["label"], s["value"]) for s in o["side"]], [("Advanced Setup", "ON"), ("Help Text", "OFF")])
         self.assertEqual(opts(o), {"Drive Mode": "RAID On", "SATA-0": "ON", "SATA-1": "OFF"})
         self.assertTrue(o["more"])
+        self.assertNotIn("4", [x["label"] for x in o["options"]])
         right = max(9 + 9 * len(m["name"]) for m in o["menu"])
         self.assertTrue(all(right < m["at"][0] < 400 for m in o["menu"]))      # beside the text, inside the row
 

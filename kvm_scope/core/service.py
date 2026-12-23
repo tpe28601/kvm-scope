@@ -492,6 +492,10 @@ class Service:
             raise ToolError("POINTER_BUSY", "上一個 click_at 還在跑。", 409)
         try:
             return self._click_at(sut_id, int(x), int(y), button, action, max(1, int(tolerance)))
+        except ToolError as exc:
+            if exc.code in bios_nav.POINTER_LOST:
+                self._pointer.pop(sut_id, None)     # look for it from the corner next time
+            raise
         finally:
             self._pointer_busy.release()
 
@@ -601,16 +605,16 @@ class Service:
             try:
                 out = self._bios_run(sut_id, nav, action, page, option, value)
             except ToolError as exc:
-                exc.message += f"（已按：{' '.join(nav.log) or '沒有按鍵'}）"
+                exc.message += f"（已按：{' '.join(nav.pressed()) or '沒有按鍵'}）"
                 self.storage.append_event(sut_id, f"bios.{action}",
-                                          {"error": exc.code, "keys": nav.log[-40:]})
+                                          {"error": exc.code, "keys": nav.pressed()[-40:]})
                 raise
             finally:
                 self._bios_busy.release()
-            out["keys"] = nav.log
+            out["keys"] = nav.pressed()
             self.storage.append_event(sut_id, f"bios.{action}",
                                       {k: out[k] for k in ("page", "option", "before", "after")
-                                       if out.get(k) is not None} | {"keys": nav.log[-40:]})
+                                       if out.get(k) is not None} | {"keys": nav.pressed()[-40:]})
             return out
 
         try:
@@ -624,9 +628,22 @@ class Service:
         if action == "read_page":
             return nav.read_page()
         if action == "map_build":
-            built = nav.build_map()
+            stopped = None
+            try:
+                built = nav.build_map()
+            except ToolError as exc:
+                built, stopped = getattr(exc, "built", None), exc
+                if not built or not built["pages"]:
+                    raise
             version = bios_nav.map_version(built["pages"]) or "unknown"
-            saved = self.memory.save_bios_map(platform, version, built["pages"], built["kind"])
+            # Pages not reached this time keep what an earlier map says about them.
+            old_version, old = self.memory.bios_map(platform)
+            names = {p["name"] for p in built["pages"]}
+            kept = [p for p in old if p["name"] not in names] if old_version == version and built["failed"] else []
+            saved = self.memory.save_bios_map(platform, version, built["pages"] + kept, built["kind"])
+            if stopped is not None:
+                stopped.message += f"（已走完的 {len(built['pages'])} 頁已存進地圖）"
+                raise stopped
             return {"platform": platform, "bios_version": version, "via": built["kind"], "failed": built["failed"],
                     "pages": [{"name": p["name"], "options": len(p["options"])}
                               | ({} if p.get("complete", True) else {"complete": False}) for p in built["pages"]],
