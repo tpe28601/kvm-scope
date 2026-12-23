@@ -522,6 +522,79 @@ class DriftTests(unittest.TestCase):
         with self.assertRaises(ToolError) as ctx:
             n.set("Power Management", "Disabled", self.B)
         self.assertEqual((ctx.exception.code, fake.pressed), ("PAGE_CHANGED", []))
+        with self.assertRaises(ToolError) as ctx:
+            n.set("Power Management", "Disabled")
+        self.assertEqual((ctx.exception.code, fake.pressed), ("PAGE_CHANGED", []))
+
+    def leaves(self, names, at, how, focus=0, reads=99):
+        """After ``at`` reads of the second page the first one is there, and for ``reads``
+        reads ``how`` changes what is seen of it."""
+        fake = FakeSetup([(n, [opt(f"{n} Fan", "Auto", ["Auto"]), opt("Power Management", "Enabled", ["Enabled", "Disabled"])])
+                          for n in names])
+        real, count = fake.read, [0]
+
+        def read():
+            count[0] += fake.page == 1 or count[0] >= at
+            if count[0] == at:
+                fake.page = 0
+                fake.focus[0] = focus
+            s = real()
+            return dict(s, **how) if at <= count[0] < at + reads else s
+        fake.read = read
+        return fake
+
+    def test_a_page_that_cannot_be_named_gets_no_key(self):
+        """The title or the tab bar is gone while the setup is on another page."""
+        for names, how in (((self.A, self.B), {"page": None}), ((self.A, self.B), {"page": None, "tabs": []}),
+                           (("Processor", "Processors"), {"tabs": []}), (("Processor", "Processors"), {"page": None})):
+            for at in (2, 3, 4, 5):
+                for focus in (0, 1):
+                    fake = self.leaves(names, at, how, focus)
+                    n, sent = BiosNav(fake.read, fake.press, max_steps=500), []
+                    n.goto(names[1])
+                    try:
+                        n.set("Power Management", "Disabled", names[1])
+                    except ToolError as exc:
+                        self.assertEqual(exc.code, "PAGE_CHANGED")
+                        sent = fake.pressed[:]
+                    self.assertEqual(fake.pages[0][1][1]["value"], "Enabled", (names, how, at, focus, sent))
+
+    def test_the_map_never_holds_another_page(self):
+        for names, how in (((self.A, self.B), {"page": None}), (("Processor", "Processors"), {"tabs": []})):
+            for at in (2, 3, 4):
+                for reads in (1, 2, 3, 99):
+                    n = nav(self.leaves(names, at, how, reads=reads), max_steps=500)
+                    try:
+                        pages = n.build_map()["pages"]
+                    except ToolError as exc:
+                        pages = exc.built["pages"]
+                    for p in pages:
+                        self.assertEqual(p["options"][0]["label"], p["name"] + " Fan", (names, at, reads))
+
+    def test_a_title_missed_for_a_moment_does_not_stop_the_work(self):
+        fake = self.fake(times=0)
+        real, count = fake.read, [0]
+
+        def read():
+            count[0] += 1
+            return dict(real(), page=None) if count[0] % 3 == 0 else real()
+        n = BiosNav(read, fake.press)
+        n.goto(self.B)
+        self.assertEqual(n.set("Power Management", "Disabled", self.B)["after"], "Disabled")
+
+    def test_a_page_read_again_says_that_its_top_may_be_missing(self):
+        long = [opt(f"Item {k}", "On", ["On"]) for k in range(12)]
+        fake = FakeSetup([(self.A, [opt("CPU Fan", "Auto", ["Auto"])]), (self.B, long)], window=4)
+        real, seen = fake.read, []
+
+        def read():
+            seen.append(fake.page)
+            if seen.count(1) == 3 and fake.page == 1:
+                fake.page = 0
+            return real()
+        fake.read = read
+        page = nav(fake, max_steps=500).build_map()["pages"][1]
+        self.assertTrue(len(page["options"]) == 12 or page["complete"] is False, page)
 
 
 class MouseTests(unittest.TestCase):

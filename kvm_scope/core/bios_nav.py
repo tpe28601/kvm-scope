@@ -40,6 +40,7 @@ LONG_WORD = 6             # letters; in a shorter word another letter is another
 PUNCTUATION = set(",.:;'\"/_-|()")     # OCR drops and swaps these
 TOO_CLOSE = 0.03          # two entries this close in score cannot be told apart
 LOOKALIKE = str.maketrans("oilbs", "01185")      # after lower-casing: 0/O, 1/I/l, 8/B, 5/S
+READ_AGAIN = 3            # reads before a page title that cannot be made out stops the work
 DOUBT = "捲動前後的畫面對不起來，同名的選項可能多列或少列。"
 PLUS = ("NumpadAdd", "Shift+Equal")
 MINUS = ("NumpadSubtract", "Minus")
@@ -323,12 +324,31 @@ class BiosNav:
         self._click = click
         self._read, self._press, self._cancelled = read, press, cancelled
         self._on = None        # the page being worked on; another one stops the work
+        self._names = []       # the tab bar or menu as last seen, for screens that do not show it
         self.steps = 0
         self.max_steps = max_steps
         self.log = []          # what was pressed and what came of it, for the caller
 
     # ------------------------------------------------------------------ basics
     def read(self):
+        """The screen now. While a page is being worked on it must show that page: a
+        title that is missing or cannot be told from another one is read again, without
+        any key, and then stops the work. Nothing goes on without knowing the page."""
+        for _ in range(READ_AGAIN):
+            s = self._look()
+            if self._on is None or self.is_on(s, self._on):
+                return s
+            page, names = s.get("page"), self.names_of(s)
+            if page and names and find(page, names):
+                break                       # clearly another page
+        raise Stop("PAGE_CHANGED", f"應該在「{self._on}」，" + (f"畫面卻是「{page}」" if page else "但現在讀不到頁面標題")
+                   + "，不確定是不是同一頁，先停下來。請看截圖確認。", s)
+
+    @staticmethod
+    def names_of(s):
+        return [t["name"] for t in s.get("tabs") or s.get("menu") or []]
+
+    def _look(self):
         if self._cancelled():
             raise ToolError("CANCELLED", "已取消。", 409)
         s = self._read()
@@ -340,8 +360,7 @@ class BiosNav:
         if s.get("stalled"):
             raise Stop("VIDEO_STALLED", f"畫面已經 {s['frame_age_ms'] / 1000:.1f} 秒沒有更新，看到的是舊畫面，先停下來。"
                        "確認 SUT 有影像輸出、擷取畫面有在更新，再用 read_screen 看現在在哪裡。", s)
-        if self._on and s.get("page") and not self.is_on(s, self._on):
-            raise Stop("PAGE_CHANGED", f"應該在「{self._on}」，畫面卻變成「{s['page']}」，先停下來。", s)
+        self._names = self.names_of(s) or self._names
         return s
 
     @contextlib.contextmanager
@@ -492,16 +511,19 @@ class BiosNav:
         raise Stop("NO_FOCUS", "看不出焦點在哪一項（沒有框，也沒有顏色不同的那一列）。", s)
 
     # ------------------------------------------------------------------ pages
-    @staticmethod
-    def is_on(s, name):
-        """Is ``name`` the open page? Its title must mean that entry of the tab bar or
-        menu and no other one: "Processor" is not "Processors" when both are there."""
+    def is_on(self, s, name):
+        """Is ``name`` surely the open page? Its title must mean that entry of the tab
+        bar or menu and no other one: "Processor" is not "Processors". A title that is
+        not in there (a sub-page) has nothing to be told apart from, so it must be the
+        same but for characters OCR takes for one another."""
         page = s.get("page")
         if not page or not same(page, name):
             return False
-        names = [t["name"] for t in s.get("tabs") or s.get("menu") or []]
+        if _look(squash(page)) == _look(squash(name)):
+            return True
+        names = self.names_of(s) or self._names
         meant = find(page, names)
-        return not meant or set(find(name, names)) == set(meant)
+        return len(meant) == 1 and find(name, names) == meant
 
     def goto(self, page, path=None):
         """Go to a page of the tab bar or the left menu. ``path`` (from the map)
@@ -692,11 +714,9 @@ class BiosNav:
         the page it must be; no key goes out on another one."""
         with self.staying_on(page):
             s = self.read()
-            if page and not s.get("page"):
-                s = self.read()
-                if not s.get("page"):
-                    raise Stop("PAGE_CHANGED", f"要改的是「{page}」的選項，但現在讀不到頁面標題，沒有改值。", s)
             self._on = page or s.get("page")
+            if not self._on:
+                raise Stop("PAGE_CHANGED", "讀不到頁面標題，不知道會改到哪一頁的選項，沒有改值。請看截圖確認。", s)
             pressed = self.steps
             try:
                 return self._set(option, value, s)
@@ -755,13 +775,19 @@ class BiosNav:
     # ------------------------------------------------------------------ map
     def _go_and_read(self, name):
         """Go to a page and read it; once more when the screen went to another page."""
+        moved = False
         for last in (False, True):
             self.goto(name)
+            before = self.steps
             try:
-                return self.read_page(name)
+                page = self.read_page(name)
             except Stop as exc:
                 if last or exc.code != "PAGE_CHANGED":
                     raise
+                moved = self.steps > before
+                continue
+            # The first try may have left the page scrolled down: its top is not certain.
+            return dict(page, complete=False, note="中途跳到別頁，重讀了一次，開頭可能少了項目。") if moved else page
 
     def build_map(self, on_page=None, on_failed=None):
         """Visit every page of the tab bar or left menu and read it whole.
