@@ -50,7 +50,7 @@ OCR 在「設定 › 模組狀態」安裝，可以線上或離線。
 
 ## 資料存放位置
 
-`%LOCALAPPDATA%\DevToolbox\kvm-scope\`，包含 log、錄影、記憶和設定。可以用環境變數 `BIOS_AUTOMATION_DATA` 或 `--data-dir` 換位置。
+`%LOCALAPPDATA%\DevToolbox\kvm-scope\`，包含 log、錄影、記憶、測試案例和設定。可以用環境變數 `BIOS_AUTOMATION_DATA` 或 `--data-dir` 換位置。
 
 ## 開發與測試
 

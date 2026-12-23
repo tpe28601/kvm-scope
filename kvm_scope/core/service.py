@@ -11,6 +11,7 @@ async tasks so they never block the request loop and survive client disconnects.
 
 from __future__ import annotations
 
+import collections
 import json
 import statistics
 import threading
@@ -19,6 +20,7 @@ import uuid
 
 from . import analysis, mf, uart
 from .capture import CaptureManager
+from .cases import CaseStore, code_version
 from .sut import SutManager, has_console
 from . import bios_nav, cursor, framediff, screen
 from .ocr_cache import PartialReader
@@ -44,6 +46,7 @@ from .permissions import PermissionStore
 from .storage import Storage, now_ms
 from .usb_driver import DriverSetup
 
+KEEP_READS = 4          # screens the page can still save as a test case
 TASK_STATES = ("running", "done", "error", "cancelled")
 
 
@@ -150,6 +153,8 @@ class Service:
         self.kvm.set_target_seen(self._sut_shows_picture)
         self.combos = KeyCombos(self.storage.root)
         self.last_screen = None
+        self.cases = CaseStore(self.storage.root)
+        self._reads = collections.deque(maxlen=KEEP_READS)     # [screen, read, jpeg] of the same frame
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
                                self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
                                self.storage.append_event)
@@ -442,6 +447,9 @@ class Service:
                 if stalled:
                     self.last_screen = dict(last_out, stable=False, stalled=True, frame_age_ms=age)
                     self.last_screen["summary"] = screen.summary(self.last_screen)
+                    for entry in list(self._reads):
+                        if entry[0] is last_out:
+                            entry[0] = self.last_screen
                     return self.last_screen
         began, spent = time.monotonic(), [0.0]
 
@@ -465,7 +473,16 @@ class Service:
                     "ocr_regions": read.get("regions", []), "tools": screen.tools_for(out["kind"])})
         out["summary"] = screen.summary(out)
         self.last_screen = out
+        self._reads.append([out, read, jpeg])
         return out
+
+    # ----- test cases (cases.py): kept screens to check later versions against -----
+    def save_case(self, seq, case_id=None, name="", sut_id=""):
+        """Keep the screen the page shows as read from frame ``seq``."""
+        entry = next((e for e in reversed(list(self._reads)) if e[0]["seq"] == seq), None)
+        if entry is None:
+            raise ToolError("SCREEN_GONE", "這張畫面已經換掉了，請按「重新解析」再存一次。", 409)
+        return self.cases.save(*entry, version=code_version(), case_id=case_id, name=name, sut_id=sut_id)
 
     # ----- click_at: relative mouse with a look after every move (cursor.py) -----
     POINTER_TRIES = 3          # corrections after the first move

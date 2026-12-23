@@ -1262,6 +1262,9 @@ class MemoryManager:
                 p.relative_to(Path(base).resolve())
             except (ValueError, OSError):
                 continue
+            # Test cases show whole screens of the SUT and stay on this PC.
+            if self._storage is not None and p.is_relative_to((Path(self._storage.root) / "cases").resolve()):
+                return None
             if p.is_file():
                 return p
         return None

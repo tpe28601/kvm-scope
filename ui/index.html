@@ -236,7 +236,12 @@
           <div id="bench-log" class="ba-log"></div>
           <div class="ba-screen tb-stack" id="screen-pane">
             <div class="tb-row"><button class="tb-btn tb-btn--sm" id="scr-read" type="button"><i data-tb-icon="refresh-cw"></i>重新解析</button>
+              <button class="tb-btn tb-btn--sm" id="scr-case" type="button" title="把這張畫面和讀到的結果存在這台電腦，之後可以重跑評分" disabled><i data-tb-icon="save"></i>存成測試案例</button>
               <label class="tb-switch"><input type="checkbox" id="scr-auto" checked>畫面變了自動解析</label><span class="tb-spacer"></span><span class="tb-badge tb-hidden" id="scr-state"></span></div>
+            <div class="tb-callout tb-hidden" id="scr-saved"><i data-tb-icon="folder"></i><div class="tb-stack"><span id="scr-saved-text"></span>
+              <span class="tb-small tb-muted">畫面可能含機器序號和公司內容，只存在這台電腦，請不要放進公開的地方。</span>
+              <span class="tb-row"><button class="tb-btn tb-btn--sm" id="scr-case-next" type="button" title="長頁捲動後，把下一張畫面加進同一個案例"><i data-tb-icon="plus"></i>加下一張（捲動頁）</button>
+                <button class="tb-btn tb-btn--sm" id="scr-case-close" type="button">關閉</button></span></div></div>
             <p class="tb-muted tb-small ba-screen__empty" id="scr-empty">先開啟畫面。</p>
             <div class="tb-stack tb-hidden" id="scr-body">
               <div><div class="tb-small tb-muted">目前畫面</div><b id="scr-summary"></b><div class="tb-small" id="scr-meta"></div></div>

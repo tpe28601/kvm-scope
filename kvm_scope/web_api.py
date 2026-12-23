@@ -479,6 +479,22 @@ class Api:
                                                full=body.get("full") is True))
         if method == "GET" and path == "/api/screen/last":
             return ok(self.service.last_screen)
+        # ----- test cases (the page only; on purpose not offered as MCP tools) -----
+        if method == "GET" and path == "/api/cases":
+            return ok({"cases": self.service.cases.list(), "folder": str(self.service.cases.dir)})
+        if method == "POST" and path == "/api/cases/save":
+            return ok(self.service.save_case(body_int(body, "seq", -1, 0, 2 ** 53), body_opt_str(body, "case_id"),
+                                             body_opt_str(body, "name") or "", body_opt_str(body, "sut_id") or ""), 201)
+        match = re.fullmatch(r"/api/cases/([0-9A-Za-z-]{1,40})(?:/(update|delete|frame/(\d{1,2})))?", path)
+        if match and match[3] and method == "GET":
+            return 200, Download(self.service.cases.frame(match[1], int(match[3])), f"frame-{match[3]}.jpg",
+                                 content_type="image/jpeg")
+        if match and not match[2] and method == "GET":
+            return ok(self.service.cases.get(match[1]))
+        if match and match[2] == "update" and method == "POST":
+            return ok(self.service.cases.update(match[1], body_opt_str(body, "name"), body.get("answers")))
+        if match and match[2] == "delete" and method == "POST":
+            return ok(self.service.cases.delete(match[1]))
         if method == "POST" and path.startswith("/api/bios/") and path[10:] in self.service.BIOS_ACTIONS:
             for field in ("page", "option", "value"):
                 if len(body_opt_str(body, field) or "") > 120:

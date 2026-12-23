@@ -481,10 +481,12 @@ function scrEmpty(msg) {
   $("scr-empty").classList.remove("tb-hidden");
   $("scr-body").classList.add("tb-hidden");
   $("scr-state").classList.add("tb-hidden");
+  $("scr-case").disabled = true;
 }
 function scrShow(r) {
   if (!r) return;
   scrSeq = r.seq;
+  $("scr-case").disabled = false;
   $("scr-empty").classList.add("tb-hidden");
   $("scr-body").classList.remove("tb-hidden");
   const unsure = r.kind === "bios" && r.confidence < 0.5;
@@ -539,6 +541,24 @@ async function scrRead(force) {
   } finally { scrBusy = false; }
 }
 $("scr-read").addEventListener("click", () => scrRead(true));
+
+/* 存成測試案例：存的就是上面顯示的那張畫面（用影格序號指定），不是按下時的新畫面。 */
+let scrCase = null;       // 剛存的案例，捲動頁可以接著加下一張
+async function scrSave(next) {
+  const b = $(next ? "scr-case-next" : "scr-case");
+  b.disabled = true;
+  try {
+    scrCase = await post("/api/cases/save", { seq: scrSeq, sut_id: sutId || "", ...(next && scrCase ? { case_id: scrCase.id } : {}) });
+    $("scr-saved-text").textContent = `已存成測試案例「${scrCase.name}」，共 ${scrCase.frames} 張畫面。`
+      + (scrCase.not_steady ? "有畫面停住或還在變，會照這個狀態記下來。" : "");
+    $("scr-saved").classList.remove("tb-hidden");
+  } catch (err) {
+    fail(/^(NOT_FOUND|HTTP_404)/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能存。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
+  } finally { b.disabled = false; }
+}
+$("scr-case").addEventListener("click", () => scrSave(false));
+$("scr-case-next").addEventListener("click", () => scrSave(true));
+$("scr-case-close").addEventListener("click", () => $("scr-saved").classList.add("tb-hidden"));
 scrTimer = setInterval(() => { if ($("scr-auto").checked) scrRead(false); }, 1000);
 setTimeout(() => scrSetView(scrView), 0);   // vidLast 在下面才宣告
 

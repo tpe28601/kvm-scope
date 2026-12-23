@@ -1,0 +1,267 @@
+"""Test cases: real screens kept with what was read from them.
+
+A case is one screen, or several taken while scrolling one page. For every
+frame the original JPEG is kept (never resized or encoded again) together with
+the OCR read and the structure made from that same frame, and what was known
+about the picture then: its number, age, whether it stood still. The operator
+adds questions with the right answer; replay.py asks them again later.
+
+    cases/<id>/case.json, frame-1.jpg, ...
+    cases/runs/<id>.json                    results of replay.py
+
+Screens can show serial numbers and company data. The folder is in the data
+directory, never in the repo; it is left out of memory packages, no MCP tool
+reads it, and it carries a .gitignore in case someone moves it into a work tree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from .. import __version__
+from .errors import ToolError
+from .storage import _atomic_write, now_ms
+
+FOLDER = "cases"
+FORMAT = 1
+MAX_FRAMES = 20
+MAX_ANSWERS = 50
+MAX_TEXT = 200
+ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
+README = ("這裡是 KVM Scope 的測試案例，畫面可能含機器序號和公司內容。\n"
+          "請留在這台電腦，不要放進公開的 repo，也不要寄出去。\n")
+# What a question is about, and why a screen cannot be answered.
+ASKS = ("option", "focus", "page")
+REASONS = ("not_setup", "boot_menu", "stalled", "unstable", "hidden", "missing_group", "ambiguous", "other")
+FOCUS = ("yes", "no", "na")          # na: this kind of screen marks no focus (driven by the mouse)
+READING = ("ocr.py", "ocr_worker.py", "screen.py", "bios_guard.py", "bios_nav.py", "replay.py")
+STATE = ("seq", "captured_utc_ms", "frame_age_ms", "stalled", "stable", "width", "height", "ocr_mode")
+
+
+def code_version():
+    """The version with a short hash of the code that reads screens: between two
+    releases the number stays the same while that code changes."""
+    digest = hashlib.sha256()
+    for name in READING:
+        path = Path(__file__).with_name(name)
+        if path.is_file():
+            digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    return f"{__version__}+{digest.hexdigest()[:8]}"
+
+
+def new_id():
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + uuid.uuid4().hex[:6]
+
+
+def _bad(message):
+    return ToolError("INVALID_REQUEST", message)
+
+
+def _text(value, field, limit=MAX_TEXT):
+    if value is None:
+        return ""
+    if not isinstance(value, str) or "\0" in value or len(value) > limit:
+        raise _bad(f"{field} 必須是 {limit} 字以內的文字。")
+    return value.strip()
+
+
+def check_answer(raw):
+    """One question with its right answer, only the fields that belong to it."""
+    if not isinstance(raw, dict):
+        raise _bad("答案的格式不對。")
+    ask, decision = raw.get("ask"), raw.get("decision")
+    if ask not in ASKS:
+        raise _bad("題目必須是 option、focus 或 page。")
+    if decision not in ("read", "abstain"):
+        raise _bad("答案必須是 read 或 abstain。")
+    out = {"ask": ask, "decision": decision, "note": _text(raw.get("note"), "備註")}
+    if ask == "option":
+        out["label"] = _text(raw.get("label"), "選項")
+        out["group"] = _text(raw.get("group"), "群組")
+        if not out["label"]:
+            raise _bad("要填問的是哪一個選項。")
+    if decision == "abstain":
+        if raw.get("reason") not in REASONS:
+            raise _bad("要選無法確認的原因。")
+        return dict(out, reason=raw["reason"])
+    out["page"] = _text(raw.get("page"), "頁面")
+    if ask == "page":
+        if not out["page"]:
+            raise _bad("要填頁面名稱。")
+        return out
+    out["label"] = _text(raw.get("label"), "選項")
+    if not out["label"]:
+        raise _bad("要填選項名稱。")
+    out["group"] = _text(raw.get("group"), "群組")
+    out["value"] = _text(raw.get("value"), "目前值")
+    out["focus"] = "yes" if ask == "focus" else raw.get("focus")
+    if out["focus"] not in FOCUS:
+        raise _bad("焦點必須是 yes、no 或 na。")
+    return out
+
+
+class CaseStore:
+    def __init__(self, root):
+        self.dir = Path(root) / FOLDER
+        self.runs_dir = self.dir / "runs"
+        self._lock = threading.RLock()
+
+    def _folder(self):
+        """Made at the first save, with the warning in it."""
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        for name, text in ((".gitignore", "*\n"), ("README.txt", README)):
+            if not (self.dir / name).exists():
+                (self.dir / name).write_text(text, encoding="utf-8")
+
+    def _path(self, case_id):
+        if not isinstance(case_id, str) or not ID.fullmatch(case_id) or not (self.dir / case_id / "case.json").is_file():
+            raise ToolError("CASE_NOT_FOUND", "找不到這個測試案例，可能已經刪除。", 404)
+        return self.dir / case_id
+
+    def _load(self, folder):
+        try:
+            case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+            if case["format"] != FORMAT:
+                raise ValueError("format")
+            return case
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ToolError("CASE_DAMAGED", f"測試案例 {folder.name} 讀不出來（{exc}）。", 422) from exc
+
+    # ----- cases ---------------------------------------------------------------
+    def save(self, screen, read, jpeg, version, case_id=None, name="", sut_id=""):
+        """Keep one frame: a new case, or the next picture of a scrolled page."""
+        name, sut_id = _text(name, "名稱"), _text(sut_id, "SUT")
+        with self._lock:
+            if case_id:
+                folder = self._path(case_id)
+                case = self._load(folder)
+                if len(case["frames"]) >= MAX_FRAMES:
+                    raise ToolError("CASE_FULL", f"一個案例最多 {MAX_FRAMES} 張畫面。", 409)
+                if case["frames"][-1]["seq"] == screen["seq"]:
+                    raise ToolError("SAME_FRAME", "這張畫面已經在案例裡了，先捲動再加下一張。", 409)
+            else:
+                self._folder()
+                folder = self.dir / new_id()
+                folder.mkdir()
+                case = {"format": FORMAT, "id": folder.name, "name": name or screen.get("page") or screen["kind"],
+                        "sut_id": sut_id, "created_utc_ms": now_ms(), "frames": [], "answers": []}
+            file = f"frame-{len(case['frames']) + 1}.jpg"
+            try:
+                (folder / file).write_bytes(jpeg)
+                case["frames"].append({k: screen.get(k) for k in STATE} | {
+                    "file": file, "sha256": hashlib.sha256(jpeg).hexdigest(), "tool_version": version,
+                    "read": read, "screen": screen})
+                _atomic_write(folder / "case.json", case)
+            except OSError as exc:
+                if not case_id:
+                    shutil.rmtree(folder, ignore_errors=True)
+                raise ToolError("CASE_NOT_SAVED", f"測試案例沒有存成：{exc}", 500) from exc
+            return self.brief(case)
+
+    @staticmethod
+    def brief(case):
+        first = case["frames"][0]
+        return {k: case[k] for k in ("id", "name", "sut_id", "created_utc_ms")} | {
+            "frames": len(case["frames"]), "kind": first["screen"]["kind"], "page": first["screen"].get("page"),
+            "answers": len(case["answers"]),
+            "not_steady": any(f["stalled"] or not f["stable"] for f in case["frames"])}
+
+    def list(self):
+        out = []
+        for folder in sorted(self.dir.glob("*"), reverse=True) if self.dir.is_dir() else []:
+            if not ID.fullmatch(folder.name) or not (folder / "case.json").is_file():
+                continue
+            try:
+                out.append(self.brief(self._load(folder)))
+            except ToolError as exc:
+                out.append({"id": folder.name, "name": folder.name, "damaged": exc.message})
+        return out
+
+    def get(self, case_id):
+        """A case without the raw OCR reads, for the page."""
+        case = self._load(self._path(case_id))
+        for frame in case["frames"]:
+            frame.pop("read")
+        return case
+
+    def full(self, case_id):
+        return self._load(self._path(case_id))
+
+    def frame(self, case_id, number, case=None):
+        """The stored bytes; an error when they are not the ones saved."""
+        folder = self._path(case_id)
+        case = case or self._load(folder)
+        if not 1 <= number <= len(case["frames"]):
+            raise ToolError("CASE_NOT_FOUND", "這個案例沒有這張畫面。", 404)
+        frame = case["frames"][number - 1]
+        try:
+            data = (folder / f"frame-{number}.jpg").read_bytes()
+        except OSError as exc:
+            raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面讀不出來。", 422) from exc
+        if hashlib.sha256(data).hexdigest() != frame["sha256"]:
+            raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面和存檔時不同，不能用來評分。", 422)
+        return data
+
+    def update(self, case_id, name=None, answers=None):
+        """Rename, or replace the list of questions. An answer keeps its id."""
+        with self._lock:
+            folder = self._path(case_id)
+            case = self._load(folder)
+            if name is not None:
+                case["name"] = _text(name, "名稱") or case["name"]
+            if answers is not None:
+                if not isinstance(answers, list) or len(answers) > MAX_ANSWERS:
+                    raise _bad(f"一個案例最多 {MAX_ANSWERS} 題。")
+                known, new = {a["id"] for a in case["answers"]}, []
+                for raw in answers:
+                    answer = check_answer(raw)
+                    keep = raw.get("id") in known and raw["id"] not in {a["id"] for a in new}
+                    new.append(dict(answer, id=raw["id"] if keep else uuid.uuid4().hex[:8]))
+                case["answers"] = new
+            _atomic_write(folder / "case.json", case)
+        return self.get(case_id)
+
+    def delete(self, case_id):
+        with self._lock:
+            shutil.rmtree(self._path(case_id))
+        return {"deleted": case_id}
+
+    # ----- results of replays ----------------------------------------------------
+    def save_run(self, run):
+        with self._lock:
+            self._folder()
+            _atomic_write(self.runs_dir / f"{run['id']}.json", run)
+
+    def _run_path(self, run_id):
+        path = self.runs_dir / f"{run_id}.json"
+        if not isinstance(run_id, str) or not ID.fullmatch(run_id) or not path.is_file():
+            raise ToolError("RUN_NOT_FOUND", "找不到這次評分的結果。", 404)
+        return path
+
+    def run(self, run_id):
+        try:
+            return json.loads(self._run_path(run_id).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ToolError("RUN_DAMAGED", f"評分結果讀不出來：{exc}", 422) from exc
+
+    def runs(self):
+        out = []
+        for path in sorted(self.runs_dir.glob("*.json"), reverse=True) if self.runs_dir.is_dir() else []:
+            if ID.fullmatch(path.stem):
+                try:
+                    run = self.run(path.stem)
+                    out.append({k: run[k] for k in ("id", "created_utc_ms", "reader", "summary")})
+                except (ToolError, KeyError, TypeError):
+                    continue
+        return out
+
+    def delete_run(self, run_id):
+        self._run_path(run_id).unlink()
+        return {"deleted": run_id}

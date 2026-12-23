@@ -155,7 +155,7 @@ class StableReadTests(unittest.TestCase):
         reads = []
         ocr = types.SimpleNamespace(read=lambda jpeg, layout=False: reads.append(jpeg) or dict(
             fixture("text"), ms=5))
-        svc = types.SimpleNamespace(video=video, ocr=ocr, last_screen=None,
+        svc = types.SimpleNamespace(video=video, ocr=ocr, last_screen=None, _reads=[],
                                     framediff=types.SimpleNamespace(check=lambda *a, **k: None))
         from kvm_scope.core.settle import Settler
         svc.settler = Settler(video)
