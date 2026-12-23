@@ -236,10 +236,7 @@ class SecurityMiddlewareTests(WebCase):
         self.assertEqual(body["error"]["code"], "FORBIDDEN_HOST")
 
     def test_rejects_oversized_body(self):
-        # Only announce the size: the service refuses without reading, and Windows may
-        # reset a connection closed with unread input before the client sees the 413.
-        status, body = self.request("POST", "/api/suts", "", headers={
-            "X-Toolbox-Request": "1", "Content-Length": str(web.MAX_BODY + 10)})
+        status, body = self.request("POST", "/api/suts", "x" * (web.MAX_BODY + 10))
         self.assertEqual(status, 413)
 
     def test_rejects_nan_in_json(self):
