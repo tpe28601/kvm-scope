@@ -485,6 +485,17 @@ class Api:
         if method == "POST" and path == "/api/cases/save":
             return ok(self.service.save_case(body_int(body, "seq", -1, 0, 2 ** 53), body_opt_str(body, "case_id"),
                                              body_opt_str(body, "name") or "", body_opt_str(body, "sut_id") or ""), 201)
+        if method == "POST" and path == "/api/cases/replay":
+            return ok(self.service.replay_cases(body_str(body, "mode")), 202)
+        if method == "GET" and path == "/api/cases/replay":
+            return ok(self.service.replay_status())
+        if method == "GET" and path == "/api/cases/runs":
+            return ok(self.service.cases.runs())
+        if method == "GET" and path == "/api/cases/compare":
+            return ok(self.service.compare_runs(query.get("old", [""])[0], query.get("new", [""])[0]))
+        match = re.fullmatch(r"/api/cases/runs/([0-9A-Za-z-]{1,40})(/delete)?", path)
+        if match and method == ("POST" if match[2] else "GET"):
+            return ok(self.service.cases.delete_run(match[1]) if match[2] else self.service.cases.run(match[1]))
         match = re.fullmatch(r"/api/cases/([0-9A-Za-z-]{1,40})(?:/(update|delete|frame/(\d{1,2})))?", path)
         if match and match[3] and method == "GET":
             return 200, Download(self.service.cases.frame(match[1], int(match[3])), f"frame-{match[3]}.jpg",

@@ -37,7 +37,7 @@ from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
-from . import boot_key
+from . import boot_key, replay
 from .bios_guard import BiosGuard
 from .ocr import OcrReader
 from .ocr_setup import OcrSetup
@@ -154,6 +154,7 @@ class Service:
         self.combos = KeyCombos(self.storage.root)
         self.last_screen = None
         self.cases = CaseStore(self.storage.root)
+        self._replay = None                    # the scoring run in progress, for the page
         self._reads = collections.deque(maxlen=KEEP_READS)     # [screen, read, jpeg] of the same frame
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
                                self.video.frame, lambda jpeg: self.ocr.read(jpeg)["text"],
@@ -168,6 +169,7 @@ class Service:
         self._hid_applied = dict(self.hid_config.requested)
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
+        self._replay_lock = threading.Lock()
         self._bios_busy = threading.Lock()     # one BIOS action at a time
         self._boot_key = None                  # the boot key run in progress, for the page
         self._pointer_busy = threading.Lock()
@@ -483,6 +485,38 @@ class Service:
         if entry is None:
             raise ToolError("SCREEN_GONE", "這張畫面已經換掉了，請按「重新解析」再存一次。", 409)
         return self.cases.save(*entry, version=code_version(), case_id=case_id, name=name, sut_id=sut_id)
+
+    def replay_cases(self, mode):
+        """Score the saved cases again as a task. Reads files only: no capture, no input."""
+        if mode not in replay.MODES:
+            raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules 或 saved。")
+        if mode == "ocr":
+            self.ocr.ensure()
+        with self._replay_lock:
+            if self._replay is not None:
+                raise ToolError("REPLAY_BUSY", "已經在重跑評分，等它跑完或先取消。", 409)
+            self._replay = {"done": 0, "total": 0}
+
+        def progress(done, total):
+            self._replay = dict(self._replay, done=done, total=total)
+
+        def work(cancel):
+            try:
+                out = replay.run(self.cases, mode, lambda jpeg: self.ocr.read(jpeg, layout=True), cancel.is_set, progress)
+                return out and {"id": out["id"], "summary": out["summary"]}
+            finally:
+                self._replay = None
+        task = self.tasks.submit("replay", work)
+        with self._replay_lock:
+            if self._replay is not None:
+                self._replay = dict(self._replay, task_id=task.task_id)
+        return task.snapshot()
+
+    def replay_status(self):
+        return self._replay
+
+    def compare_runs(self, old, new):
+        return replay.compare(self.cases.run(old), self.cases.run(new))
 
     # ----- click_at: relative mouse with a look after every move (cursor.py) -----
     POINTER_TRIES = 3          # corrections after the first move

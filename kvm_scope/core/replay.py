@@ -1,0 +1,224 @@
+"""Ask the saved test cases again and score the answers.
+
+Works on the files of cases.py alone: no capture card, keyboard, mouse or
+setting is touched. The answer is what the BIOS actions would conclude from the
+same screens: they give no answer on a screen that is no Setup, stands still
+without new frames, is still changing, or shows the option twice.
+
+A reader turns a case into screens; three come from KVM Scope itself:
+
+    ocr      read the stored pictures again, then the rules (screen.py, bios_nav.py)
+    rules    the stored OCR read, only the rules again (no OCR needed)
+    saved    what was made of the screen when it was saved
+
+Another way of reading only has to fill ``got`` (see answer()) for each question;
+score() and compare() do not care where it came from.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import statistics
+
+from . import screen
+from .bios_nav import PageRows, find, find_option, groups_of, same, squash
+from .cases import code_version, new_id
+from .errors import ToolError
+from .storage import now_ms
+
+MODES = ("ocr", "rules", "saved")
+FIELDS = ("page", "group", "label", "value", "focus")
+SURE = 0.5                   # below this confidence read_screen's caller is told to look for itself
+
+
+def _steady(screens):
+    """The reason these screens are not read at all, or None."""
+    for s in screens:
+        if s.get("kind") == "boot_menu":
+            return "boot_menu"
+        if s.get("kind") != "bios":
+            return "not_setup"
+        if s.get("stalled"):
+            return "stalled"
+        if not s.get("stable", True):
+            return "unstable"
+        if s.get("confidence", 1) < SURE:
+            return "unsure"
+    pages = [s.get("page") for s in screens]
+    if not all(pages):
+        return "no_page"
+    if any(not same(pages[0], p) for p in pages[1:]):
+        return "page_changed"
+    return None
+
+
+def _joined(screens):
+    """The rows of all screens put together, and which of them have the focus on the last."""
+    if len(screens) == 1:
+        rows = screens[0].get("options") or []
+        return rows, {k for k, o in enumerate(rows) if o.get("focused")}, False
+    page, at = PageRows(), []
+    for s in screens:
+        at = page.add(s.get("options") or [])
+    last = screens[-1].get("options") or []
+    return page.rows, {at[k] for k, o in enumerate(last) if o.get("focused")}, page.doubt
+
+
+def answer(screens, question):
+    """{"decision": "read", page, group, label, value, focus} or
+    {"decision": "abstain", "reason", "page", "seen"?}: ``seen`` tells whether an
+    option not found is there under another heading (group) or not at all (label)."""
+    page = screens[-1].get("page")
+    why = _steady(screens)
+    if why:
+        return {"decision": "abstain", "reason": why, "page": page}
+    if question["ask"] == "page":
+        return {"decision": "read", "page": page}
+    rows, focused, doubt = _joined(screens)
+    groups = groups_of(rows)
+    if question["ask"] == "focus":
+        hits, seen = sorted(focused), None
+        if not hits:
+            return {"decision": "abstain", "reason": "no_focus", "page": page}
+    else:
+        label, group = question["label"], question.get("group")
+        hits = [k for k in find_option(f"{group} > {label}" if group else label, rows, groups)
+                if rows[k].get("kind") != "section"]
+        seen = "group" if find(label, [o["label"] for o in rows]) else "label"
+        if not hits:
+            return {"decision": "abstain", "reason": "not_found", "page": page, "seen": seen}
+    if len(hits) > 1:
+        return {"decision": "abstain", "reason": "ambiguous", "page": page, "seen": seen}
+    if doubt:
+        return {"decision": "abstain", "reason": "doubt", "page": page, "seen": seen}
+    k = hits[0]
+    return {"decision": "read", "page": page, "group": groups[k], "label": rows[k]["label"],
+            "value": rows[k].get("value"), "focus": "yes" if k in focused else "no"}
+
+
+def score(right, got):
+    """{"ok", "outcome", "wrong": [fields], "near": [fields read with a small slip]}
+
+    outcome: right / wrong (another answer) / refused (it could be read, but
+    no answer was given) / overclaimed (an answer where none can be known)."""
+    out = {"ok": False, "outcome": "wrong", "wrong": [], "near": []}
+    if right["decision"] == "abstain":
+        ok = got["decision"] == "abstain"
+        return dict(out, ok=ok, outcome="right" if ok else "overclaimed")
+    for field in FIELDS:
+        if field not in right or field == "focus" and right[field] == "na":
+            continue
+        if field == "page" and not right[field]:
+            continue                                # not filled in: not asked
+        want, have = right[field] or "", got.get(field) or ""
+        if got["decision"] == "abstain" and field != "page":
+            continue
+        if not want and not have or squash(want) == squash(have):
+            continue
+        out["near" if want and have and same(want, have) else "wrong"].append(field)
+    if got["decision"] == "abstain":
+        if got.get("seen"):
+            out["wrong"].append(got["seen"])
+        return dict(out, outcome="refused")
+    ok = not out["wrong"]
+    return dict(out, ok=ok, outcome="right" if ok else "wrong")
+
+
+def _count(results):
+    read = [r for r in results if r["right"]["decision"] == "read"]
+    stop = [r for r in results if r["right"]["decision"] == "abstain"]
+    return {"questions": len(results), "ok": sum(r["ok"] for r in results),
+            "readable": {"total": len(read), "ok": sum(r["ok"] for r in read),
+                         "refused": sum(r["outcome"] == "refused" for r in read),
+                         "wrong": sum(r["outcome"] == "wrong" for r in read)},
+            "unreadable": {"total": len(stop), "ok": sum(r["ok"] for r in stop),
+                           "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop)},
+            "fields": {f: sum(f in r["wrong"] for r in read) for f in FIELDS},
+            "near": sum(bool(r["near"]) for r in results)}
+
+
+def summary(results, errors):
+    """Whole answers right, over all, and single pictures apart from scrolled pages."""
+    times = [r["ms"] for r in {r["case_id"]: r for r in results}.values() if r.get("ms") is not None]
+    return _count(results) | {"screens": len({r["case_id"] for r in results}),
+                              "single": _count([r for r in results if r["frames"] == 1]),
+                              "scrolled": _count([r for r in results if r["frames"] > 1]),
+                              "errors": len(errors), "ms": round(statistics.median(times)) if times else None}
+
+
+def fingerprint(right):
+    """Changes when the question or its right answer was edited (not the note)."""
+    return hashlib.sha256(json.dumps({k: v for k, v in right.items() if k not in ("id", "note")}, sort_keys=True,
+                                     ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def _screens(store, case, mode, read):
+    """(screens, ms) of a case; the state of the capture always comes from the file."""
+    out, spent = [], 0
+    for number, frame in enumerate(case["frames"], 1):
+        jpeg = store.frame(case["id"], number, case)       # also checks that it is the saved picture
+        if mode == "saved":
+            s = frame["screen"]
+        else:
+            got = read(jpeg) if mode == "ocr" else frame["read"]
+            spent += got.get("ms", 0) if mode == "ocr" else 0
+            s = screen.parse(got)
+        out.append(dict(s, stalled=frame["stalled"], stable=frame["stable"]))
+    return out, spent if mode == "ocr" else None
+
+
+def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, total: None):
+    """Score every case that has questions and keep the result. None when cancelled."""
+    if mode not in MODES:
+        raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules 或 saved。")
+    listed = store.list()
+    ids = [c["id"] for c in listed if c.get("answers")]
+    errors = [{"case_id": c["id"], "name": c["name"], "error": c["damaged"]} for c in listed if "damaged" in c]
+    if not ids:
+        raise ToolError("NO_ANSWERS", "還沒有標好答案的案例，先在「測試案例」標正確答案。", 409)
+    results = []
+    for done, case_id in enumerate(ids):
+        if cancelled():
+            return None
+        progress(done, len(ids))
+        try:
+            case = store.full(case_id)
+            screens, ms = _screens(store, case, mode, read)
+        except ToolError as exc:
+            if exc.code == "CASE_NOT_FOUND":
+                continue                            # deleted meanwhile
+            if exc.code != "CASE_DAMAGED":
+                raise                               # OCR does not work: no result is better than half of one
+            errors.append({"case_id": case_id, "name": case_id, "error": exc.message})
+            continue
+        for right in case["answers"]:
+            got = answer(screens, right)
+            results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
+                            "right": right, "fingerprint": fingerprint(right), "got": got, "ms": ms} | score(right, got))
+    if cancelled():
+        return None
+    out = {"format": 1, "id": new_id(), "created_utc_ms": now_ms(),
+           "reader": {"name": "kvm-scope", "mode": mode, "version": code_version()},
+           "summary": summary(results, errors), "results": results, "errors": errors}
+    store.save_run(out)
+    progress(len(ids), len(ids))
+    return out
+
+
+def compare(old, new):
+    """What changed between two results. Only questions both have with the same right
+    answer count; ``skipped`` says how many do not."""
+    a, b = ({(r["case_id"], r["answer_id"]): r for r in run["results"]} for run in (old, new))
+    both = [k for k in b if k in a and a[k]["fingerprint"] == b[k]["fingerprint"]]
+
+    def item(k):
+        return {"case_id": k[0], "answer_id": k[1], "name": b[k]["name"], "right": b[k]["right"],
+                "old": a[k]["got"], "new": b[k]["got"], "old_outcome": a[k]["outcome"], "outcome": b[k]["outcome"]}
+    return {"old": old["id"], "new": new["id"], "same_questions": len(both),
+            "old_ok": sum(a[k]["ok"] for k in both), "new_ok": sum(b[k]["ok"] for k in both),
+            "worse": [item(k) for k in both if a[k]["ok"] and not b[k]["ok"]],
+            "better": [item(k) for k in both if b[k]["ok"] and not a[k]["ok"]],
+            "still_wrong": [item(k) for k in both if not a[k]["ok"] and not b[k]["ok"]],
+            "skipped": {"edited": sum(k in a and k not in both for k in b),
+                        "only_old": sum(k not in b for k in a), "only_new": sum(k not in a for k in b)}}
