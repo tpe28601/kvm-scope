@@ -116,6 +116,7 @@ class RelPointerTests(unittest.TestCase):
         pick = re.search(r"^function kvmAutoPick\(.*?^\}", APP, re.M | re.S)[0]
         cases = [({"stable": True, "kind": "bios", "confidence": 1}, True),
                  ({"stable": True, "kind": "bios", "confidence": 0.3}, None),   # e.g. a web page about BIOS setup
+                 ({"stable": True, "kind": "boot_menu", "confidence": 0}, True),
                  ({"stable": True, "kind": "os", "confidence": 0}, False),
                  ({"stable": True, "kind": "unknown", "confidence": 0}, None),
                  ({"stable": False, "kind": "bios", "confidence": 1}, None), (None, None)]

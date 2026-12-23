@@ -31,6 +31,9 @@ BIOS_WORDS = ("system setup", "changes were made", "apply changes", "bios setup"
               "setup utility", "aptio setup", "insydeh2o setup", "boot configuration",
               "save & exit", "save and exit", "f10: save", "f9: optimized",
               "f9 setup defaults", "esc: exit")
+# Only inside Setup: not on a logo screen, not in a boot menu that offers "BIOS Setup".
+SETUP_ONLY = ("changes were made", "apply changes", "save & exit", "save and exit", "f9: optimized",
+              "f9 setup defaults")
 _SIDES = {"ControlLeft": "Control", "ControlRight": "Control", "ShiftLeft": "Shift",
           "ShiftRight": "Shift", "AltLeft": "Alt", "AltRight": "Alt",
           "MetaLeft": "Meta", "MetaRight": "Meta"}

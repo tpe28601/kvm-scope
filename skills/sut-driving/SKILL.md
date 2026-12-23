@@ -35,6 +35,7 @@ capture_frame → 判讀畫面 → 最小動作 → 等待 → 再 capture_frame
 
 - **一動一驗證**。連續注入不看結果是事故主要來源。結果可預期又可復原的一串動作可以合成一次 `hid_actions`，那一整串算一動，做完就驗證。
 - **BIOS Setup 裡用高階動作，不要自己一鍵一鍵試**：換頁用 `bios_goto(page)`，讀整頁用 `bios_read_page`，改值用 `bios_set(option, value)`。它們每按一下鍵就重讀畫面確認有照預期變化，沒變就停下來並回報看到什麼（錯誤碼和 `screen`）；照錯誤訊息處理，不要改用 `hid_key` 硬按同一件事。`bios_set` 回傳前後值和變更計數，不會存檔；存檔和離開 Setup 交給操作者。值是用 Space（開關）或 +／- 改的；要按 Enter 開清單選的值、需要按 Enter 進去的子頁面，目前還要自己處理（每一步都用 `read_screen` 驗證）。`read_screen` 的 `tools` 會列出目前畫面適合用的工具。
+- **`read_screen` 回 `kind: boot_menu`（F12 開機選單）時，`bios_*` 會拒絕（`BOOT_MENU`）**：左邊列的是開機裝置，選下去會直接開機。不要改用 `click_at` 去點裝置來代替；要進 Setup 就選選單上的 BIOS Setup，動作前先 `capture_frame`。
 - **`read_screen` 回 `pointer: true`（用滑鼠操作的圖形 Setup）時，不要送方向鍵、Enter、Space**：焦點會跑到上方的開關（`side`），一按就改設定。換頁用 `bios_goto`、讀頁用 `bios_read_page`，它們會改用滑鼠點左側選單和捲軸箭頭。改值時 `bios_set` 會回 `USE_MOUSE` 和位置：先 `capture_frame` 確認，用 `click_at` 點一次，再 `read_screen` 檢查值和變更計數。有些頁（例如開機順序）改了立刻生效，計數器不一定會變。
 - **`AMBIGUOUS_TARGET`：有幾個都像，不要猜**：看 `candidates`，用完整名稱重試；同名選項（例如每個 Port 都有 Status）用「群組 > 名稱」，像 `bios_set("SATA Port 1 > Status", …)`。
 - **`stalled: true` 或 `VIDEO_STALLED`：看到的是舊畫面**，不要照著操作。可能在切換顯示模式、重開機或沒有訊號；等一下再 `read_screen`，一直沒恢復就請操作者看擷取裝置。

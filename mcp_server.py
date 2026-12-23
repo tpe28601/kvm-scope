@@ -178,7 +178,7 @@ TOOLS = {
     "read_screen": tool(
         "Read the SUT's screen as a structure, after waiting until it stops changing (spots that "
         "never stop, such as an animation, are not waited for and are listed in moving): kind "
-        "(bios / uefi_shell / post / os / unknown); for BIOS Setup also the page, the left menu or "
+        "(bios / boot_menu / uefi_shell / post / os / unknown); for BIOS Setup also the page, the left menu or "
         "the tab bar with the selected entry, every option with its current value (switches read "
         "ON/OFF from the picture), which option has the focus, the 'N changes were made' "
         "counter, footer buttons and the key legend. Use this first in BIOS Setup instead of "
@@ -194,7 +194,8 @@ TOOLS = {
         "finishes within about 50 s, otherwise poll get_task.",
         {"sut_id": ID}, ["sut_id"]),
     "bios_goto": tool(
-        "BIOS Setup: go to a page of the tab bar or the left menu by name (OCR slips are "
+        "BIOS Setup only (the F12 boot menu is refused with BOOT_MENU: its left column boots "
+        "devices): go to a page of the tab bar or the left menu by name (OCR slips are "
         "tolerated). Presses arrow keys (and Enter where the menu needs it), or clicks the menu in "
         "a graphical setup driven by the mouse (read_screen says pointer: true), and checks after "
         "each step that the page really changed; stops with what it saw when it did not.",

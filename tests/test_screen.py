@@ -111,6 +111,26 @@ class KindTests(unittest.TestCase):
         self.assertEqual((out["kind"], out["options"], out["confidence"]), ("unknown", [], 0.0))
         self.assertEqual(screen.summary(out), "畫面：unknown")
 
+    MENU = ("One-Time Boot Settings", "Pre-Boot Tasks", "UEFI Boot Devices", "Windows Boot Manager",
+            "ONBOARD NIC (IPV4)", "BIOS SETUP", "Device Configuration")
+
+    def test_boot_menu_is_not_setup(self):
+        out = self.kind(*self.MENU)
+        self.assertEqual((out["kind"], out["menu"], out["page"]), ("boot_menu", [], None))
+        self.assertNotIn("bios_goto", screen.tools_for(out["kind"]))
+        self.assertIn("開機選單", screen.summary(out))
+        self.assertEqual(self.kind(*self.MENU, "System Setup")["kind"], "boot_menu")
+        self.assertEqual(self.kind("Please select boot device:", "UEFI: USB Disk", "Windows Boot Manager",
+                                   "Enter Setup")["kind"], "boot_menu")
+
+    def test_the_boot_page_of_setup_is_still_setup(self):
+        devices = ("Boot Option #1 [Windows Boot Manager]", "Boot Option #2 [UEFI: USB Disk]", "UEFI PXE IPv4")
+        for page in (("System Setup", "Boot Configuration", "One-Time Boot Menu", *devices),
+                     ("BIOS Setup", "Boot Manager", *devices, "0 changes were made"),
+                     ("Aptio Setup", "Boot Menu", *devices, "F10: Save & Exit"),
+                     ("BIOS Setup", "Boot Sequence", *devices)):
+            self.assertEqual(self.kind(*page)["kind"], "bios", page)
+
     def test_empty(self):
         out = screen.parse({"width": 0, "height": 0, "lines": []})
         self.assertEqual(out["kind"], "unknown")

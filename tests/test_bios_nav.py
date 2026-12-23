@@ -150,6 +150,16 @@ class GotoTests(unittest.TestCase):
             n.goto("Boot")
         self.assertEqual((ctx.exception.code, fake.pressed), ("VIDEO_STALLED", []))
 
+    def test_boot_menu_gets_no_input(self):
+        clicks = []
+        for run in (lambda n: n.goto("Boot"), lambda n: n.build_map(), lambda n: n.read_page(),
+                    lambda n: n.set("Turbo Mode", "Disabled")):
+            fake = setup(kind="boot_menu")
+            with self.assertRaises(ToolError) as ctx:
+                run(BiosNav(fake.read, fake.press, click=lambda *a: clicks.append(a)))
+            self.assertEqual((ctx.exception.code, fake.pressed, clicks), ("BOOT_MENU", [], []))
+        self.assertIn("開機裝置", ctx.exception.message)
+
     def test_not_bios(self):
         with self.assertRaises(ToolError) as ctx:
             nav(setup(kind="os")).goto("Boot")

@@ -467,7 +467,7 @@ document.querySelectorAll("#bench-src [data-src]").forEach((b) => b.addEventList
 /* 右側：Log 或「畫面解析」（AI 的 read_screen 看到的樣子）。 */
 var scrView = localStorage.getItem("bench.view") === "screen" ? "screen" : "log";
 var scrBusy = false, scrSeq = 0, scrTimer = null;
-var SCR_KIND = { bios: "BIOS Setup", uefi_shell: "UEFI Shell", post: "開機畫面", os: "作業系統", unknown: "認不出來的畫面" };
+var SCR_KIND = { bios: "BIOS Setup", boot_menu: "開機選單", uefi_shell: "UEFI Shell", post: "開機畫面", os: "作業系統", unknown: "認不出來的畫面" };
 function scrSetView(view) {
   scrView = view;
   localStorage.setItem("bench.view", view);
@@ -2478,7 +2478,7 @@ try { kvmRelSet(localStorage.getItem("kvm-rel-mode") === "1"); } catch { kvmRelS
 var kvmAuto = lsGet("kvm.mouseAuto") !== "0", kvmAutoAt = 0, kvmAutoBusy = false, kvmAutoSize = "";
 function kvmAutoPick(r) {
   if (!r || !r.stable) return null;
-  if (r.kind === "bios" && r.confidence >= 0.5) return true;
+  if ((r.kind === "bios" && r.confidence >= 0.5) || r.kind === "boot_menu") return true;
   return r.kind === "os" ? false : null;
 }
 function kvmAutoShow() {

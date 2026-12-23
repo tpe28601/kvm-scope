@@ -4,7 +4,7 @@
 text colour and background colour, plus focus frames and switches) and works
 out, without any image library:
 
-    kind      bios / uefi_shell / post / os / unknown
+    kind      bios / boot_menu / uefi_shell / post / os / unknown
     style     graphical (a frame marks the focus) or text (colour marks it)
     title     the setup's own title in the header
     changes   the "N changes were made" counter, when the screen shows one
@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 
-from .bios_guard import looks_like_bios
+from .bios_guard import SETUP_ONLY, looks_like_bios
 
 HEADER, FOOTER = 0.08, 0.92          # share of the height
 HELP_FROM = 0.65                     # text-mode help panel starts this far right
@@ -42,6 +42,13 @@ SHELL = re.compile(r"(^|\s)(shell>|fs\d+:\\?\S*>)", re.I)
 POST = re.compile(r"press\s+(f\d+|del|esc|delete)\b|<f\d+>|\bf\d+\s*=\s*\w", re.I)
 OS_WORDS = ("recycle bin", "type here to search", "login:", "password:", "this pc",
             "task manager", "command prompt", "powershell", "ubuntu", "localhost login")
+KEY_NAME = re.compile(r"\bf\d{1,2}\b|\b(del|delete|esc|escape)\b", re.I)
+MENU_SURE = re.compile(r"pre-?\s*boot\s*tasks", re.I)
+SETUP_TITLES = ("system setup", "setup utility", "boot configuration")
+MENU_TITLE = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot\s*(settings|menu)|select\s*(a\s*)?boot\s*device"
+                        r"|boot\s*(device|option)?\s*(menu|manager)", re.I)
+BOOT_DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\bpxe\b|\bipv[46]\b|\bnic\b|\bssd\b|\bhdd\b"
+                         r"|\bnetwork\b|\bhard\s*dis[ck]\b|\bcd|\bdvd", re.I)
 CHANGES = re.compile(r"(\d+)\s*changes?\s*(?:were|was|have\s+been|has\s+been)?\s*made", re.I)
 LEGEND = re.compile(r"^\s*(?:[^\s:：]{1,8}|\S+/\S+)?\s*[:：]\s*\S")
 
@@ -220,8 +227,25 @@ def _pointer_page(found, body, switches, height, out):
     return options
 
 
+def is_boot_menu(text):
+    """The one-time boot menu (F12), not BIOS Setup: a title of its own above a
+    list of devices. Choosing an entry there starts the machine from it, so
+    nothing may treat the list as Setup pages. ``text``: one row per line."""
+    low = text.lower()
+    if CHANGES.search(text) or any(w in low for w in SETUP_ONLY):
+        return False                # Setup has a boot page with the same devices
+    if not MENU_SURE.search(text) and any(w in low for w in SETUP_TITLES):
+        return False
+    # "F12 Boot Menu" on the logo screen is an offer, not the menu.
+    rows = [r for r in text.split("\n") if not KEY_NAME.search(r)]
+    return (any(MENU_TITLE.search(r) and not BOOT_DEVICE.search(r) for r in rows)
+            and sum(bool(BOOT_DEVICE.search(r)) for r in rows) >= 2)
+
+
 def classify(text, has_options):
     low = text.lower()
+    if is_boot_menu(text):
+        return "boot_menu"
     if SHELL.search(text):
         return "uefi_shell"
     if looks_like_bios(text) or (has_options and re.search(r"select (item|screen)|change opt", low)):
@@ -402,7 +426,8 @@ def summary(screen):
     old = (f"注意：畫面已 {screen['frame_age_ms'] / 1000:.0f} 秒沒有更新，這是舊畫面"
            if screen.get("stalled") else None)
     if screen["kind"] != "bios":
-        return f"畫面：{screen['kind']}" + (f" · {old}" if old else "")
+        what = "開機選單（選裝置會直接開機）" if screen["kind"] == "boot_menu" else screen["kind"]
+        return f"畫面：{what}" + (f" · {old}" if old else "")
     parts = [f"BIOS Setup（{'圖形化' if screen['style'] == 'graphical' else '文字模式'}）"]
     if screen["page"]:
         parts.append(f"頁 {screen['page']}")
@@ -419,6 +444,7 @@ def summary(screen):
 # does not try BIOS actions on a shell prompt, or typing into BIOS Setup.
 TOOLS = {
     "bios": ["bios_read_page", "bios_goto", "bios_set", "bios_map_build", "hid_key", "click_at"],
+    "boot_menu": ["capture_frame", "read_screen_text", "hid_key", "click_at"],
     "uefi_shell": ["hid_type", "hid_key", "wait_for_text", "read_screen_text"],
     "post": ["wait_for_text", "hid_key"],
     "os": ["hid_type", "hid_key", "hid_mouse", "click_at", "read_screen_text"],

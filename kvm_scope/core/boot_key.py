@@ -31,6 +31,7 @@ import threading
 import time
 
 from . import framediff, screen
+from .bios_guard import SETUP_ONLY
 from .errors import ToolError
 
 KEYS = tuple(f"F{n}" for n in range(1, 13)) + ("Delete", "Escape")    # never Enter: it boots the default
@@ -50,16 +51,9 @@ NO_SIGNAL = re.compile(r"no\s*(video\s*)?(signal|input)|[无無]\s*[信訊][号�
 LEAVING = re.compile(r"restarting|shutting\s*down|(正在|重新)\s*(重新)?\s*(啟動|启动|開機|关机|關機)|再起動", re.I)
 # The firmware says it took the key: the target is on its way.
 ACCEPTED = re.compile(r"(entering|preparing|loading|starting)\b.{0,24}(setup|boot\s*menu|one.?time)", re.I)
-KEY_NAME = re.compile(r"\bf\d{1,2}\b|\b(del|delete|esc|escape)\b", re.I)
-MENU_TITLE = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot\s*(settings|menu)|select\s*(a\s*)?boot\s*device"
-                        r"|boot\s*(device|option)?\s*(menu|manager)", re.I)
-DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\bpxe\b|\bipv[46]\b|\bnic\b|\bssd\b|\bhdd\b"
-                    r"|\bnetwork\b|\bhard\s*dis[ck]\b|\bcd|\bdvd", re.I)
 # Also printed on the logo screen ("F2 BIOS Setup"), so they need a full page around them.
 SETUP_NAMES = ("system setup", "bios setup", "setup utility", "aptio setup", "insydeh2o setup",
                "boot configuration")
-SETUP_ONLY = ("changes were made", "apply changes", "save & exit", "save and exit", "f9: optimized",
-              "f9 setup defaults")
 OFFER = re.compile(r"\b(setup|boot|menu|enter)\b", re.I)
 MIN_ROWS = 6
 MAX_BOOT_ROWS = 12      # more text than this is not a logo screen (a web page may well say "press F12")
@@ -86,13 +80,11 @@ def judge(lines):
     rows = [" ".join(n["text"] for n in r["parts"]) for r in screen._rows(
         [n for n in lines if n.get("text", "").strip()])]
     text = "\n".join(rows)
-    # "F12 Boot Menu" on the logo screen is an offer, not the menu.
-    plain = [r for r in rows if not KEY_NAME.search(r) and not ACCEPTED.search(r)]
+    plain = [r for r in rows if not screen.KEY_NAME.search(r) and not ACCEPTED.search(r)]
     body = "\n".join(plain).lower()
     if len(rows) <= MIN_ROWS and NO_SIGNAL.search(text):
         return "no_signal"
-    if any(MENU_TITLE.search(r) and not DEVICE.search(r) for r in plain) \
-            and sum(bool(DEVICE.search(r)) for r in plain) >= 2:
+    if screen.is_boot_menu("\n".join(plain)):
         return "boot_menu"
     if any(w in text.lower() for w in SETUP_ONLY) or (
             len(rows) >= MIN_ROWS and any(w in body for w in SETUP_NAMES)):
@@ -101,7 +93,7 @@ def judge(lines):
         return "accepted"
     if LEAVING.search(text):
         return "leaving"
-    if screen.POST.search(text) or any(KEY_NAME.search(r) and OFFER.search(r) for r in rows):
+    if screen.POST.search(text) or any(screen.KEY_NAME.search(r) and OFFER.search(r) for r in rows):
         return "post"
     if screen.SHELL.search(text) or any(w in text.lower() for w in screen.OS_WORDS):
         return "booted"

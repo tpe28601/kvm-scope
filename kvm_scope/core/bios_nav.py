@@ -288,6 +288,9 @@ class BiosNav:
         if self._cancelled():
             raise ToolError("CANCELLED", "已取消。", 409)
         s = self._read()
+        if s.get("kind") == "boot_menu":
+            raise Stop("BOOT_MENU", "目前是開機選單（F12），不是 BIOS Setup。左邊是開機裝置，選下去會直接開機，"
+                       "所以 bios_* 動作在這裡一律不做。要進 BIOS Setup，先看截圖，再選選單上的 BIOS Setup。", s)
         if s.get("kind") != "bios":
             raise Stop("SCREEN_NOT_BIOS", "目前畫面不是 BIOS Setup，bios_* 動作不適用。", s)
         if s.get("stalled"):
