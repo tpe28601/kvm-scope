@@ -355,6 +355,81 @@ class ApiFlowTests(WebCase):
         self.assertEqual(status, 400)
         self.assertEqual(len(self.request("GET", "/api/kvm/combos")[1]["result"]["combos"]), 2)
 
+    def test_boot_key_runs_until_setup_and_can_be_stopped(self):
+        import functools
+        import time as _time
+        from unittest import mock
+        from kvm_scope.core import boot_key
+        from kvm_scope.core.errors import ToolError
+        from tests.test_boot_key import DESKTOP, SETUP
+        self.register_sut()
+
+        def start(**body):
+            status, out = self.request("POST", "/api/hid/boot_key", {"sut_id": "sut-a", "key": "F2", **body})
+            return status, out.get("result") or out["error"]["code"]
+        self.assertEqual(start(), (403, "PERMISSION_DENIED"))
+        self.request("POST", "/api/permission", {"sut_id": "sut-a", "level": "console_hid"})
+        self.assertEqual(start(key="Enter")[0], 400)
+        self.assertEqual(start(key="F10"), (403, "BIOS_KEY_BLOCKED"))
+        self.assertEqual(start(), (409, "VIDEO_NOT_OPEN"))
+
+        service, keys = self.service, []
+        shown = {"now": (120, DESKTOP), "seq": 0}
+
+        def wait_frame(after, timeout):
+            _time.sleep(0.01)
+            shown["seq"] += 1
+            return {"seq": shown["seq"]}, shown["now"]
+
+        def press(sut_id, code, log=True):
+            keys.append((code, log))
+            if len(keys) == 2:
+                shown["now"] = (90, SETUP)
+        service.video.wait_frame, service.kvm.key = wait_frame, press
+        service.video.status = lambda: {"state": "streaming"}
+        service.ocr.ensure, service.ocr.read = lambda: None, lambda jpeg: {"lines": jpeg[1]}
+        fast = functools.partial(boot_key.BootKey, shrink=lambda s: (480, 270, 480, 270, bytes([s[0]]) * 129600))
+
+        def finish(task):
+            for _ in range(500):
+                task = self.request("GET", f"/api/tasks/{task['task_id']}")[1]["result"]
+                if task["state"] != "running":
+                    return task
+                _time.sleep(0.02)
+            self.fail("task did not finish")
+        with mock.patch.object(boot_key, "BootKey", fast), mock.patch.multiple(
+                boot_key, SETTLE_SEC=0.1, DARK_EVERY=0.1, IDLE_READ_EVERY=0.1):
+            status, task = start()
+            self.assertEqual(status, 200, task)
+            self.assertEqual(start(), (409, "BIOS_BUSY"))
+            row = self.request("GET", "/api/suts")[1]["result"][0]["boot_key"]
+            self.assertEqual((row["key"], row["task_id"], row["presses"]), ("F2", task["task_id"], 0))
+            _time.sleep(0.3)
+            self.assertEqual(keys, [])
+            shown["now"] = (0, [])                      # the restart
+            done = finish(task)["result"]
+            self.assertEqual((done["found"], done["screen"], done["still_there"]), (True, "setup", True))
+            self.assertEqual(done["presses"], len(keys))
+            self.assertEqual(keys[0], ("F2", False))
+            self.assertEqual(service.guard.status("sut-a")["same_inputs"], 0)
+            self.assertIsNone(self.request("GET", "/api/suts")[1]["result"][0]["boot_key"])
+            # Stopped by a person: nothing more is sent, and the next run may start.
+            shown["now"] = (0, [])
+            task = start()[1]
+            _time.sleep(0.6)
+            self.request("POST", f"/api/tasks/{task['task_id']}/cancel", {})
+            self.assertEqual(finish(task)["state"], "cancelled")
+            sent = len(keys)
+            _time.sleep(0.3)
+            self.assertEqual(len(keys), sent)
+            # Taking the permission away stops it too.
+            task = start()[1]
+            _time.sleep(0.5)
+            service.kvm.key = mock.Mock(side_effect=ToolError("PERMISSION_DENIED", "no", 403))
+            self.assertEqual(finish(task)["error"]["code"], "PERMISSION_DENIED")
+        events = [e for e in service.events("sut-a")["events"] if e["type"] == "boot.key"]
+        self.assertEqual([e["data"]["reason"] for e in events], ["reached", "cancelled", "PERMISSION_DENIED"])
+
     def test_hid_recover_needs_ch9329(self):
         status, body = self.request("POST", "/api/hid/recover", {"action": "reset"})
         self.assertEqual((status, body["error"]["code"]), (400, "INVALID_REQUEST"))

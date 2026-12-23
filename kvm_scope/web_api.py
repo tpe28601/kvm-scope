@@ -390,6 +390,9 @@ class Api:
                                            repeat=body_int(body, "repeat", 1, 1, 50),
                                            interval_ms=body_int(body, "interval_ms", 100, 0, 5000),
                                            hold_ms=body_int(body, "hold_ms", 60, 0, 10000)))
+        if method == "POST" and path == "/api/hid/boot_key":
+            return ok(self.service.boot_key(body_str(body, "sut_id"), body_str(body, "key"),
+                                            timeout_sec=body_int(body, "timeout_sec", 120, 10, 300)))
         if method == "POST" and path == "/api/hid/type":
             self.service.ai_input(body_str(body, "sut_id"))
             return ok(self.service.kvm.type_text(body_str(body, "sut_id"), body_str(body, "text"),

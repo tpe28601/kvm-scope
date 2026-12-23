@@ -1,0 +1,258 @@
+"""Press a boot key (F2, F12, ...) while the SUT restarts, until it worked.
+
+The firmware takes the key for only a few seconds, less than an AI needs to look
+at a screen and answer. So the AI asks once, before the restart, and this loop
+watches the picture and presses:
+
+    before the restart   nothing is pressed: keys sent into the running system
+                         or its "Restarting" screen do no good. It counts as
+                         restarted once the screen was black, the capture shows
+                         "no signal", or the picture came back different after
+                         a gap.
+    black, no picture    one press a second (the firmware may be listening)
+    a picture            quick presses, for GRACE_SEC until the text on it has
+                         been read; then on, unless it says to stop. Once a boot
+                         screen was read, the next picture may be the menu:
+                         nothing is pressed until it has been read
+    Setup / boot menu    stop. Nothing is sent any more.
+
+Firmware may keep keys it had no time for and hand them over later, to the menu
+or to what comes after it. That is why presses stop while a new picture is still
+unread, why both kinds are limited in number, and why the result comes SETTLE_SEC
+after the last press, with a second look at the screen.
+
+Everything it touches is passed in, so the tests run it on a simulated machine.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+
+from . import framediff, screen
+from .errors import ToolError
+
+KEYS = tuple(f"F{n}" for n in range(1, 13)) + ("Delete", "Escape")    # never Enter: it boots the default
+DARK_EVERY, LIT_EVERY = 1.0, 0.25       # seconds between presses
+DARK_MAX, LIT_MAX = 30, 24              # presses in one run
+GRACE_SEC = 0.7                         # presses on a picture nobody has read yet
+SETTLE_SEC = 3.0                        # kept quiet after the target appeared
+DARK_SEC = 0.3                          # black this long: not just a redraw
+GAP_SEC = 1.0                           # no new frame this long: no picture
+NEW_PAGE = 0.04                         # share of cells; a spinner or progress bar changes less
+READ_EVERY, IDLE_READ_EVERY = 0.4, 2.0  # seconds between reads after / before the restart
+DARK_LEVEL, DARK_DOTS = 48, 0.0005      # a cursor on a black screen is still black
+_DARK = bytes(range(DARK_LEVEL + 1))
+TAKEN_SEC = 20.0                        # the firmware said it took the key: press no more for this long
+
+NO_SIGNAL = re.compile(r"no\s*(video\s*)?(signal|input)|[无無]\s*[信訊][号號]", re.I)
+LEAVING = re.compile(r"restarting|shutting\s*down|(正在|重新)\s*(重新)?\s*(啟動|启动|開機|关机|關機)|再起動", re.I)
+# The firmware says it took the key: the target is on its way.
+ACCEPTED = re.compile(r"(entering|preparing|loading|starting)\b.{0,24}(setup|boot\s*menu|one.?time)", re.I)
+KEY_NAME = re.compile(r"\bf\d{1,2}\b|\b(del|delete|esc|escape)\b", re.I)
+MENU_TITLE = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot\s*(settings|menu)|select\s*(a\s*)?boot\s*device"
+                        r"|boot\s*(device|option)?\s*(menu|manager)", re.I)
+DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\bpxe\b|\bipv[46]\b|\bnic\b|\bssd\b|\bhdd\b"
+                    r"|\bnetwork\b|\bhard\s*dis[ck]\b|\bcd|\bdvd", re.I)
+# Also printed on the logo screen ("F2 BIOS Setup"), so they need a full page around them.
+SETUP_NAMES = ("system setup", "bios setup", "setup utility", "aptio setup", "insydeh2o setup",
+               "boot configuration")
+SETUP_ONLY = ("changes were made", "apply changes", "save & exit", "save and exit", "f9: optimized",
+              "f9 setup defaults")
+OFFER = re.compile(r"\b(setup|boot|menu|enter)\b", re.I)
+MIN_ROWS = 6
+MAX_BOOT_ROWS = 12      # more text than this is not a logo screen (a web page may well say "press F12")
+
+
+def check_key(text):
+    """The key by its code name, or an error: one key that firmware listens for."""
+    from .hid import parse_combo
+    codes = parse_combo(text)
+    if len(codes) != 1 or codes[0] not in KEYS:
+        raise ToolError("INVALID_REQUEST", "開機熱鍵只能是一個鍵：F1 到 F12、Delete 或 Esc。")
+    return codes[0]
+
+
+def is_dark(grey):
+    pixels = bytes(grey[4])
+    return len(pixels.translate(None, _DARK)) <= len(pixels) * DARK_DOTS
+
+
+def judge(lines):
+    """What a read screen means: setup / boot_menu / accepted / leaving /
+    no_signal / booted (a system or a shell runs) / post (a boot screen that
+    names its keys) / other."""
+    rows = [" ".join(n["text"] for n in r["parts"]) for r in screen._rows(
+        [n for n in lines if n.get("text", "").strip()])]
+    text = "\n".join(rows)
+    # "F12 Boot Menu" on the logo screen is an offer, not the menu.
+    plain = [r for r in rows if not KEY_NAME.search(r) and not ACCEPTED.search(r)]
+    body = "\n".join(plain).lower()
+    if len(rows) <= MIN_ROWS and NO_SIGNAL.search(text):
+        return "no_signal"
+    if any(MENU_TITLE.search(r) and not DEVICE.search(r) for r in plain) \
+            and sum(bool(DEVICE.search(r)) for r in plain) >= 2:
+        return "boot_menu"
+    if any(w in text.lower() for w in SETUP_ONLY) or (
+            len(rows) >= MIN_ROWS and any(w in body for w in SETUP_NAMES)):
+        return "setup"
+    if len(rows) <= MAX_BOOT_ROWS and ACCEPTED.search(text):
+        return "accepted"
+    if LEAVING.search(text):
+        return "leaving"
+    if screen.POST.search(text) or any(KEY_NAME.search(r) and OFFER.search(r) for r in rows):
+        return "post"
+    if screen.SHELL.search(text) or any(w in text.lower() for w in screen.OS_WORDS):
+        return "booted"
+    return "other"
+
+
+class BootKey:
+    def __init__(self, next_frame, read, press, shrink=framediff.shrink, clock=time.monotonic):
+        """``next_frame(after_seq, timeout)`` -> (seq, jpeg) or None; ``read(jpeg)`` ->
+        text lines; ``press()`` presses once and returns False when the key
+        did not get out (the module is away while the SUT restarts)."""
+        self._next, self._read, self._press = next_frame, read, press
+        self._shrink, self._clock = shrink, clock
+        self.presses = {"dark": 0, "lit": 0}
+        self.failed = 0
+        self.armed = False              # the restart was seen
+        self.seen = []                  # what the screens were, in order
+        self._job = None                # the read in progress
+        self._booting = False           # a boot screen was read since the restart
+
+    def total(self):
+        return sum(self.presses.values())
+
+    # ----- reading beside the pressing ----------------------------------------
+    def _start_read(self, jpeg, page, grey):
+        job = {"page": page, "grey": grey, "armed": self.armed, "done": threading.Event(), "lines": None, "error": None}
+
+        def work():
+            try:
+                job["lines"] = self._read(jpeg)
+            except Exception as exc:  # noqa: BLE001 - handed to the loop
+                job["error"] = exc
+            job["done"].set()
+        self._job = job
+        threading.Thread(target=work, daemon=True, name="boot-key-read").start()
+
+    def _finished(self):
+        job = self._job
+        if job is None or not job["done"].is_set():
+            return None
+        self._job = None
+        if job["error"] is not None:
+            raise job["error"]
+        return job
+
+    def _note(self, what):
+        if not self.seen or self.seen[-1] != what:
+            self.seen.append(what)
+
+    @staticmethod
+    def _share(a, b):
+        if a[:4] != b[:4]:
+            return 1.0
+        side = framediff.CELL
+        return len(framediff.changed_cells(a[4], b[4], a[2], a[3])) / ((-(-a[2] // side)) * (-(-a[3] // side)))
+
+    # ----- the loop -------------------------------------------------------------
+    def run(self, cancelled, timeout_sec):
+        clock = self._clock
+        deadline = clock() + timeout_sec
+        seq, frame_at, taken_until = 0, clock(), float("-inf")
+        grey = jpeg = page_grey = read_grey = None
+        page, verdict, unread_since = 0, None, None
+        dark_since, gap, last_press, last_read = None, False, float("-inf"), float("-inf")
+        while not cancelled():
+            now = clock()
+            if now >= deadline:
+                return self._result("timeout")
+            got = self._next(seq, 0.05)
+            now = clock()
+            if got is None:
+                gap = gap or now - frame_at >= GAP_SEC
+            else:
+                seq, jpeg = got
+                grey = self._shrink(jpeg)
+                frame_at = now
+                if is_dark(grey):
+                    dark_since = now if dark_since is None else dark_since
+                    if now - dark_since >= DARK_SEC:
+                        self.armed = True
+                        self._note("dark")
+                    page_grey = verdict = None
+                elif page_grey is None or self._share(page_grey, grey) > NEW_PAGE:
+                    if gap and page_grey is not None:
+                        self.armed = True       # it went away and came back as something else
+                    # A picture that keeps changing gets the grace time once.
+                    if unread_since is None or dark_since is not None or verdict is not None:
+                        unread_since = now
+                    page, page_grey, verdict, dark_since = page + 1, grey, None, None
+                gap = False
+            job = self._finished()
+            if job is not None:
+                what = judge(job["lines"])
+                self._note(what)
+                here = job["page"] == page and page_grey is not None
+                if job["armed"] and what in ("setup", "boot_menu"):
+                    return self._arrived(what, cancelled, seq)
+                if job["armed"] and what == "booted" and self._booting:
+                    return self._result("booted")
+                if what in ("leaving", "booted") and here:
+                    self.armed = self._booting = False          # still (or again) the system from before the restart
+                elif what == "no_signal" or what == "post" and len(job["lines"]) <= MAX_BOOT_ROWS:
+                    self.armed = True
+                elif what == "accepted":
+                    self.armed, taken_until = True, now + TAKEN_SEC
+                if self.armed and what in ("post", "accepted", "other"):
+                    self._booting = True
+                if here:
+                    verdict = what
+            lit = page_grey is not None and not gap
+            if lit and self._job is None and (
+                    read_grey is None or read_grey is not grey and (verdict is None or self._share(read_grey, grey))) \
+                    and now - last_read >= (READ_EVERY if self.armed else IDLE_READ_EVERY):
+                self._start_read(jpeg, page, grey)
+                read_grey, last_read = grey, now
+            if not self.armed or now < taken_until:
+                continue
+            blind = not lit or verdict == "no_signal"
+            if blind:
+                may = self.presses["dark"] < DARK_MAX and now - last_press >= DARK_EVERY
+            else:
+                may = (self.presses["lit"] < LIT_MAX and now - last_press >= LIT_EVERY
+                       and (verdict in ("post", "other")
+                            or verdict is None and not self._booting and now - unread_since < GRACE_SEC))
+            if may and not cancelled():
+                last_press = now
+                if self._press() is False:
+                    self.failed += 1
+                else:
+                    self.presses["dark" if blind else "lit"] += 1
+        return self._result("cancelled")
+
+    def _arrived(self, what, cancelled, seq):
+        """No more keys. Wait for those the firmware may still hold, and look again."""
+        end = self._clock() + SETTLE_SEC
+        jpeg = None
+        while self._clock() < end and not cancelled():
+            got = self._next(seq, 0.1)
+            if got is not None:
+                seq, jpeg = got
+        out = self._result("reached", screen=what)
+        try:
+            now = judge(self._read(jpeg)) if jpeg is not None else None
+        except ToolError:
+            now = None
+        out["still_there"] = now == what
+        if now not in (None, what):
+            out["screen_now"] = now
+        return out
+
+    def _result(self, reason, **more):
+        return {"found": reason == "reached", "reason": reason, **more, "presses": self.total(),
+                "restart_seen": self.armed, "screens": self.seen[-12:],
+                **({"keys_not_sent": self.failed} if self.failed else {})}

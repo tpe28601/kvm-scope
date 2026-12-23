@@ -150,7 +150,7 @@ class McpProtocolTests(unittest.TestCase):
                          "video_status", "capture_frame",
                          "get_session_state", "update_session_state", "search_memory", "memory_brief",
                          "get_device_profile", "get_ui_map", "save_observation",
-                         "save_verified_procedure", "list_procedures", "invalidate_memory", "get_memory",
+                         "save_verified_procedure", "list_procedures", "invalidate_memory", "get_memory", "boot_key",
                           "get_current_project", "list_projects", "hid_actions",
                           "find_howto", "read_howto", "record_screen", "wake_sut", "read_screen", "bios_read_page", "bios_goto", "bios_set", "bios_map_build", "click_at"):
             self.assertIn(required, names)

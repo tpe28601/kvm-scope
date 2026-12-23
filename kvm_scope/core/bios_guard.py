@@ -109,6 +109,11 @@ class BiosGuard:
         if any_input and cfg["stuck_after"]:
             self._count_same(sut_id, cfg["stuck_after"])
 
+    def listed(self, sut_id, combo):
+        """Is this key on the SUT's list? For presses that cannot wait for a look at the screen."""
+        cfg = settings(self._meta_of(sut_id))
+        return cfg["enabled"] and _combo_key(combo) in {_combo_key(k) for k in cfg["block_keys"]}
+
     def _count_same(self, sut_id, limit):
         try:
             _meta, jpeg = self._frame()

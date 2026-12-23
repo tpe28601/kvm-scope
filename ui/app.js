@@ -220,6 +220,7 @@ async function pollState() {
     if (before && before !== lastState.service.pid && curPage === "settings") setTimeout(settingsEnter);   // 服務重開過，頁面上的狀態是舊的
     suts = await get("/api/suts");
     guardNote();
+    bootKeyNote();
     $("svc-dot").className = "tb-dot tb-dot--ok";
     $("svc-text").textContent = "服務正常";
     $("svc").title = `背景服務 ${location.host}`;
@@ -352,6 +353,7 @@ function eventView(e) {
     "hid.type": ["AI 輸入文字", "accent"], "hid.mouse": ["AI 操作滑鼠", "accent"],
     "guard.key_blocked": [`擋下 AI 按 ${[].concat(d.keys || []).join("、")}`, "warn"], "guard.stuck": ["AI 操作後畫面都沒變，已停下", "warn"],
     "guard.released": ["讓 AI 繼續操作", ""],
+    "boot.key": [`AI 開機連按 ${d.key || ""} ${d.presses || 0} 次：${{ reached: d.screen === "boot_menu" ? "進到開機選單" : "進到 BIOS Setup", booted: "沒趕上，系統已開機", timeout: "時間到", cancelled: "被停止" }[d.reason] || "中斷"}`, d.reason === "reached" ? "ok" : "warn"],
     "sut.registered": ["新增 SUT", "ok"], "sut.updated": ["修改 SUT", ""], "sut.removed": ["移除 SUT", "warn"],
     "dut.registered": ["新增 SUT", "ok"], "dut.updated": ["修改 SUT", ""], "dut.removed": ["移除 SUT", "warn"],  // 0.7.0 and older
   };
@@ -3175,6 +3177,20 @@ $("guard-go").addEventListener("click", async () => {
   const d = curSut();
   if (!d) return;
   try { await post(`/api/suts/${enc(d.sut_id)}/guard`, {}); toast("AI 可以繼續操作", "ok"); await pollState(); } catch (e) { fail(e); }
+});
+/* AI 正在連按開機熱鍵：操作者看得到，也能馬上停。 */
+function bootKeyNote() {
+  const d = suts.find((x) => x.boot_key);
+  $("boot-key-note").classList.toggle("tb-hidden", !d);
+  if (!d) return;
+  const b = d.boot_key;
+  $("boot-key-stop").dataset.task = b.task_id;
+  $("boot-key-text").textContent = b.restart_seen
+    ? `AI 正在對 ${sutName(d)} 連按 ${b.key}（已按 ${b.presses} 次），看到 BIOS Setup 或開機選單就會停，最多再 ${b.left_sec} 秒。`
+    : `AI 準備對 ${sutName(d)} 連按 ${b.key}，等它重新開機才會開始按，最多再等 ${b.left_sec} 秒。`;
+}
+$("boot-key-stop").addEventListener("click", async () => {
+  try { await post(`/api/tasks/${enc($("boot-key-stop").dataset.task)}/cancel`, {}); toast("已停止連按", "ok"); await pollState(); } catch (e) { fail(e); }
 });
 async function openSut(d, presetPort) {
   sutMode = d ? "update" : "create";

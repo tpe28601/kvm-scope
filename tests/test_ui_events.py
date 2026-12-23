@@ -18,13 +18,15 @@ class EventViewTests(unittest.TestCase):
                   {"type": "kvm.stop", "data": {"keys": 12, "mouse": 3}},
                   {"type": "kvm.special", "data": {"name": "win", "keys": "MetaLeft"}},
                   {"type": "hid.key", "data": {"keys": "ControlLeft+KeyC"}},
+                  {"type": "boot.key", "data": {"key": "F12", "presses": 9, "reason": "reached", "screen": "boot_menu"}},
                   {"type": "kvm.start"}]
         script = ("const suts = [], PERM_LABEL = {}, sutName = () => '';\n" + view
                   + f"\nconsole.log(JSON.stringify({json.dumps(events)}.map((e) => eventView(e).title)))")
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(json.loads(out.stdout),
-                         ["擋下 AI 按 Escape、F10", "結束操作鍵鼠", "送出特殊鍵 win", "AI 按鍵 ControlLeft+KeyC", "開始操作鍵鼠"])
+                         ["擋下 AI 按 Escape、F10", "結束操作鍵鼠", "送出特殊鍵 win", "AI 按鍵 ControlLeft+KeyC",
+                          "AI 開機連按 F12 9 次：進到開機選單", "開始操作鍵鼠"])
 
 
 if __name__ == "__main__":

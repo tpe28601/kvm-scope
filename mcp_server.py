@@ -136,7 +136,7 @@ TOOLS = {
         "is still running when this returns, poll get_task with the returned task_id.",
         {"session_id": ID, "pattern": {"type": "string", "minLength": 1, "maxLength": 512},
          "timeout_ms": integer(500, 300000), "from_cursor": integer(0, 2**62)}, ["session_id", "pattern"]),
-    "get_task": tool("State and result of an async task (wait_for_log).",
+    "get_task": tool("State and result of an async task (wait_for_log, boot_key, bios_*).",
                      {"task_id": {"type": "string", "pattern": "[0-9a-f]{32}"}}, ["task_id"]),
     "cancel_task": tool("Cancel a running async task.",
                         {"task_id": {"type": "string", "pattern": "[0-9a-f]{32}"}}, ["task_id"]),
@@ -219,6 +219,18 @@ TOOLS = {
         "after a BIOS update). Changes no value and opens no sub-page. Takes minutes: returns a "
         "task; poll get_task.",
         {"sut_id": ID}, ["sut_id"]),
+    "boot_key": tool(
+        "Get into BIOS Setup or the boot menu: press a boot key (F2, F12, Delete, ...) through a "
+        "restart. Call it FIRST, then restart or power on the SUT right away; it returns a task at "
+        "once. It presses nothing until the screen goes black or shows no signal, then presses by "
+        "itself and stops when it reads BIOS Setup or a boot menu, when a system has booted, or at "
+        "timeout_sec (default 120). Poll get_task: found, screen (setup / boot_menu), presses, "
+        "still_there. Send no other key while it runs. cancel_task stops it; the operator can stop "
+        "it on the page too (state cancelled): then ask before starting it again. Needs the capture "
+        "device open and OCR. Do not repeat hid_key for this: late presses are kept by the firmware "
+        "and land in the next screen.",
+        {"sut_id": ID, "key": {"type": "string", "minLength": 1, "maxLength": 20},
+         "timeout_sec": integer(10, 300)}, ["sut_id", "key"]),
     "read_screen_text": tool(
         "Read the text on the captured screen (OCR on this computer). Much cheaper than "
         "capture_frame: use it to check where you are, read a value or find what to click. Each "
@@ -1035,6 +1047,12 @@ class Server:
 
     def tool_bios_map_build(self, sut_id):
         return self._bios("map_build", sut_id, budget=5.0)
+
+    def tool_boot_key(self, sut_id, key, timeout_sec=None):
+        body = {"sut_id": sut_id, "key": key}
+        if timeout_sec is not None:
+            body["timeout_sec"] = timeout_sec
+        return self._post("/api/hid/boot_key", body)
 
     def tool_read_screen_text(self, region=None):
         out = self._post("/api/video/text", {"region": region} if region else {})

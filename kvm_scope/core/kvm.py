@@ -216,7 +216,7 @@ class KvmManager:
             return {"released": self.state.release_all(), "reason": reason}
 
     # ------------------------------------------------------------------ AI tools (MCP)
-    def key(self, sut_id, keys, repeat=1, interval_ms=100, hold_ms=60):
+    def key(self, sut_id, keys, repeat=1, interval_ms=100, hold_ms=60, log=True):
         """Press a key or combo `repeat` times (hid_key), each held ``hold_ms``.
         No UI session needed; the permission gate is the same."""
         self.permissions.require(sut_id, "console_hid")
@@ -242,7 +242,8 @@ class KvmManager:
         info = {"keys": "+".join(codes), "repeat": repeat}
         if hold_ms != 60:
             info["hold_ms"] = hold_ms
-        self._event(sut_id, "hid.key", info)
+        if log:         # a caller that presses for a minute writes one event of its own
+            self._event(sut_id, "hid.key", info)
         return {"keys": codes, "repeat": repeat, "hold_ms": hold_ms}
 
     def type_text(self, sut_id, text, interval_ms=0, speed="safe"):

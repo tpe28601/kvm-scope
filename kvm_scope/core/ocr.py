@@ -203,6 +203,12 @@ class OcrReader:
             self._close()
             self._hello = {}        # another package may be next: what this one could do is no guide
 
+    def ensure(self):
+        """Start the engine now, or raise why it cannot read."""
+        with self._lock:
+            self._start()
+            self._last_use = time.monotonic()
+
     def warm(self):
         """Load the engine in the background (the video was just opened), so the
         first read does not pay for it. Quietly does nothing without OCR."""

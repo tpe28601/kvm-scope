@@ -35,6 +35,7 @@ from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
+from . import boot_key
 from .bios_guard import BiosGuard
 from .ocr import OcrReader
 from .ocr_setup import OcrSetup
@@ -163,6 +164,7 @@ class Service:
         self.memory = MemoryManager(self.storage)
         self.tasks = TaskRunner()
         self._bios_busy = threading.Lock()     # one BIOS action at a time
+        self._boot_key = None                  # the boot key run in progress, for the page
         self._pointer_busy = threading.Lock()
         self._pointer = {}     # sut_id -> {'tip', 'icon', 'scale'}: what click_at last saw
         # Commit-memory sampler + new-task gate (incident 2026-12: 330 GB commit
@@ -308,6 +310,7 @@ class Service:
         rows = self.suts.list()
         for row in rows:
             row["guard"] = self.guard.status(row["sut_id"])
+            row["boot_key"] = self._boot_key_status(row["sut_id"])
         return rows
 
     # ----- capture -----
@@ -635,6 +638,87 @@ class Service:
         except BaseException:
             self._bios_busy.release()
             raise
+
+    # ----- boot key (boot_key.py): press F2 / F12 through a restart -----
+    BOOT_KEY_LOST = {"HID_DISCONNECTED", "HID_NO_RESPONSE", "HID_CHIP_ERROR"}
+
+    def boot_key(self, sut_id, key, timeout_sec=120):
+        """Press ``key`` while the SUT restarts, until BIOS Setup or the boot menu
+        is on the screen. A background task; it does not restart the SUT."""
+        code = boot_key.check_key(key)
+        if not 10 <= int(timeout_sec) <= 300:
+            raise ToolError("INVALID_REQUEST", "timeout_sec 必須落在 10..300。")
+        self.permissions.require(sut_id, "console_hid")
+
+        def allowed():
+            if self.guard.listed(sut_id, code):
+                raise ToolError("BIOS_KEY_BLOCKED",
+                                f"這台 SUT 在 BIOS Setup 不讓 AI 按 {key}，連按時來不及先看畫面，所以不能用來連按。"
+                                "請操作者自己按，或在「設定 › SUT › 編輯」調整。", 403)
+            if self.guard.status(sut_id)["stopped"]:
+                raise ToolError("SCREEN_NOT_CHANGING",
+                                "AI 的鍵鼠操作已經被停下；等操作者在網頁按「讓 AI 繼續」。", 409)
+        allowed()
+        if self.video.status()["state"] == "closed":
+            raise ToolError("VIDEO_NOT_OPEN", "要看著畫面才知道何時停，請先開啟擷取裝置。", 409)
+        self.ocr.ensure()                       # no reading, no way to know when to stop
+        if not self._bios_busy.acquire(blocking=False):
+            raise ToolError("BIOS_BUSY", "另一個 BIOS 動作還在跑；等它做完，或用 cancel_task 取消。", 409)
+
+        def next_frame(after, timeout):
+            got = self.video.wait_frame(after, timeout)
+            if got is None:
+                if self.video.status()["state"] == "closed":
+                    raise ToolError("VIDEO_NOT_OPEN", "擷取裝置被關閉了，看不到畫面，已停止連按。", 409)
+                time.sleep(0.02)                # a lost capture answers at once
+                return None
+            return got[0]["seq"], got[1]
+
+        def press():
+            # Every press is watched, so the same-screen counter does not apply;
+            # permission, the key list and a stop by the guard still do.
+            allowed()
+            try:
+                self.kvm.key(sut_id, code, log=False)
+            except ToolError as exc:
+                if exc.code not in self.BOOT_KEY_LOST:
+                    raise
+                return False                    # the module loses the SUT's USB during a restart
+
+        run = boot_key.BootKey(next_frame, lambda jpeg: self.ocr.read(jpeg)["lines"], press)
+
+        def work(cancel):
+            out = {}
+            try:
+                out = run.run(cancel.is_set, int(timeout_sec))
+                return dict(out, key=code)
+            except ToolError as exc:
+                out = {"reason": exc.code}
+                raise
+            finally:
+                self._boot_key = None
+                self._bios_busy.release()
+                self.storage.append_event(sut_id, "boot.key", {
+                    "key": code, "presses": run.total(), "reason": out.get("reason", "error"),
+                    "screen": out.get("screen")})
+
+        state = self._boot_key = {"sut_id": sut_id, "key": code, "run": run, "task_id": None,
+                                  "until": time.monotonic() + int(timeout_sec)}
+        try:
+            snap = self.tasks.submit("boot_key", work).snapshot()
+        except BaseException:
+            self._boot_key = None
+            self._bios_busy.release()
+            raise
+        state["task_id"] = snap["task_id"]
+        return snap
+
+    def _boot_key_status(self, sut_id):
+        now = self._boot_key
+        if now is None or now["sut_id"] != sut_id or now["task_id"] is None:
+            return None
+        return {"key": now["key"], "task_id": now["task_id"], "presses": now["run"].total(),
+                "restart_seen": now["run"].armed, "left_sec": max(0, round(now["until"] - time.monotonic()))}
 
     def _bios_run(self, sut_id, nav, action, page, option, value):
         platform = self._sut_platform(sut_id)
