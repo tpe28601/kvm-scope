@@ -85,6 +85,33 @@ class RelPointerTests(unittest.TestCase):
         self.assertLessEqual(out["off"], 1.5)
 
 
+    def test_lost_movement_is_seen_in_the_picture_and_made_up(self):
+        code = "".join(re.search(rf"^function {n}\(.*?^\}}", APP, re.M | re.S)[0] + "\n" for n in ("ptrLearn", "ptrFind"))
+        out = self.run_js(code + """
+          const w = 400, h = 300, arrow = [];
+          for (let y = 0; y < 18; y++) for (let x = 0; x <= Math.min(y, 11); x++) arrow.push([x, y, x === 0 || x === Math.min(y, 11) || y === 17 ? 5 : 250]);
+          const frame = (at, bg) => { const g = new Uint8Array(w * h).fill(bg); for (let i = 0; i < g.length; i += 7) g[i] += 4;
+            for (const p of at) for (const [x, y, v] of arrow) g[(p.y + y) * w + p.x + x] = v; return { w, h, g }; };
+          const a = { x: 60, y: 50 }, b = { x: 200, y: 150 };
+          for (const bg of [245, 30, 120]) {                         // white, dark and grey pages
+            const tpl = ptrLearn(frame([a], bg), frame([b], bg), a, b);
+            out["at" + bg] = tpl && ptrFind(frame([{ x: 313, y: 77 }], bg), tpl);
+            out["two" + bg] = tpl && ptrFind(frame([a, b], bg), tpl).clear;
+            out["none" + bg] = tpl && ptrFind(frame([], bg), tpl);
+          }
+          out.near = ptrLearn(frame([a], 245), frame([{ x: 70, y: 50 }], 245), a, { x: 70, y: 50 });
+          out.wrong = ptrLearn(frame([a], 245), frame([b], 245), a, { x: 230, y: 150 });      // the pointer is not where we think
+          await go(300, 200); bios = { x: 180, y: 150 }; await go(500, 400); out.drift = off(500, 400);
+          m.fix(bios.x, bios.y); await idle(); poll(); out.fixed = off(500, 400);""")
+        for bg in (245, 30, 120):
+            self.assertEqual({k: out[f"at{bg}"][k] for k in ("x", "y", "clear")}, {"x": 313, "y": 77, "clear": True})
+            self.assertIs(out[f"two{bg}"], False)
+            self.assertIsNone(out[f"none{bg}"])
+        self.assertIsNone(out["near"])
+        self.assertIsNone(out["wrong"])
+        self.assertGreater(out["drift"], 100)
+        self.assertLessEqual(out["fixed"], 1.5)
+
     def test_automatic_mode_only_switches_when_sure(self):
         pick = re.search(r"^function kvmAutoPick\(.*?^\}", APP, re.M | re.S)[0]
         cases = [({"stable": True, "kind": "bios", "confidence": 1}, True),

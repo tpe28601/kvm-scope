@@ -1481,7 +1481,8 @@ function kvmShowState(title, why) {
   if (kvmKeysOnly) {          // 這時沒有控制列，問題寫在下面那行
     $("kvm-note").textContent = why ? `${title}：${why}` : "";
     $("kvm-note").classList.toggle("tb-hidden", !why);
-  } else if (kvmAway) kvmShowKeys(false);
+  }
+  $("kvm-keypanel").classList.toggle("is-away", kvmAway);      // 斷線時留著面板，連上就能接著按
 }
 function kvmShowDelay(text) { $("kvm-delay").textContent = text; $("fs-delay").textContent = text; }
 function kvmShowKeys(on) {
@@ -1527,10 +1528,10 @@ function kvmPanelHome() {
 /* 面板上的「全部放開」：看不到控制列時才需要。 */
 function kvmReleaseShow() { $("kvm-keys-release").classList.toggle("tb-hidden", !(kvmActive && (kvmKeysOnly || document.fullscreenElement))); }
 function kvmFloatSave() { lsSet("kvm.keysFloat", JSON.stringify(kvmFloat)); }
-$("kvm-keys-float").addEventListener("click", () => { kvmFloat.on = !kvmFloat.on; kvmFloatSave(); kvmPanelHome(); });
+$("kvm-keys-float").addEventListener("click", () => { kvmFloat.on = !kvmFloat.on; kvmFloatSave(); if (!kvmKeysOnly) lsSet(kvmKeysSlot(), "1"); kvmPanelHome(); });
 $("kvm-keys-close").addEventListener("click", () => {
   if (kvmKeysOnly) { kvmStop("operator"); return; }
-  lsSet("kvm.keysOpen", null); kvmShowKeys(false);
+  lsSet(kvmKeysSlot(), null); kvmShowKeys(false);
 });
 {
   const head = $("kvm-keypanel").querySelector(".ba-khead"), panel = $("kvm-keypanel");
@@ -1552,8 +1553,9 @@ $("kvm-keys-close").addEventListener("click", () => {
   new ResizeObserver(kvmFloatPlace).observe(panel);         // 換頁、打開面板時大小會變
   window.addEventListener("resize", kvmFloatPlace);
 }
-/* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕時沒拆下來的會蓋住畫面，先收起來。 */
-function kvmKeysWanted() { return kvmActive && (kvmKeysOnly || ((!document.fullscreenElement || kvmFloat.on) && lsGet("kvm.keysOpen") === "1")); }
+/* 按鍵面板：只用按鈕時一定開著；完整操作時照上次的開關。全螢幕時面板會蓋住一部分畫面，所以另外記；拆下來的兩邊共用。 */
+function kvmKeysSlot() { return document.fullscreenElement && !kvmFloat.on ? "kvm.keysOpenFull" : "kvm.keysOpen"; }
+function kvmKeysWanted() { return kvmActive && (kvmKeysOnly || lsGet(kvmKeysSlot()) === "1"); }
 function kvmSetUi(active) {
   kvmActive = active;
   $("vid-box").classList.toggle("is-kvm", kvmGrab());
@@ -1630,7 +1632,7 @@ $("fs-grab").addEventListener("click", () => fsPeek(true));
 for (const id of ["kvm-keys", "fs-keys"]) $(id).addEventListener("click", () => {
   if (id === "fs-keys" && (!kvmActive || kvmKeysOnly)) { if (kvmActive) kvmStop("operator"); else kvmStart(true); return; }   // 和工具列的「按鍵」一樣
   const open = $("kvm-keypanel").classList.contains("tb-hidden");
-  if (id === "kvm-keys" || kvmFloat.on) lsSet("kvm.keysOpen", open ? "1" : null);
+  lsSet(kvmKeysSlot(), open ? "1" : null);
   kvmShowKeys(open);
 });
 /* 按鍵面板一次只顯示一頁，每台 SUT 各自記住上次看的那頁。 */
@@ -2341,12 +2343,122 @@ function relPointer(push, settled) {
     lost() { run++; aligning = false; pos = null; waiting = []; },
     setScale(x, y) { scale = { x, y }; this.lost(); },
     at(x, y) { this.lost(); pos = { x, y }; },
+    /* 帳上的位置；對齊中或不知道時是 null。 */
+    where() { return aligning || !pos ? null : { x: pos.x, y: pos.y }; },
+    /* 從畫面看到游標其實在 (x, y)：改帳，並補上到目標的位移。 */
+    fix(x, y) { if (aligning || !pos) return; pos = { x, y }; send(); },
   };
 }
+/* 看畫面校正 BIOS 滑鼠。SUT 忙的時候會漏收位移，它不會說，只有畫面看得出來。
+ * 游標停下來後抓一張影格，找出游標實際在哪，和帳上差太多就改帳並補一段位移，不用繞左上角。
+ * 游標的樣子從兩張影格學來；沒把握（找不到、有兩個像的、畫面還在變）就不動。
+ * 影格是 { w, h, g }，g 是灰階；游標樣子是一串 [dx, dy, 灰階]，暗的和亮的各一組。 */
+function ptrLearn(a, b, p, q) {
+  if (a.w !== b.w || a.h !== b.h) return null;
+  if (Math.abs(p.x - q.x) < 48 && Math.abs(p.y - q.y) < 48) return null;      // 太近，新舊游標會疊在一起
+  const px = Math.round(p.x), py = Math.round(p.y), qx = Math.round(q.x), qy = Math.round(q.y), pts = [];
+  const inside = (x, y) => x >= 0 && y >= 0 && x < a.w && y < a.h;
+  for (let dy = -6; dy < 40; dy++) {
+    const row = [];
+    let first = -1, last = -1;
+    for (let dx = -6; dx < 40; dx++) {
+      if (!inside(px + dx, py + dy) || !inside(qx + dx, qy + dy)) continue;
+      const i = (py + dy) * a.w + px + dx, j = (qy + dy) * a.w + qx + dx;
+      if (Math.abs(b.g[j] - a.g[i]) >= 25) continue;
+      // 前後兩個位置長得一樣，而且都和沒有游標時不同，才是游標
+      if (Math.abs(b.g[j] - a.g[j]) > 40 && Math.abs(a.g[i] - b.g[i]) > 40) { if (first < 0) first = row.length; last = row.length; }
+      row.push([dx, dy, (a.g[i] + b.g[j]) >> 1]);
+    }
+    if (first >= 0) pts.push(...row.slice(first, last + 1));      // 白底上的白色游標只看得到框，框裡面也算
+  }
+  if (pts.length < 30) return null;
+  const split = () => {
+    const vs = pts.map((t) => t[2]), lo = Math.min(...vs), hi = Math.max(...vs), mid = (lo + hi) / 2;
+    const dark = pts.filter((t) => t[2] < mid), light = pts.filter((t) => t[2] >= mid);
+    return hi - lo < 60 || dark.length < 8 || light.length < 8 ? null : { dark, light };
+  };
+  const tpl = split();
+  if (tpl) return tpl;
+  // 深色底上的黑框看不出來，只剩一種亮度：把緊貼著的一圈也算進去，才有輪廓可以比對
+  const have = new Set(pts.map((t) => t[0] + "," + t[1]));
+  for (const [x, y] of [...pts]) {
+    for (const [dx, dy] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+      if (have.has(dx + "," + dy) || !inside(px + dx, py + dy) || !inside(qx + dx, qy + dy)) continue;
+      const u = a.g[(py + dy) * a.w + px + dx], v = b.g[(qy + dy) * a.w + qx + dx];
+      if (Math.abs(u - v) < 25) { have.add(dx + "," + dy); pts.push([dx, dy, (u + v) >> 1]); }
+    }
+  }
+  return split();
+}
+/* 游標在影格的哪裡。clear＝只有一個地方像，才能拿來校正。 */
+function ptrFind(f, tpl) {
+  const all = [...tpl.dark, ...tpl.light], xs = all.map((t) => t[0]), ys = all.map((t) => t[1]);
+  const x0 = -Math.min(...xs), x1 = f.w - Math.max(...xs), y0 = -Math.min(...ys), y1 = f.h - Math.max(...ys);
+  const groups = [tpl.dark, tpl.light].map((g) => ({ at: g.map((t) => t[1] * f.w + t[0]), v: g.map((t) => t[2]), max: g.length * 30 }));
+  const [A, B] = groups, hits = [];
+  for (let y = Math.max(0, y0); y < Math.min(f.h, y1); y++) {
+    for (let x = Math.max(0, x0); x < Math.min(f.w, x1); x++) {
+      const o = y * f.w + x;
+      let bad = false, score = 0;
+      for (let k = 0; k < 4 && !bad; k++) bad = Math.abs(f.g[o + A.at[k]] - A.v[k]) > 75 || Math.abs(f.g[o + B.at[k]] - B.v[k]) > 75;
+      for (const g of bad ? [] : groups) {
+        let sum = 0;
+        for (let k = 0; k < g.at.length && sum <= g.max; k++) sum += Math.abs(f.g[o + g.at[k]] - g.v[k]);
+        if (sum > g.max) { bad = true; break; }
+        score += sum / g.max;
+      }
+      if (!bad) hits.push({ x, y, score });
+    }
+  }
+  if (!hits.length) return null;
+  const best = hits.reduce((m, t) => (t.score < m.score ? t : m));
+  return { x: best.x, y: best.y, clear: hits.every((t) => Math.abs(t.x - best.x) <= 4 && Math.abs(t.y - best.y) <= 4) };
+}
+var ptrTpl = null, ptrPrev = null, ptrTimer = 0, ptrRun = 0, ptrMiss = 0, ptrTries = 0, ptrFrom = null;
+function ptrReset() { ptrTpl = ptrPrev = ptrFrom = null; ptrMiss = ptrTries = 0; ptrRun++; clearTimeout(ptrTimer); }
+function ptrLater() { ptrRun++; clearTimeout(ptrTimer); ptrTimer = setTimeout(() => ptrCheck().catch(() => { /* 抓不到影格就下次再看 */ }), 400); }
+async function ptrFrame() {
+  const pic = await createImageBitmap(await kvmFrameBlob()), w = pic.width, h = pic.height;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(pic, 0, 0); pic.close();
+  const d = ctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0, k = 0; i < g.length; i++, k += 4) g[i] = (d[k] * 77 + d[k + 1] * 150 + d[k + 2] * 29) >> 8;
+  return { w, h, g };
+}
+async function ptrCheck() {
+  const run = ptrRun, ready = () => run === ptrRun && kvmGrab() && kvmRelMode && !kvmButtons && !kvmAway && !document.hidden;
+  if (!ready() || !vidLast || vidLast.state !== "running") return;
+  await kvmQueueIdle();
+  const at = kvmRel.where(), near = (a, b, d) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
+  if (!ready() || !at) return;
+  const f = await ptrFrame();
+  if (!ready() || kvmRelFrameSize().join() !== [f.w, f.h].join()) return;
+  if (!ptrTpl) {
+    if (ptrPrev) ptrTpl = ptrLearn(ptrPrev.f, f, ptrPrev.at, at);
+    ptrPrev = ptrTpl ? null : { f, at };
+    return;
+  }
+  const hit = ptrFind(f, ptrTpl);
+  if (!hit) {
+    if (++ptrMiss >= 4) { ptrMiss = 0; ptrTpl = null; ptrPrev = { f, at }; }     // 換了畫面，游標可能長得不一樣：重新學
+    return;
+  }
+  ptrMiss = 0;
+  if (!hit.clear || near(hit, at, 6)) return;
+  await kvmSleep(250);                        // 可能只是還沒收完：再看一次，停在同一個地方才算
+  const again = ready() && ptrFind(await ptrFrame(), ptrTpl);
+  if (!ready()) return;
+  if (!again || !again.clear || !near(again, hit, 2)) { ptrLater(); return; }
+  if (ptrTries >= 3 || (ptrFrom && near(ptrFrom, hit, 3))) { ptrReset(); kvmRel.lost(); return; }     // 補了也沒動：認錯了或 SUT 不收，下次移動重新對齊
+  ptrTries++; ptrFrom = hit;
+  kvmRel.fix(hit.x, hit.y);
+}
 var kvmRelMode = false, kvmAiMouse = 0;
-var kvmRel = relPointer((ev) => kvmPush(ev), async () => { await kvmQueueIdle(); await kvmSleep(320); });
+var kvmRel = relPointer((ev) => { kvmPush(ev); ptrLater(); }, async () => { await kvmQueueIdle(); await kvmSleep(320); });
 function kvmRelScaleLoad() {
   let v = null;
+  ptrReset();
   try { v = JSON.parse(localStorage.getItem("kvm-rel-scale." + sutId)); } catch { /* 沒存過 */ }
   kvmRel.setScale((v && v.x) || 1, (v && v.y) || 1);
 }
@@ -2472,6 +2584,7 @@ function kvmRelFrameSize() {
 }
 function kvmRelMove(e) {
   const p = kvmPos(e, true), [w, h] = kvmRelFrameSize();
+  ptrTries = 0; ptrFrom = null;
   kvmRel.move({ x: p.x * w / 4095, y: p.y * h / 4095 }, w, h);
 }
 /* 鍵盤回到 SUT：離開輸入框；在 Hub 裡是內嵌頁，焦點可能還在外層。 */
@@ -2534,16 +2647,34 @@ window.addEventListener("pagehide", () => {
     headers: { "X-Toolbox-Request": "1", "Content-Type": "application/json" },
     body: JSON.stringify({ reason: "page_closed" }) }).catch(() => {});
 });
-/* 全螢幕＋操作中：Chrome 的鍵盤鎖定讓 Esc、Win 等也能送到 SUT（長按 Esc 離開） */
+/* 全螢幕＋操作中：瀏覽器的鍵盤鎖定讓 Esc、Win 等也能送到 SUT（長按 Esc 離開）。
+ * 瀏覽器只准最外層的頁面鎖定；在 Hub 裡是內嵌頁，要請 Hub 代為鎖定，它會回覆有沒有成功。 */
+var kvmLockAsk = 0;
+function kvmLockShow(ok) {
+  clearTimeout(kvmLockAsk); kvmLockAsk = 0;
+  if (!kvmGrab() || !document.fullscreenElement) return;
+  kvmLocked = ok;
+  if (ok) toast("Esc 和 Win 鍵會送到 SUT；長按 Esc 離開全螢幕", "info", 4000);
+  else toast("這裡攔不到 Esc 和 Win 鍵：請用「按鍵」面板送，或直接用瀏覽器分頁打開 KVM Scope 再全螢幕", "warn", 6000);
+}
 function kvmLockKeyboard() {
-  if (!kvmGrab() || kvmLocked || !document.fullscreenElement) return;
-  if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().then(() => { kvmLocked = true; }).catch(() => {});
+  if (!kvmGrab() || kvmLocked || kvmLockAsk || !document.fullscreenElement) return;
+  if (window.parent !== window) {
+    window.parent.postMessage({ type: "toolbox:keyboard-lock", on: true }, "*");
+    kvmLockAsk = setTimeout(() => kvmLockShow(false), 1500);        // 舊版 Hub 不會回
+  } else if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().then(() => kvmLockShow(true), () => kvmLockShow(false));
+  else kvmLockShow(false);
 }
 function kvmUnlockKeyboard() {
-  if (kvmLocked && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+  clearTimeout(kvmLockAsk); kvmLockAsk = 0;
+  if (window.parent !== window) window.parent.postMessage({ type: "toolbox:keyboard-lock", on: false }, "*");
+  else if (kvmLocked && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
   kvmLocked = false;
 }
-document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement) kvmLockKeyboard(); else kvmLocked = false; });
+window.addEventListener("message", (e) => {
+  if (e.source === window.parent && kvmLockAsk && e.data && e.data.type === "toolbox:keyboard-locked") kvmLockShow(e.data.ok === true);
+});
+document.addEventListener("fullscreenchange", () => { if (document.fullscreenElement) kvmLockKeyboard(); else kvmUnlockKeyboard(); });
 
 async function kvmRcptPoll() {
   try {
