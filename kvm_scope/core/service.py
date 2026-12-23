@@ -841,22 +841,23 @@ class Service:
             s = nav.goto(page)
             return {"page": s.get("page"), "focus": s.get("focus"), "changes": s.get("changes")}
         if page:
-            nav.goto(page)
+            s = nav.goto(page)
         else:
             s = nav.read()
             if not bios_nav.find_option(option, s["options"], bios_nav.groups_of(s["options"])) and pages:
                 where, _o = bios_nav.find_page(pages, option)
                 if where and not nav.is_on(s, where):
-                    nav.goto(where)
+                    s = nav.goto(where)
                     page = where
         # Only one may be on screen while the page has more of that name further down.
-        here = (nav.read().get("page") or page) if pages else None
+        title = s.get("page") or page
+        here = title if pages else None
         for known in (pages[k]["options"] for k in (bios_nav.find(here, [p["name"] for p in pages]) if here else [])):
             groups = [o.get("group") for o in known]
             if len(bios_nav.find_option(option, known, groups)) > 1:
                 bios_nav.pick_option(option, known, groups, None, "OPTION_NOT_FOUND")
-        out = nav.set(option, value)
-        out["page"] = page or (self.last_screen or {}).get("page")
+        out = nav.set(option, value, title)
+        out["page"] = page or title
         if map_version:
             out["map_bios_version"] = map_version
         return out

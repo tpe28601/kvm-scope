@@ -472,6 +472,58 @@ class MouseSetup:
         return dict(out, more=False, scroll=None) if gone else out
 
 
+class DriftTests(unittest.TestCase):
+    """The setup jumps back to the page before by itself after ``GPU`` was reached."""
+
+    A, B = "CPU Configuration", "GPU Configuration"
+
+    def fake(self, times=1, after=1):
+        fake = FakeSetup([(self.A, [opt("Power Management", "Enabled", ["Enabled", "Disabled"]), opt("CPU Fan", "Auto", ["Auto"])]),
+                          (self.B, [opt("Power Management", "Enabled", ["Enabled", "Disabled"]), opt("GPU Fan", "Auto", ["Auto"])])])
+        left, seen = [times], []
+        real = fake.read
+
+        def read():
+            if left[0] and seen[-after:] == [self.B] * after and fake.page == 1:
+                left[0] -= 1
+                fake.page = 0
+            s = real()
+            seen.append(s["page"])
+            return s
+        fake.read = read
+        return fake
+
+    def values(self, fake):
+        return [p[1][0]["value"] for p in fake.pages]
+
+    def test_no_value_is_changed_on_another_page(self):
+        for after in (1, 2, 3, 4):
+            fake = self.fake(after=after)
+            n = nav(fake)
+            n.goto(self.B)
+            try:
+                n.set("Power Management", "Disabled", self.B)
+            except ToolError as exc:
+                self.assertEqual(exc.code, "PAGE_CHANGED")
+            self.assertEqual(self.values(fake)[0], "Enabled", after)
+
+    def test_the_map_reads_the_page_again_or_stops(self):
+        pages = nav(self.fake(), max_steps=500).build_map()["pages"]
+        self.assertEqual([[o["label"] for o in p["options"]] for p in pages],
+                         [["Power Management", "CPU Fan"], ["Power Management", "GPU Fan"]])
+        with self.assertRaises(ToolError) as ctx:
+            nav(self.fake(times=99), max_steps=500).build_map()
+        self.assertEqual((ctx.exception.code, [p["name"] for p in ctx.exception.built["pages"]]), ("PAGE_CHANGED", [self.A]))
+
+    def test_no_value_is_changed_when_the_title_cannot_be_read(self):
+        fake = self.fake(times=0)
+        real = fake.read
+        n = BiosNav(lambda: dict(real(), page=None), fake.press)
+        with self.assertRaises(ToolError) as ctx:
+            n.set("Power Management", "Disabled", self.B)
+        self.assertEqual((ctx.exception.code, fake.pressed), ("PAGE_CHANGED", []))
+
+
 class MouseTests(unittest.TestCase):
     def nav(self, fake, **kw):
         return BiosNav(fake.read, fake.press, click=fake.click, **kw)

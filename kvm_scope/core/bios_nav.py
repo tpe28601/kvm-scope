@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import difflib
 import functools
+import contextlib
 import itertools
 import re
 
@@ -321,6 +322,7 @@ class BiosNav:
     def __init__(self, read, press, cancelled=lambda: False, max_steps=MAX_STEPS, click=None):
         self._click = click
         self._read, self._press, self._cancelled = read, press, cancelled
+        self._on = None        # the page being worked on; another one stops the work
         self.steps = 0
         self.max_steps = max_steps
         self.log = []          # what was pressed and what came of it, for the caller
@@ -338,7 +340,18 @@ class BiosNav:
         if s.get("stalled"):
             raise Stop("VIDEO_STALLED", f"畫面已經 {s['frame_age_ms'] / 1000:.1f} 秒沒有更新，看到的是舊畫面，先停下來。"
                        "確認 SUT 有影像輸出、擷取畫面有在更新，再用 read_screen 看現在在哪裡。", s)
+        if self._on and s.get("page") and not self.is_on(s, self._on):
+            raise Stop("PAGE_CHANGED", f"應該在「{self._on}」，畫面卻變成「{s['page']}」，先停下來。", s)
         return s
+
+    @contextlib.contextmanager
+    def staying_on(self, page):
+        """While inside, every screen read must be ``page`` (None: any page)."""
+        before, self._on = self._on, page
+        try:
+            yield
+        finally:
+            self._on = before
 
     def press(self, keys, repeat=1):
         if repeat <= 0:
@@ -626,10 +639,16 @@ class BiosNav:
             s = self.read()
         raise Stop("PAGE_DID_NOT_MOVE", f"按了方向鍵，還是沒有到「{name}」。", s)
 
-    def read_page(self):
+    def read_page(self, page=None):
         """Every option of the current page, scrolling down if the page is long,
-        then the focus goes back where it was. Values are not touched."""
-        s = self.read()
+        then the focus goes back where it was. Values are not touched. The page
+        must be ``page`` (default: the one shown now) from the first screen to the last."""
+        with self.staying_on(page):
+            s = self.read()
+            self._on = page or s.get("page")
+            return self._read_whole(s)
+
+    def _read_whole(self, s):
         if s.get("pointer"):
             return self._read_by_mouse(s)
         page = PageRows()
@@ -668,9 +687,26 @@ class BiosNav:
         return dict(out, complete=False, note=DOUBT) if page.doubt else out
 
     # ------------------------------------------------------------------ values
-    def set(self, option, value):
-        """Set ``option`` on the current page to ``value`` and check it took."""
-        s = self.focus_to(option)
+    def set(self, option, value, page=None):
+        """Set ``option`` on the current page to ``value`` and check it took. ``page``:
+        the page it must be; no key goes out on another one."""
+        with self.staying_on(page):
+            s = self.read()
+            if page and not s.get("page"):
+                s = self.read()
+                if not s.get("page"):
+                    raise Stop("PAGE_CHANGED", f"要改的是「{page}」的選項，但現在讀不到頁面標題，沒有改值。", s)
+            self._on = page or s.get("page")
+            pressed = self.steps
+            try:
+                return self._set(option, value, s)
+            except Stop as exc:
+                if exc.code == "PAGE_CHANGED" and self.steps > pressed:
+                    exc.message += "剛才的按鍵可能按到別頁，存檔前請確認有沒有改到其他設定。"
+                raise
+
+    def _set(self, option, value, s):
+        s = self.focus_to(option, s)
         opt = focusable(s)[self.focus_index(s)]
         before, changes_before = opt.get("value"), s.get("changes")
         if same(before, value, 0.95):
@@ -717,6 +753,16 @@ class BiosNav:
         return out
 
     # ------------------------------------------------------------------ map
+    def _go_and_read(self, name):
+        """Go to a page and read it; once more when the screen went to another page."""
+        for last in (False, True):
+            self.goto(name)
+            try:
+                return self.read_page(name)
+            except Stop as exc:
+                if last or exc.code != "PAGE_CHANGED":
+                    raise
+
     def build_map(self, on_page=None, on_failed=None):
         """Visit every page of the tab bar or left menu and read it whole.
         Only arrow keys and Enter, or clicks on the left menu; no value is changed.
@@ -730,8 +776,7 @@ class BiosNav:
         pages, failed = [], []
         for name in [t["name"] for t in s[kind]]:
             try:
-                self.goto(name)
-                page = self.read_page()
+                page = self._go_and_read(name)
             except ToolError as exc:
                 if on_failed:
                     on_failed(name, exc)
