@@ -46,7 +46,7 @@ OCR 在「設定 › 模組狀態」安裝，可以線上或離線。
 - [硬體與連線](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/hardware)、[控制列與鍵鼠](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/control)、[HID 設定](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/hid)
 - [畫面解析與 BIOS 導航](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/bios)、[OCR 與貼上文字](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/ocr)、[錄影與聲音](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/recording)
 - [AI 操作（MCP）](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/mcp)、[CLI 與疑難排解](https://tpe28601.github.io/Dev-Toolbox/kvm-scope/#cli)
-- 開發參考：[MCP 用戶端設定](docs/mcp-setup.md)、[CH9329 鮑率](docs/ch9329-baud.md)、[AI 操作手冊](skills/sut-driving/SKILL.md)
+- 開發參考：[MCP 用戶端設定](docs/mcp-setup.md)、[CH9329 鮑率](docs/ch9329-baud.md)、[測試案例與重跑評分](docs/test-cases.md)、[AI 操作手冊](skills/sut-driving/SKILL.md)
 
 ## 資料存放位置
 

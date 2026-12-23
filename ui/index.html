@@ -264,8 +264,8 @@
 
     <!-- ================= 紀錄：UART log＋AI 活動 ================= -->
     <section class="ba-page ba-page--fill" id="records" hidden>
-      <div class="tb-page-head"><div><h1 class="tb-page-head__title">紀錄</h1><div class="tb-page-head__sub">收集過的 UART log 和 AI 做過的事。</div></div>
-        <div class="tb-tabs tb-tabs--line" id="rec-tabs"><button class="tb-tab" type="button" data-tab="rec-log">UART log</button><button class="tb-tab" type="button" data-tab="rec-ai">AI 活動</button></div></div>
+      <div class="tb-page-head"><div><h1 class="tb-page-head__title">紀錄</h1><div class="tb-page-head__sub">收集過的 UART log、AI 做過的事，和存下來的畫面測試案例。</div></div>
+        <div class="tb-tabs tb-tabs--line" id="rec-tabs"><button class="tb-tab" type="button" data-tab="rec-log">UART log</button><button class="tb-tab" type="button" data-tab="rec-ai">AI 活動</button><button class="tb-tab" type="button" data-tab="rec-case">測試案例</button></div></div>
       <div id="rec-log" class="ba-fill">
         <div class="tb-filterbar">
           <select class="tb-select ba-w-auto" id="log-session" aria-label="收集紀錄"></select>
@@ -295,6 +295,30 @@
           <label class="tb-switch"><input type="checkbox" id="act-auto" checked>自動更新</label>
         </div>
         <div class="tb-card ba-scroll"><ol class="tb-timeline" id="act-list"></ol></div>
+      </div>
+      <div id="rec-case" class="ba-fill" hidden>
+        <div class="tb-filterbar">
+          <div class="tb-seg" id="case-view" role="group" aria-label="看案例或評分結果">
+            <button class="tb-seg__btn" type="button" aria-pressed="true" data-view="cases">案例</button>
+            <button class="tb-seg__btn" type="button" aria-pressed="false" data-view="runs">評分結果</button>
+          </div>
+          <span class="tb-filterbar__count" id="case-count"></span><span class="tb-spacer"></span>
+          <span class="tb-small tb-muted" id="case-progress" role="status"></span>
+          <button class="tb-btn tb-hidden" id="case-cancel" type="button">取消</button>
+          <select class="tb-select ba-w-auto" id="case-mode" aria-label="怎麼重跑">
+            <option value="ocr">重新辨識圖片，再跑規則</option><option value="rules">只重跑規則（不用 OCR）</option><option value="saved">存檔當時的結果</option>
+          </select>
+          <button class="tb-btn tb-btn--primary" id="case-run" type="button" title="只讀存下來的檔案，不會動到擷取卡、鍵鼠或設定"><i data-tb-icon="play"></i>重跑評分</button>
+        </div>
+        <div class="tb-small tb-muted">畫面可能含機器序號和公司內容，只存在這台電腦，請不要放進公開的地方。位置：<span class="tb-mono" id="case-folder"></span></div>
+        <div class="ba-cases" id="case-pane">
+          <div class="tb-card ba-cases__list"><div class="tb-list" id="case-list"></div></div>
+          <div class="tb-card ba-cases__one tb-stack" id="case-one"></div>
+        </div>
+        <div class="ba-scroll tb-stack" id="run-pane" hidden>
+          <div class="tb-table-wrap"><table class="tb-table"><thead><tr><th>舊</th><th>新</th><th>時間</th><th>方式</th><th>版本</th><th>整筆正確</th><th>單張</th><th>捲動頁</th><th>讀得出卻沒答</th><th>應拒答卻作答</th><th></th></tr></thead><tbody id="run-list"></tbody></table></div>
+          <div class="tb-stack" id="run-diff"></div>
+        </div>
       </div>
     </section>
 

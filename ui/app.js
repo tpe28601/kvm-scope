@@ -550,10 +550,11 @@ async function scrSave(next) {
   try {
     scrCase = await post("/api/cases/save", { seq: scrSeq, sut_id: sutId || "", ...(next && scrCase ? { case_id: scrCase.id } : {}) });
     $("scr-saved-text").textContent = `已存成測試案例「${scrCase.name}」，共 ${scrCase.frames} 張畫面。`
-      + (scrCase.not_steady ? "有畫面停住或還在變，會照這個狀態記下來。" : "");
+      + (scrCase.not_steady ? "有畫面停住或還在變，會照這個狀態記下來。" : "")
+      + "到 紀錄 › 測試案例 標正確答案。";
     $("scr-saved").classList.remove("tb-hidden");
   } catch (err) {
-    fail(/^(NOT_FOUND|HTTP_404)/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能存。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
+    fail(/^ROUTE_NOT_FOUND/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能存。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
   } finally { b.disabled = false; }
 }
 $("scr-case").addEventListener("click", () => scrSave(false));
@@ -2876,7 +2877,292 @@ function recordsEnter() {
   fillSessionSelect().then(() => { if (histSid && !histRange) { hist.stop(); histFeed.renew(); hist.start(); } });
   fillActivitySutSelect();
   if (recTabs && recTabs.current() === "rec-ai") refreshActivity(true);
+  if (recTabs && recTabs.current() === "rec-case") casesEnter();
 }
+
+/* ---------- 測試案例：存下來的畫面、正確答案、重跑評分 ---------- */
+const CASE_ASK = { option: "某個選項", focus: "目前反白的選項", page: "只看頁面名稱" };
+const CASE_FOCUS = { na: "不適用（用滑鼠操作的畫面）", yes: "有反白", no: "沒有反白" };
+const CASE_REASON = { not_setup: "不是 BIOS Setup", boot_menu: "是開機選單", stalled: "畫面停住，是舊畫面", unstable: "畫面正在切換",
+                      hidden: "被遮住或被切掉", missing_group: "看不到群組標題", ambiguous: "分不出是哪一個", other: "其他" };
+const CASE_GOT = { ...CASE_REASON, unsure: "信心太低", no_page: "找不到頁面名稱", page_changed: "幾張畫面不是同一頁",
+                   no_focus: "找不到反白", not_found: "找不到這個選項", ambiguous: "有好幾個同名的選項", doubt: "捲動前後對不起來" };
+const CASE_FIELD = { page: "頁面", group: "群組", label: "選項", value: "目前值", focus: "焦點" };
+const CASE_MODE = { ocr: "重新辨識", rules: "只跑規則", saved: "存檔當時" };
+const CASE_OUTCOME = { right: "正確", wrong: "答錯", refused: "讀得出卻沒答", overclaimed: "應拒答卻作答" };
+let caseId = null, caseNow = null, caseFrame = 1, caseEdit = null, runPick = { old: null, new: null };
+const caseErr = (err) => fail(/^ROUTE_NOT_FOUND/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能用測試案例。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
+
+function caseTarget(a) {          // 一題或一個回答的文字
+  const name = [a.group, a.label].filter(Boolean).join(" > ");
+  return a.ask === "page" ? "頁面名稱" : a.ask === "focus" ? "反白的選項" : name;
+}
+function caseSays(a) {
+  if (a.decision === "abstain") return `無法確認（${CASE_GOT[a.reason] || a.reason}）`;
+  const out = [a.page && `頁 ${a.page}`, [a.group, a.label].filter(Boolean).join(" > ")];
+  if (a.label) out.push(`值 ${a.value || "（沒有）"}`);
+  if (a.focus === "yes" || a.focus === "no") out.push(CASE_FOCUS[a.focus]);
+  return out.filter(Boolean).join(" · ");
+}
+async function casesEnter() {
+  try {
+    const r = await get("/api/cases");
+    $("case-folder").textContent = r.folder;
+    $("case-count").textContent = r.cases.length ? `${r.cases.length} 個案例，${r.cases.reduce((n, c) => n + (c.answers || 0), 0)} 題` : "";
+    if (!r.cases.some((c) => c.id === caseId)) caseId = (r.cases.find((c) => !c.damaged) || {}).id || null;
+    $("case-list").replaceChildren(...r.cases.map((c) => {
+      const b = el("button", "tb-list__item ba-case" + (c.id === caseId ? " is-active" : ""));
+      b.type = "button";
+      const main = el("span", "ba-case__main");
+      main.append(el("b", "", c.name), el("span", "tb-small tb-muted", c.damaged || `${fmtStamp(c.created_utc_ms)} · ${c.frames} 張畫面`));
+      b.append(main, c.damaged ? badge("讀不出來", "danger") : c.answers ? badge(`${c.answers} 題`, "ok") : badge("還沒標", "warn"));
+      if (!c.damaged) b.addEventListener("click", () => { caseId = c.id; caseFrame = 1; caseEdit = null; casesEnter(); });
+      return b;
+    }));
+    if (!r.cases.length) $("case-list").append(el("p", "tb-muted tb-small", "還沒有案例。到 工作台 › 畫面解析 按「存成測試案例」。"));
+    if (caseEdit === null || !caseNow || caseNow.id !== caseId) await caseShow();
+    caseWatch();
+    if (!$("run-pane").hidden) await runsShow();
+  } catch (err) { caseErr(err); }
+}
+async function caseShow() {
+  const box = $("case-one");
+  if (!caseId) { caseNow = null; box.replaceChildren(el("p", "tb-muted tb-small", "選一個案例來標正確答案。")); return; }
+  const id = caseId;
+  const c = await get(`/api/cases/${id}`);
+  if (id !== caseId) return;
+  caseNow = c;
+  caseDraw();
+}
+function caseDraw() {
+  const c = caseNow, box = $("case-one"), f = c.frames[caseFrame - 1];
+  const headRow = el("div", "tb-row");
+  headRow.append(el("b", "", c.name), el("span", "tb-spacer"),
+    btn("改名", "tb-btn--sm", async () => {
+      const name = await tbPrompt({ title: "案例名稱", label: "名稱", value: c.name });
+      if (name) { try { await post(`/api/cases/${c.id}/update`, { name }); casesEnter(); caseShow(); } catch (err) { caseErr(err); } }
+    }, "pencil"),
+    btn("刪除", "tb-btn--sm", async () => {
+      if (!await tbConfirm({ title: "刪除這個案例？", message: `「${c.name}」的 ${c.frames.length} 張畫面和 ${c.answers.length} 題答案會從這台電腦刪除，無法復原。`, danger: true, accept: "刪除" })) return;
+      try { await post(`/api/cases/${c.id}/delete`); caseId = null; caseEdit = null; casesEnter(); } catch (err) { caseErr(err); }
+    }, "trash-2"));
+  const state = el("div", "tb-small tb-muted", [`影格 ${f.seq}`, `擷取於 ${fmtStamp(f.captured_utc_ms)}`, `讀取時是 ${f.frame_age_ms} ms 前的畫面`,
+    f.stalled ? "畫面停住" : f.stable ? "已穩定" : "還在變", `版本 ${f.tool_version}`].join(" · "));
+  const pick = el("div", "tb-row");
+  if (c.frames.length > 1) c.frames.forEach((_f, k) => {
+    const b = btn(`第 ${k + 1} 張`, "tb-btn--sm" + (k + 1 === caseFrame ? " tb-btn--primary" : ""), () => { caseFrame = k + 1; caseKeep(); caseDraw(); });
+    pick.append(b);
+  });
+  const img = el("img", "ba-case__img");
+  img.alt = `${c.name} 第 ${caseFrame} 張畫面`;
+  const src = `/api/cases/${c.id}/frame/${caseFrame}`;
+  img.src = src; img.title = "點一下用原始大小打開";
+  img.addEventListener("click", () => window.open(src, "_blank", "noopener"));
+  img.addEventListener("error", () => { if (img.isConnected) img.replaceWith(el("p", "tb-small", "這張畫面讀不出來，或和存檔時不同，不會拿來評分。")); });
+  const list = el("div", "tb-list");
+  c.answers.forEach((a, k) => {
+    const item = el("div", "tb-list__item ba-case"), main = el("span", "ba-case__main");
+    main.append(el("b", "", `問：${caseTarget(a)}`), el("span", "tb-small", `答：${caseSays(a)}`));
+    if (a.note) main.append(el("span", "tb-small tb-muted", a.note));
+    item.append(main, btn("修改", "tb-btn--sm", () => { caseEdit = { ...a }; caseDraw(); }),
+      btn("刪除", "tb-btn--sm", () => caseSave(c.answers.filter((_a, i) => i !== k))));
+    list.append(item);
+  });
+  const left = el("div", "ba-case__pic tb-stack"), right = el("div", "tb-stack"), body = el("div", "ba-case__body");
+  left.append(...(c.frames.length > 1 ? [pick] : []), img);
+  right.append(el("h3", "ba-case__h", c.answers.length ? `正確答案（${c.answers.length} 題）` : "正確答案"), list,
+    ...(caseEdit ? [caseForm(f)] : [(() => { const r = el("div", "tb-row"); r.append(btn("加一題", "tb-btn--sm tb-btn--primary", () => {
+      const s = c.frames[caseFrame - 1].screen;
+      caseEdit = { ask: "option", decision: s.kind === "bios" && !f.stalled && f.stable ? "read" : "abstain", page: s.page || "",
+                   focus: s.pointer ? "na" : "no", reason: f.stalled ? "stalled" : !f.stable ? "unstable" : s.kind === "boot_menu" ? "boot_menu" : s.kind !== "bios" ? "not_setup" : "hidden" };
+      if (s.kind !== "bios") caseEdit.ask = "page";
+      caseDraw();
+    }, "plus")); return r; })()]));
+  body.append(left, right);
+  box.replaceChildren(headRow, state, body);
+  renderIcons(box);
+}
+function caseKeep() {             // 換張數或換題型時，留住已經打的字
+  if (!caseEdit) return;
+  for (const n of $("case-one").querySelectorAll("[data-field]")) caseEdit[n.dataset.field] = n.value;
+}
+function caseForm(frame) {
+  const a = caseEdit, form = el("form", "ba-case__form"), read = a.decision === "read";
+  const field = (label, name, hint, options) => {
+    const wrap = el("label", "tb-field"), n = el(options ? "select" : "input", options ? "tb-select" : "tb-input");
+    n.dataset.field = name;
+    if (options) for (const [v, t] of Object.entries(options)) { const o = el("option", "", t); o.value = v; n.append(o); }
+    else { n.maxLength = 200; n.autocomplete = "off"; }
+    n.value = a[name] === undefined || a[name] === null ? (options ? Object.keys(options)[0] : "") : a[name];
+    if (name === "ask" || name === "decision") n.addEventListener("change", () => { caseKeep(); caseDraw(); });
+    wrap.append(el("span", "tb-field__label", label), n);
+    if (hint) wrap.append(el("span", "tb-field__hint", hint));
+    form.append(wrap);
+  };
+  field("問什麼", "ask", "", CASE_ASK);
+  field("看圖片能不能確認", "decision", "", { read: "看得出來", abstain: "應回報無法確認" });
+  if (read) field("頁面", "page", a.ask === "page" ? "" : "留空就不比對");
+  if (a.ask === "option" || (read && a.ask === "focus")) {
+    field("群組", "group", "選項上方的標題；沒有就留空");
+    field("選項", "label");
+  }
+  if (read && a.ask !== "page") {
+    field("目前值", "value", "沒有顯示值就留空");
+    if (a.ask === "option") field("焦點", "focus", caseNow.frames.length > 1 ? "看最後一張畫面" : "", CASE_FOCUS);
+  }
+  if (!read) field("原因", "reason", "", CASE_REASON);
+  field("備註", "note", "不參與評分");
+  const s = frame.screen;
+  if (a.ask !== "page" && (s.options || []).length) {
+    const wrap = el("label", "tb-field ba-case__wide"), n = el("select", "tb-select");
+    n.append(el("option", "", "選一個讀到的選項…"));
+    let group = "";
+    s.options.forEach((o, k) => {
+      if (o.kind === "section") { group = o.label; return; }
+      const x = el("option", "", `${group ? group + " > " : ""}${o.label}：${o.value == null ? "—" : o.value}`);
+      x.value = String(k); x.dataset.group = group; n.append(x);
+    });
+    n.addEventListener("change", () => {
+      const o = s.options[Number(n.value)];
+      caseKeep();
+      Object.assign(caseEdit, { group: n.selectedOptions[0].dataset.group, label: o.label, value: o.value || "", focus: s.pointer ? "na" : o.focused ? "yes" : "no" });
+      caseDraw();
+    });
+    wrap.append(el("span", "tb-field__label", "從讀到的結果帶入"), n,
+      el("span", "tb-field__hint", "這是 KVM Scope 自己讀的，可能有錯。請對照圖片改成正確的再存。"));
+    form.append(wrap);
+  }
+  const foot = el("div", "tb-row ba-case__wide"), ok = btn("存這一題", "tb-btn--sm tb-btn--primary");
+  ok.type = "submit";
+  foot.append(ok, btn("取消", "tb-btn--sm", () => { caseEdit = null; caseDraw(); }));
+  form.append(foot);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    caseKeep();
+    const all = caseNow.answers.slice(), k = all.findIndex((x) => x.id === caseEdit.id);
+    if (caseEdit.id && k >= 0) all[k] = caseEdit; else all.push(caseEdit);
+    caseSave(all);
+  });
+  return form;
+}
+async function caseSave(answers) {
+  try {
+    caseNow = await post(`/api/cases/${caseNow.id}/update`, { answers });
+    caseEdit = null;
+    caseDraw();
+    casesEnter();
+  } catch (err) { caseErr(err); }
+}
+
+/* 評分結果 */
+const caseShare = (n) => (n.questions === undefined ? `${n.ok}/${n.total}` : n.questions ? `${n.ok}/${n.questions}（${Math.round(100 * n.ok / n.questions)}%）` : "—");
+async function runsShow() {
+  const runs = await get("/api/cases/runs");
+  if (!runs.some((r) => r.id === runPick.new)) runPick.new = runs[0] ? runs[0].id : null;
+  if (!runs.some((r) => r.id === runPick.old)) runPick.old = runs[1] ? runs[1].id : null;
+  $("run-list").replaceChildren(...runs.map((r) => {
+    const tr = el("tr"), s = r.summary;
+    for (const side of ["old", "new"]) {
+      const td = el("td"), n = el("input");
+      n.type = "radio"; n.name = "run-" + side; n.checked = runPick[side] === r.id;
+      n.setAttribute("aria-label", side === "old" ? "當成舊的結果" : "當成新的結果");
+      n.addEventListener("change", () => { runPick[side] = r.id; runDiff().catch(caseErr); });
+      td.append(n); tr.append(td);
+    }
+    tr.append(el("td", "", fmtStamp(r.created_utc_ms)), el("td", "", CASE_MODE[r.reader.mode] || r.reader.name), el("td", "tb-mono", r.reader.version || ""),
+      el("td", "", caseShare(s)), el("td", "", caseShare(s.single)), el("td", "", caseShare(s.scrolled)),
+      el("td", "", `${s.readable.refused}/${s.readable.total}`), el("td", "", `${s.unreadable.overclaimed}/${s.unreadable.total}`));
+    const td = el("td");
+    td.append(btn("", "tb-btn--sm tb-btn--icon", async () => {
+      if (!await tbConfirm({ title: "刪除這次評分結果？", message: "案例和正確答案不會刪除。", danger: true, accept: "刪除" })) return;
+      try { await post(`/api/cases/runs/${r.id}/delete`); await runsShow(); } catch (err) { caseErr(err); }
+    }, "trash-2"));
+    td.firstChild.setAttribute("aria-label", "刪除這次評分結果");
+    tr.append(td);
+    return tr;
+  }));
+  if (!runs.length) { const td = el("td", "tb-muted", "還沒有評分結果。標好答案後按「重跑評分」。"); td.colSpan = 11; const tr = el("tr"); tr.append(td); $("run-list").append(tr); }
+  renderIcons($("run-list"));
+  await runDiff();
+}
+function runLines(title, items, kind) {
+  if (!items.length) return [];
+  const card = el("div", "tb-card tb-stack"), list = el("div", "tb-list");
+  const top = el("div", "tb-row");
+  top.append(el("b", "", title), badge(String(items.length), kind));
+  for (const r of items) {
+    const item = el("div", "tb-list__item ba-case"), main = el("span", "ba-case__main");
+    main.append(el("b", "", `${r.name}：${caseTarget(r.right)}`), el("span", "tb-small", `正確答案：${caseSays(r.right)}`));
+    if (r.old) main.append(el("span", "tb-small", `舊：${caseSays(r.old)}`));
+    main.append(el("span", "tb-small", `${r.old ? "新" : "讀到"}：${caseSays(r.new || r.got)}`));
+    if ((r.wrong || []).length) main.append(el("span", "tb-small", `錯在：${r.wrong.map((f) => CASE_FIELD[f]).join("、")}`));
+    item.append(main, badge(CASE_OUTCOME[r.outcome], r.outcome === "right" ? "ok" : r.outcome === "refused" ? "warn" : "danger"),
+      btn("看案例", "tb-btn--sm", () => { caseId = r.case_id; caseFrame = 1; caseEdit = null; caseView("cases"); }));
+    list.append(item);
+  }
+  card.append(top, list);
+  return [card];
+}
+async function runDiff() {
+  const box = $("run-diff");
+  if (!runPick.new) { box.replaceChildren(); return; }
+  const now = await get(`/api/cases/runs/${runPick.new}`), s = now.summary, out = [];
+  if (runPick.old && runPick.old !== runPick.new) {
+    const d = await get(`/api/cases/compare?old=${runPick.old}&new=${runPick.new}`), skip = d.skipped.edited + d.skipped.only_old + d.skipped.only_new;
+    const verdict = d.worse.length ? `有 ${d.worse.length} 題退步` : d.same_questions ? "沒有退步" : "沒有可以比的題目";
+    const card = el("div", "tb-callout" + (d.worse.length ? " tb-callout--warn" : ""));
+    card.append(icon(d.worse.length ? "triangle-alert" : "info"), el("div", "", `和舊的結果比：${verdict}，${d.better.length} 題變好。兩次都有的 ${d.same_questions} 題，答對 ${d.old_ok} → ${d.new_ok}。`
+      + (skip ? `另外 ${skip} 題沒有比（答案改過，或只有一次有）。` : "")));
+    out.push(card, ...runLines("退步：原本對，現在錯", d.worse, "danger"), ...runLines("變好：原本錯，現在對", d.better, "ok"));
+  }
+  const f = Object.entries(s.fields).filter(([, n]) => n).map(([k, n]) => `${CASE_FIELD[k]} ${n}`);
+  out.push(el("div", "tb-small", [`這次 ${s.questions} 題，來自 ${s.screens} 個案例`, f.length ? `錯在：${f.join("、")}` : "",
+    s.near ? `${s.near} 題有小錯字但算對` : "", s.ms != null ? `每個案例辨識約 ${s.ms} ms` : ""].filter(Boolean).join(" · ")));
+  if (now.errors.length) out.push(el("div", "tb-callout tb-callout--warn", `${now.errors.length} 個案例讀不出來，沒有評分：${now.errors.map((x) => x.name).join("、")}`));
+  out.push(...runLines("這次答錯的題目", now.results.filter((r) => !r.ok), "warn"));
+  box.replaceChildren(...out);
+  renderIcons(box);
+}
+function caseView(view) {
+  for (const b of $("case-view").querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.view === view ? "true" : "false");
+  $("case-pane").hidden = view !== "cases";
+  $("run-pane").hidden = view !== "runs";
+  casesEnter();
+}
+for (const b of $("case-view").querySelectorAll("button")) b.addEventListener("click", () => caseView(b.dataset.view));
+
+let caseTask = null, caseTimer = null;
+async function caseWatch() {      // 重新整理頁面後，也接得回正在跑的評分
+  clearTimeout(caseTimer);
+  let p = null;
+  try { p = await get("/api/cases/replay"); } catch { /* 服務重開中，下一輪再看 */ }
+  if (p && p.task_id) caseTask = p.task_id;
+  const busy = !!(p || caseTask);
+  $("case-run").disabled = busy;
+  $("case-cancel").classList.toggle("tb-hidden", !busy);
+  $("case-progress").textContent = p ? `重跑中 ${p.done}/${p.total}` : "";
+  if (p) { caseTimer = setTimeout(caseWatch, 500); return; }
+  if (!caseTask) return;
+  const id = caseTask;
+  caseTask = null;
+  $("case-run").disabled = false;
+  $("case-cancel").classList.add("tb-hidden");
+  try {
+    const t = await get(`/api/tasks/${id}`);
+    if (t.state === "running") { caseTask = id; caseTimer = setTimeout(caseWatch, 500); return; }
+    if (t.state === "error") fail(new Error(t.error.message));
+    else if (t.state === "done") { runPick = { old: runPick.new, new: t.result.id }; toast(`評分完成：${t.result.summary.ok}/${t.result.summary.questions} 題正確`, "ok"); caseView("runs"); }
+  } catch (err) { caseErr(err); }
+}
+$("case-run").addEventListener("click", async () => {
+  $("case-run").disabled = true;
+  try {
+    if (!runPick.new) { const runs = await get("/api/cases/runs"); runPick.new = runs[0] ? runs[0].id : null; }
+    caseTask = (await post("/api/cases/replay", { mode: $("case-mode").value })).task_id;
+    caseWatch();
+  } catch (err) { $("case-run").disabled = false; caseErr(/^OCR_NOT_INSTALLED/.test(err.message) ? new Error("還沒安裝文字辨識（OCR），可以先選「只重跑規則」。") : err); }
+});
+$("case-cancel").addEventListener("click", () => { if (caseTask) post(`/api/tasks/${caseTask}/cancel`).catch(caseErr); });
 
 /* =====================================================================
  * 記憶
@@ -3447,6 +3733,7 @@ async function refreshDiag() {
  * ===================================================================== */
 recTabs = tbTabs("#rec-tabs", { key: "ba.rec", onChange: (id) => {
   if (id === "rec-ai") refreshActivity(true);
+  else if (id === "rec-case") casesEnter();
   else if (histSid && !histRange) { hist.stop(); histFeed.renew(); hist.start(); }
 } });
 setNav = tbSubnav("#settings-nav", { key: "ba.set", onChange: (id) => {
