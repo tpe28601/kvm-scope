@@ -126,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        # 請瀏覽器給這個 origin 獨立的執行緒：工具之間、工具和 Hub 不會互相拖慢
+        self.send_header("Origin-Agent-Cluster", "?1")
         ancestors = " ".join(("'self'", *self.server.hub_origins))
         # The Hub's tool-theme.css is injected by tb-theme.js when embedded; without
         # these sources the Hub background styles (incl. glass) silently never load.
