@@ -11,10 +11,11 @@ watches the picture and presses:
                          black for OFF_SEC, or the capture shows "no signal". A
                          short black flash, or a black screen that ends with the
                          same picture as before, was no restart. After a short
-                         black or a gap without frames the new picture is read
-                         first, and only one that names boot keys counts. The
-                         same text without any of that before it is a page
-                         about boot keys, not a boot screen.
+                         black or a gap without frames nothing is sure yet: the
+                         new picture is read first, and only a bare list of boot
+                         keys ("F2 BIOS Setup") counts, pressed at only while it
+                         stays on the screen. Sentences about boot keys can be a
+                         page on the running system, and get no key.
     black, no picture    one press a second (the firmware may be listening)
     a picture            quick presses, for GRACE_SEC until the text on it has
                          been read; then on, unless it says to stop. Once a boot
@@ -63,7 +64,12 @@ ACCEPTED = re.compile(r"(entering|preparing|loading|starting)\b.{0,24}(setup|boo
 # Also printed on the logo screen ("F2 BIOS Setup"), so they need a full page around them.
 SETUP_NAMES = ("system setup", "bios setup", "setup utility", "aptio setup", "insydeh2o setup",
                "boot configuration")
+# Words of a sentence or a window, not of the bare list of keys on a logo screen.
+PROSE = re.compile(r"\b(press|hit|to|for|how|help|the|if|you|your|when|guide|manual|click|use|open|page|file|edit|view|"
+                   r"search|support|www|https?)\b|[.?!。？！]\s*$|說明|说明|如何|教學|按|請|请", re.I)
+LOGO_ROWS, LOGO_WORDS, BRAND_ROWS, BRAND_WORDS = 6, 6, 2, 3
 OFFER = re.compile(r"\b(setup|boot|boot\s*menu|bios|diagnostics?|recovery)\b", re.I)
+BOOT_SCREENS = {"dark", "no_signal", "post", "accepted"}
 RESTARTS = {"leaving", "setup", "boot_menu", "unclear"}        # a black screen after these is a restart
 MIN_ROWS = 6
 MAX_BOOT_ROWS = 12      # more text than this is not a logo screen (a web page may well say "press F12")
@@ -83,12 +89,30 @@ def is_dark(grey):
     return len(pixels.translate(None, _DARK)) <= len(pixels) * DARK_DOTS
 
 
+def _text_rows(lines):
+    return [" ".join(n["text"] for n in r["parts"]) for r in screen._rows(
+        [n for n in lines if n.get("text", "").strip()])]
+
+
+def only_keys(lines):
+    """A bare list of boot keys, with no more than a name beside it. Nothing else is
+    sure to be a logo screen when no restart was seen."""
+    rows = _text_rows(lines)
+    keys = [r for r in rows if screen.KEY_NAME.search(r) and OFFER.search(r)]
+    rest = [r for r in rows if r not in keys]
+    return (0 < len(rows) <= LOGO_ROWS and bool(keys) and not any(PROSE.search(r) for r in rows)
+            and all(len(r.split()) <= LOGO_WORDS for r in keys) and _brand(rest))
+
+
+def _brand(rows):
+    return len(rows) <= BRAND_ROWS and all(len(r.split()) <= BRAND_WORDS for r in rows)
+
+
 def judge(lines):
     """What a read screen means: setup / boot_menu / unclear (one of the two) / accepted / leaving /
     no_signal / booted (a system or a shell runs) / post (a boot screen that
     says what its keys open) / busy (more text than a boot screen) / other."""
-    rows = [" ".join(n["text"] for n in r["parts"]) for r in screen._rows(
-        [n for n in lines if n.get("text", "").strip()])]
+    rows = _text_rows(lines)
     text = "\n".join(rows)
     plain = [r for r in rows if not screen.KEY_NAME.search(r) and not ACCEPTED.search(r)]
     body = "\n".join(plain).lower()
@@ -101,7 +125,8 @@ def judge(lines):
         return "unclear"
     if screen.edits_settings(text) or (
             len(rows) >= MIN_ROWS and any(w in body for w in SETUP_NAMES)):
-        return "setup"
+        menu = any(screen.BOOT_DEVICE.search(r) for r in plain) and not screen.edits_settings(text)
+        return "unclear" if menu else "setup"
     if len(rows) <= MAX_BOOT_ROWS and ACCEPTED.search(text):
         return "accepted"
     # A system's own hints ("Press F2 to rename") are no boot screen.
@@ -125,6 +150,7 @@ class BootKey:
         self.presses = {"dark": 0, "lit": 0}
         self.failed = 0
         self.armed = False              # the restart was seen
+        self._guess = False             # ... but only by a logo screen after a short black or a gap
         self.seen = []                  # what the screens were, in order
         self._job = None                # the read in progress
         self._booting = False           # a boot screen was read since the restart
@@ -174,7 +200,7 @@ class BootKey:
         grey = jpeg = page_grey = read_grey = None
         page, verdict, unread_since = 0, None, None
         came_page, came_at = None, float("-inf")     # the first picture after black or a gap
-        off_only = False                # black for long, but nothing said that a restart was coming
+        off_only = False                # black for long after a running system: the screen may just have been off
         dark_since, gap, last_press, last_read = None, False, float("-inf"), float("-inf")
         before = None                   # the picture before the screen went black
         while not cancelled():
@@ -192,15 +218,16 @@ class BootKey:
                 if is_dark(grey):
                     dark_since = now if dark_since is None else dark_since
                     if now - dark_since >= (DARK_SEC if self._due else OFF_SEC):
-                        off_only = not self._due and "booted" in self.seen and (off_only or not self.armed)
-                        self.armed = True
+                        off_only = (not self._due and bool(set(self.seen) - BOOT_SCREENS)
+                                    and (off_only or self._guess or not self.armed))
+                        self.armed, self._guess = True, False
                         self._note("dark")
                     before = page_grey or before
                     page_grey = verdict = None
                 elif page_grey is None or self._share(page_grey, grey) > NEW_PAGE:
                     if dark_since is not None and before is not None and not self._due \
                             and self._share(before, grey) <= NEW_PAGE:
-                        self.armed = self._booting = False      # only the display was off
+                        self.armed = self._booting = self._guess = False    # only the display was off
                     elif gap or dark_since is not None and now - dark_since >= BLACK_SEC:
                         came_page, came_at, last_read = page + 1, now, float("-inf")
                     # A picture that keeps changing gets the grace time once.
@@ -208,33 +235,37 @@ class BootKey:
                         unread_since = now
                     page, page_grey, verdict, dark_since, before = page + 1, grey, None, None, None
                     if gap:                     # it went away and came back as something else
-                        self.armed = self.armed or self._due
+                        if self._due:
+                            self.armed, self._guess = True, False
                 gap = False
             job = self._finished()
             if job is not None:
                 what = judge(job["lines"])
                 self._note(what)
                 here = job["page"] == page and page_grey is not None
-                fresh = came_page is not None and job["page"] >= came_page and now - came_at < FRESH_SEC
-                if what in ("booted", "busy", "leaving") and fresh:
+                # The first pictures after it, still on the screen, and nothing else read since.
+                fresh = came_page is not None and here and now - came_at < FRESH_SEC
+                logo = what == "accepted" or what == "post" and only_keys(job["lines"])
+                if came_page is not None and job["page"] >= came_page and not logo \
+                        and not (what == "other" and _brand(_text_rows(job["lines"]))):
                     came_page = None                            # that was no boot
                 if job["armed"] and what in ("setup", "boot_menu", "unclear"):
                     return self._arrived(what, cancelled, seq)
                 if job["armed"] and what == "booted" and self._booting:
                     return self._result("booted")
                 if what in ("leaving", "booted") and here:
-                    self.armed = self._booting = False          # still (or again) the system from before the restart
+                    self.armed = self._booting = self._guess = False    # still (or again) the system from before the restart
                 elif what == "no_signal":
-                    self.armed = True
-                elif what in ("post", "accepted") and fresh and len(job["lines"]) <= MAX_BOOT_ROWS:
-                    self.armed = True
+                    self.armed, self._guess = True, False
+                elif logo and fresh and not self.armed:
+                    self.armed = self._guess = True
                 if what == "accepted" and self.armed:
                     taken_until = now + TAKEN_SEC
-                self._due = self._due if not here and what not in RESTARTS else what in RESTARTS or self.armed and what != "booted"
+                self._due = self._due if not here and what not in RESTARTS else what in RESTARTS or self.armed and not self._guess and what != "booted"
                 if self.armed and what in ("post", "accepted", "other"):
                     self._booting = True
                 if here:
-                    verdict = what
+                    verdict = "other page" if self._guess and not logo else what
             lit = page_grey is not None and not gap
             if lit and self._job is None and (
                     read_grey is None or read_grey is not grey and (verdict is None or self._share(read_grey, grey))) \
@@ -244,6 +275,8 @@ class BootKey:
             if not self.armed or now < taken_until:
                 continue
             blind = not lit or verdict == "no_signal"
+            if self._guess and verdict != "post":
+                continue                            # only at the list of keys itself
             if blind:
                 may = self.presses["dark"] < DARK_MAX and now - last_press >= DARK_EVERY
             else:

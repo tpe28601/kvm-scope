@@ -174,6 +174,44 @@ class RunTests(unittest.TestCase):
                     window=(10, 14), target=(230, SETUP), read_sec=.4)
         self.assertTrue(m.run(30)["found"], "the restart still counts")
 
+    HELP = (page("BIOS Help", "How to enter Setup", "Press F2 to enter BIOS Setup", "Press F12 for the boot menu"),
+            page("Press F2 to enter BIOS Setup", "Press F12 for the boot menu"), page("Press F2 to enter BIOS Setup"),
+            page("Support", "F2 BIOS Setup", "F12 Boot Menu"), page("按 F2 進入 BIOS Setup"),
+            page("Notes", "File", "Edit", "F2 BIOS Setup", "F12 Boot Menu"))
+
+    def test_a_page_about_boot_keys_after_a_short_black_or_gap(self):
+        for text in self.HELP:
+            for between in ([(1, 0, [])], [(1.9, 0, [])], [(1.25, None, [])], [(3, None, [])],
+                            [(1, 0, []), (5, 195, page("Notes"))], [(3, None, []), (5, 195, page("Notes"))]):
+                for level in (90, 195):
+                    m = Machine([(4, 120, DESKTOP), *between, (999, level, text)], read_sec=.4)
+                    self.assertEqual((m.run(30)["presses"], m.keys), (0, []), (text, between))
+
+    def test_a_logo_that_is_gone_before_it_was_read(self):
+        for rest in (page("Notes"), page("Sign in"), page("Notes", "F2 to rename"), []):
+            for shown in (0.1, 0.2, 0.5, 1.5):
+                m = Machine([(4, 120, DESKTOP), (1, 0, []), (shown, 185, LOGO), (999, 65, rest)], read_sec=.4)
+                m.run(30)
+                self.assertEqual([t for t in m.keys if t > 5 + shown + .1], [], (rest, shown))
+
+    def test_a_second_black_after_a_guess_is_not_a_restart_yet(self):
+        m = Machine([(4, 120, DESKTOP), (1, 0, []), (2, 185, LOGO), (1, 0, []), (999, 65, page("Notes"))], read_sec=.4)
+        m.run(30)
+        self.assertEqual([t for t in m.keys if t > 7.1], [])
+
+    def test_the_menu_after_a_guess_is_still_noticed(self):
+        m = Machine([(4, 120, DESKTOP), (1, 0, []), (4, 195, LOGO), *BOOTED], window=(5, 9), target=(240, MENU), read_sec=.4)
+        self.assertEqual(m.run(30)["screen"], "boot_menu")
+
+    def test_an_unclear_screen_stops_the_keys(self):
+        odd = page("Boot Manager", "OS Boot Manager", "Boot From EFI File", "BIOS Setup", "System Diagnostics", "System Setup")
+        self.assertEqual(judge(odd), "unclear")
+        self.assertEqual(judge(page("Please select boot devlce:", "Windows Boot Manager", "NVMe", "USB", "Diagnostics", "BIOS Setup")), "unclear")
+        m = Machine(restart(*BOOTED), window=(15.2, 17), target=(240, odd))
+        out = m.run()
+        self.assertEqual((out["found"], out["reason"], out["screen"]), (False, "unclear", "unclear"))
+        self.assertLessEqual(len([t for t in m.keys if t > m.taken + m.delay]), 1)
+
     def test_a_capture_that_stopped_for_a_moment(self):
         for gap in (1.25, 3):
             m = Machine([(4, 120, DESKTOP), (gap, None, []), (999, 190, page("Notes"))])
