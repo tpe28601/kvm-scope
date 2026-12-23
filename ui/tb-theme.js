@@ -106,5 +106,12 @@
     if (pick(d.style, LOOKS)) state.style = d.style;
     apply();
   });
+
+  /* 嵌在 Hub 裡時按 Ctrl+K 請 Hub 開指令面板。工具自己處理掉的（preventDefault 或 stopPropagation）不送 */
+  if (embedded) window.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || e.repeat || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || String(e.key).toLowerCase() !== 'k') return;
+    e.preventDefault();
+    window.parent.postMessage({ type: 'toolbox:palette' }, hubOrigin || '*');
+  });
   apply();
 })();
