@@ -50,6 +50,10 @@ MENU_TITLE = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot\s*(settings|menu
 BOOT_DEVICE = re.compile(r"windows\s*boot\s*manager|\buefi\b|\bnvme\b|\busb\b|\bpxe\b|\bipv[46]\b|\bnic\b|\bssd\b|\bhdd\b"
                          r"|\bnetwork\b|\bhard\s*dis[ck]\b|\bcd|\bdvd", re.I)
 CHANGES = re.compile(r"(\d+)\s*changes?\s*(?:were|was|have\s+been|has\s+been)?\s*made", re.I)
+# Only Setup lets options be changed and saved, so only its boot page looks like this.
+SETUP_PAGE = re.compile(r"\bf10\b\W*save|change\s*opt|select\s*screen|boot\s*option\s*#?\s*\d+\W*\[|boot\s*option\s*priorit", re.I)
+MENU_STRONG = re.compile(r"pre-?\s*boot\s*tasks|one.?time\s*boot|select\s*(a\s*)?boot\s*device", re.I)
+SETUP_ENTRY = re.compile(r"\b(system|bios|uefi|enter|device)\s*(setup|configuration)\b|\bsetup\s*utility\b|\bdiagnostics\b", re.I)
 LEGEND = re.compile(r"^\s*(?:[^\s:：]{1,8}|\S+/\S+)?\s*[:：]\s*\S")
 
 
@@ -232,14 +236,22 @@ def is_boot_menu(text):
     list of devices. Choosing an entry there starts the machine from it, so
     nothing may treat the list as Setup pages. ``text``: one row per line."""
     low = text.lower()
-    if CHANGES.search(text) or any(w in low for w in SETUP_ONLY):
+    if CHANGES.search(text) or SETUP_PAGE.search(text) or any(w in low for w in SETUP_ONLY):
         return False                # Setup has a boot page with the same devices
-    if not MENU_SURE.search(text) and any(w in low for w in SETUP_TITLES):
-        return False
     # "F12 Boot Menu" on the logo screen is an offer, not the menu.
     rows = [r for r in text.split("\n") if not KEY_NAME.search(r)]
-    return (any(MENU_TITLE.search(r) and not BOOT_DEVICE.search(r) for r in rows)
-            and sum(bool(BOOT_DEVICE.search(r)) for r in rows) >= 2)
+    # "UEFI Boot Menu" is a title, "Windows Boot Manager" and "UEFI: USB Disk" are devices.
+    title = next((k for k, r in enumerate(rows) if MENU_TITLE.search(r)
+                  and not BOOT_DEVICE.search(re.sub(r"\buefi\s+(?=boot\s*(device|option)?\s*(menu|manager))", "", r, flags=re.I))), None)
+    if title is None:
+        return False
+    if not MENU_SURE.search(text):
+        # Above the title it is Setup's own name; below, an entry that opens Setup.
+        above, below = "\n".join(rows[:title + 1]).lower(), "\n".join(rows[title + 1:]).lower()
+        if any(w in above for w in SETUP_TITLES) or any(re.search(r"\bsetup\b", r, re.I) for r in rows[:title]) or "boot configuration" in below or "copyright" in below:
+            return False
+    devices = sum(bool(BOOT_DEVICE.search(r)) for k, r in enumerate(rows) if k != title)
+    return devices >= 2 or devices == 1 and any(MENU_STRONG.search(r) or SETUP_ENTRY.search(r) for r in rows)
 
 
 def classify(text, has_options):

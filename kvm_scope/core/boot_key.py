@@ -91,7 +91,7 @@ def judge(lines):
     body = "\n".join(plain).lower()
     if len(rows) <= MIN_ROWS and NO_SIGNAL.search(text):
         return "no_signal"
-    if screen.is_boot_menu("\n".join(plain)):
+    if screen.is_boot_menu("\n".join(r for r in rows if not ACCEPTED.search(r))):
         return "boot_menu"
     if any(w in text.lower() for w in SETUP_ONLY) or (
             len(rows) >= MIN_ROWS and any(w in body for w in SETUP_NAMES)):

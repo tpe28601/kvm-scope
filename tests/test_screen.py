@@ -11,6 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kvm_scope.core.boot_key import judge  # noqa: E402
 from kvm_scope.core import screen  # noqa: E402
 from kvm_scope.core.storage import now_ms  # noqa: E402
 from kvm_scope.core.service import Service  # noqa: E402
@@ -122,14 +123,30 @@ class KindTests(unittest.TestCase):
         self.assertEqual(self.kind(*self.MENU, "System Setup")["kind"], "boot_menu")
         self.assertEqual(self.kind("Please select boot device:", "UEFI: USB Disk", "Windows Boot Manager",
                                    "Enter Setup")["kind"], "boot_menu")
+        entries = ("BIOS Setup", "Diagnostics", "Device Configuration")
+        for menu in (("Please select boot device:", "Windows Boot Manager", "BIOS Setup"),      # one device
+                     ("One-Time Boot Menu", "Windows Boot Manager", *entries),
+                     ("Boot Menu", "USB HDD", *entries),
+                     ("Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "System Setup"),   # Setup as an entry
+                     ("Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "Setup Utility"),
+                     ("UEFI Boot Menu", "UEFI USB Drive", *entries),
+                     ("UEFI Boot Menu", "Windows Boot Manager", "UEFI: USB Disk")):
+            self.assertEqual(self.kind(*menu)["kind"], "boot_menu", menu)
+            self.assertEqual(judge([self.line(t, 200 + 40 * k) for k, t in enumerate(menu)]), "boot_menu", menu)
 
     def test_the_boot_page_of_setup_is_still_setup(self):
         devices = ("Boot Option #1 [Windows Boot Manager]", "Boot Option #2 [UEFI: USB Disk]", "UEFI PXE IPv4")
         for page in (("System Setup", "Boot Configuration", "One-Time Boot Menu", *devices),
                      ("BIOS Setup", "Boot Manager", *devices, "0 changes were made"),
                      ("Aptio Setup", "Boot Menu", *devices, "F10: Save & Exit"),
-                     ("BIOS Setup", "Boot Sequence", *devices)):
+                     ("BIOS Setup", "Boot Sequence", *devices),
+                     ("Aptio Setup", "Boot Menu", *devices[:2], "F10: Save", "Esc: Exit"),
+                     ("Aptio Setup", "Boot Menu", *devices[:2], "Esc: Exit"),
+                     ("Aptio Setup", "Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "F10: Save", "Esc: Exit"),
+                     ("Aptio Setup", "Boot Menu", "Windows Boot Manager", "UEFI: USB Disk", "Select Screen"),
+                     ("Aptio Setup Utility", "Boot Manager", "Windows Boot Manager", "UEFI: USB Disk")):
             self.assertEqual(self.kind(*page)["kind"], "bios", page)
+            self.assertNotEqual(judge([self.line(t, 200 + 40 * k) for k, t in enumerate(page)]), "boot_menu", page)
 
     def test_empty(self):
         out = screen.parse({"width": 0, "height": 0, "lines": []})
