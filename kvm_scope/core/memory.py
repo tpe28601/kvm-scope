@@ -841,21 +841,29 @@ class MemoryManager:
                             "verified procedure 必須附證據（log 切片／匯出／畫面）。")
         # Validate everything that can fail BEFORE inserting evidence, so a
         # rejected call never leaves orphan evidence rows behind.
-        if supersedes and self._row("procedures", supersedes, required=False) is None:
-            raise ToolError("MEMORY_NOT_FOUND", f"找不到被取代的 procedure：{supersedes}")
+        project = self._resolve_project(project_id)
+        if supersedes:
+            old = self._row("procedures", supersedes, required=False)
+            if old is None:
+                raise ToolError("MEMORY_NOT_FOUND", f"找不到被取代的 procedure：{supersedes}")
+            # Replacing invalidates the old one: only inside its own project.
+            if old["project_id"] != project:
+                raise ToolError("MEMORY_NOT_FOUND",
+                                f"被取代的 {supersedes} 不在專案 {project} 內，沒有儲存。"
+                                "要取代它請明示它所在的 project_id；要另存一份就不要填 supersedes。")
         pid, ts = _new_id("proc"), now_ms()
         blob = json.dumps({"n": name, "w": applies_when or {}, "q": preconditions or [],
                            "s": steps}, ensure_ascii=False)
         if len(blob.encode("utf-8")) > 8 * MAX_STATE_BYTES:
             raise ToolError("MEMORY_TOO_LARGE", "procedure 內容過大（上限 256 KB）。")
-        ids = self.add_evidence(evidence, project_id=project_id)
+        ids = self.add_evidence(evidence, project_id=project)
         with self._lock:
             if supersedes:
                 self._db.execute(
                     "UPDATE procedures SET verified='invalidated', updated_utc_ms=?,"
-                    " status='deprecated' WHERE id=?", (ts, supersedes))
+                    " status='deprecated' WHERE id=? AND project_id=?", (ts, supersedes, project))
             self._insert("procedures", {
-                "id": pid, "project_id": self._resolve_project(project_id),
+                "id": pid, "project_id": project,
                 "name": name[:300], "slug": None,
                 "platform": (applies_when or {}).get("platform"),
                 "bios_version": (applies_when or {}).get("bios_version"),
@@ -1065,6 +1073,20 @@ class MemoryManager:
         return {"id": memory_id, "verified": "invalidated", "reason": reason[:500]}
 
     # ----- read one record ---------------------------------------------------
+    def _replacement(self, memory_id, pid):
+        """The valid procedure at the end of the chain that replaced ``memory_id``, or None."""
+        seen, level = {memory_id}, [memory_id]
+        while level:
+            rows = [r for old in level for r in self._db.execute(
+                "SELECT id, verified, updated_utc_ms FROM procedures WHERE supersedes=? AND project_id=?",
+                (old, pid)) if r["id"] not in seen]
+            valid = [r for r in rows if r["verified"] != "invalidated"]
+            if valid:
+                return max(valid, key=lambda r: r["updated_utc_ms"])["id"]
+            level = [r["id"] for r in rows]
+            seen.update(level)
+        return None
+
     @_guarded
     def get(self, memory_id, project_id=None):
         """The whole record behind an id: search and the lists give previews only.
@@ -1084,12 +1106,9 @@ class MemoryManager:
                 raise ToolError("MEMORY_NOT_FOUND",
                                 f"記憶 {memory_id} 不在專案 {pid} 內（讀其他專案需明示 project_id）。", 404)
             if row["verified"] == "invalidated":
-                newer = self._db.execute(
-                    "SELECT id FROM procedures WHERE supersedes=? AND project_id=?"
-                    " AND verified != 'invalidated' ORDER BY updated_utc_ms DESC LIMIT 1",
-                    (memory_id, pid)).fetchone()
+                newer = self._replacement(memory_id, pid)
                 raise ToolError("MEMORY_INVALIDATED", f"記憶 {memory_id} 已作廢，不提供內容。"
-                                + (f"請改讀取代它的 {newer['id']}。" if newer else ""), 410)
+                                + (f"請改讀取代它的 {newer}。" if newer else ""), 410)
             out = {"table": table}
             for key, value in row.items():
                 if key in _JSON_COLUMNS:

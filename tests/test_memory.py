@@ -298,6 +298,32 @@ class ReadByIdTests(ManagerCase):
         self.mem.invalidate_memory(new, "錯了")
         self.assertNotIn("proc-", self.refused(new).message.replace(new, ""))
 
+    def test_the_oldest_of_a_chain_names_the_valid_one(self):
+        a = self.proc("a")
+        b = self.proc("b", supersedes=a)
+        c = self.proc("c", supersedes=b)
+        d = self.proc("d", supersedes=c)
+        for old in (a, b, c):
+            message = self.refused(old).message
+            self.assertIn(d, message)
+            self.assertEqual(message.count("proc-"), 2)
+        self.mem.invalidate_memory(d, "錯了")
+        self.assertEqual(self.refused(a).message.count("proc-"), 1)
+
+    def test_a_replacement_leaves_other_projects_alone(self):
+        self.mem.create_project("other", "Other")
+        old = self.proc(project_id="other")
+        count = lambda t: self.mem._db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]  # noqa: E731
+        before = count("procedures"), count("evidence")
+        with self.assertRaises(ToolError) as ctx:
+            self.proc("new", supersedes=old)
+        self.assertEqual(ctx.exception.code, "MEMORY_NOT_FOUND")
+        self.assertIn("project_id", ctx.exception.message)
+        self.assertEqual((count("procedures"), count("evidence")), before)
+        self.assertEqual(self.mem.get(old, project_id="other")["verified"], "verified")
+        new = self.proc("new", supersedes=old, project_id="other")
+        self.assertIn(new, self.refused(old, project_id="other").message)
+
     def test_unknown_ids(self):
         for bad in ("obs-1", "task-1", "ev-1", "' OR 1=1"):
             self.assertEqual(self.refused(bad).code, "MEMORY_NOT_FOUND")
