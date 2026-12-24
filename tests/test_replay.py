@@ -219,6 +219,21 @@ class RunTests(Base):
         missed = replay.run(self.store, "saved")["summary"]
         self.assertEqual((missed["missed"], missed["extra"]), (1, 2))
 
+    def test_compare_skips_when_frames_change(self):
+        cid = self.case(answers=[dict(label="Hot Plug", group="SATA Port 1", value="On")])
+        old = replay.run(self.store, "saved")
+        self.assertEqual(len(old["results"][0]["frames_sha256"]), 1)
+        # Changing only the note keeps the question comparable.
+        answers = self.store.get(cid)["answers"]
+        answers[0]["note"] = "still same picture"
+        self.store.update(cid, answers=answers)
+        self.assertEqual(replay.compare(old, replay.run(self.store, "saved"))["same_questions"], 1)
+        # Appending frame-2 changes the input set, so compare skips it.
+        self.store.save(shot(seq=2, options=PORTS[4:]), {"lines": []}, b"jpeg-2", "0.0+test", case_id=cid)
+        new = replay.run(self.store, "saved")
+        got = replay.compare(old, new)
+        self.assertEqual((got["same_questions"], got["skipped"]["edited"]), (0, 1))
+
 
 class ServiceReplayTests(Base):
     def test_a_replay_touches_no_hardware_and_only_one_runs(self):

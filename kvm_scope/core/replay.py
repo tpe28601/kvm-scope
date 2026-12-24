@@ -189,10 +189,13 @@ def summary(results, errors):
                               "errors": len(errors), "ms": round(statistics.median(times)) if times else None}
 
 
-def fingerprint(right):
-    """Changes when the question or its right answer was edited (not the note)."""
-    return hashlib.sha256(json.dumps({k: v for k, v in right.items() if k not in ("id", "note")}, sort_keys=True,
-                                     ensure_ascii=False).encode()).hexdigest()[:12]
+def fingerprint(right, frames=()):
+    """Changes when the question, its right answer or the input frames changed (not the note)."""
+    payload = {
+        "answer": {k: v for k, v in right.items() if k not in ("id", "note")},
+        "frames": [[f["sha256"], bool(f.get("stalled")), bool(f.get("stable", True))] for f in frames],
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
 def _screens(store, case, mode, read):
@@ -234,16 +237,18 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
                 raise                               # OCR does not work: no result is better than half of one
             errors.append({"case_id": case_id, "name": case_id, "error": exc.message})
             continue
+        frame_hashes = [f["sha256"] for f in case["frames"]]
         for right in case["answers"]:
             if right.get("pending"):
                 continue                            # the tool's own reading, not confirmed by anyone
             got = answer(screens, right)
             results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
-                            "right": right, "fingerprint": fingerprint(right), "got": got, "ms": ms} | score(right, got))
+                            "frames_sha256": frame_hashes, "right": right, "fingerprint": fingerprint(right, case["frames"]),
+                            "got": got, "ms": ms} | score(right, got))
         if case.get("whole_page"):
             for item in extra_rows(screens, case["answers"]):
                 results.append({"case_id": case_id, "name": case["name"], "frames": len(screens),
-                                "fingerprint": "", "ms": ms} | item)
+                                "frames_sha256": frame_hashes, "fingerprint": "", "ms": ms} | item)
     if cancelled():
         return None
     out = {"format": 1, "id": new_id(), "created_utc_ms": now_ms(),
