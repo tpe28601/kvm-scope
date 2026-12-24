@@ -482,7 +482,12 @@ class Api:
         # ----- test cases (the page only; on purpose not offered as MCP tools) -----
         if method == "GET" and path == "/api/cases":
             return ok({"cases": self.service.cases.list(), "folder": str(self.service.cases.dir),
-                       "auto": self.service.page_cases.status()})
+                       "auto": self.service.page_cases.status(), "model": self.service.case_model.get()})
+        if method == "POST" and path == "/api/cases/model":
+            return ok(self.service.case_model.set(body))
+        if method == "POST" and path == "/api/cases/model/test":
+            cfg = body if body else None
+            return ok(self.service.probe_case_model(cfg))
         if method == "POST" and path == "/api/cases/auto":
             # The operator's switch, like /api/permission: no MCP tool reaches it.
             self.service.page_cases.set(body_bool(body, "on"))
@@ -491,7 +496,7 @@ class Api:
             return ok(self.service.save_case(body_int(body, "seq", -1, 0, 2 ** 53), body_opt_str(body, "case_id"),
                                              body_opt_str(body, "name") or "", body_opt_str(body, "sut_id") or ""), 201)
         if method == "POST" and path == "/api/cases/replay":
-            return ok(self.service.replay_cases(body_str(body, "mode")), 202)
+            return ok(self.service.replay_cases(body_str(body, "mode"), split=body_opt_str(body, "split")), 202)
         if method == "GET" and path == "/api/cases/replay":
             return ok(self.service.replay_status())
         if method == "GET" and path == "/api/cases/runs":
@@ -511,8 +516,9 @@ class Api:
             whole_page = body_bool(body, "whole_page") if "whole_page" in body else None
             revision = (body_int(body, "revision", None, 1, 2 ** 31)
                         if "revision" in body and body["revision"] is not None else None)
+            split = body_opt_str(body, "split") if "split" in body else None
             return ok(self.service.cases.update(match[1], body_opt_str(body, "name"), body.get("answers"),
-                                                whole_page=whole_page, revision=revision))
+                                                whole_page=whole_page, revision=revision, split=split))
         if match and match[2] == "delete" and method == "POST":
             return ok(self.service.cases.delete(match[1]))
         if method == "POST" and path.startswith("/api/bios/") and path[10:] in self.service.BIOS_ACTIONS:

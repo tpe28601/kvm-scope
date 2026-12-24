@@ -37,7 +37,7 @@ from .video import VideoManager
 from .errors import ToolError
 from .framediff import FrameDiff
 from .knowledge import Knowledge
-from . import boot_key, page_cases, replay
+from . import boot_key, page_cases, readers, replay
 from .bios_guard import BiosGuard
 from .ocr import OcrReader
 from .ocr_setup import OcrSetup
@@ -155,6 +155,7 @@ class Service:
         self.last_screen = None
         self.cases = CaseStore(self.storage.root)
         self.page_cases = page_cases.Switch(self.storage.root)
+        self.case_model = readers.ModelConfig(self.storage.root)
         self._replay = None                    # the scoring run in progress, for the page
         self._reads = collections.deque(maxlen=KEEP_READS)     # [screen, read, jpeg] of the same frame
         self.guard = BiosGuard(lambda sut_id: self.suts.get(sut_id, live=False),
@@ -487,12 +488,25 @@ class Service:
             raise ToolError("SCREEN_GONE", "這張畫面已經換掉了，請按「重新解析」再存一次。", 409)
         return self.cases.save(*entry, version=code_version(), case_id=case_id, name=name, sut_id=sut_id)
 
-    def replay_cases(self, mode):
+    def probe_case_model(self, config=None):
+        """Test loopback connection to the local VLM server (e.g. Strata)."""
+        merged = self.case_model.get()
+        if isinstance(config, dict):
+            merged.update({k: config[k] for k in readers.ModelConfig.DEFAULTS if k in config})
+        return readers.LocalVlmReader(merged).probe()
+
+    def replay_cases(self, mode, split=None):
         """Score the saved cases again as a task. Reads files only: no capture, no input."""
         if mode not in replay.MODES:
-            raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules 或 saved。")
+            raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules、saved、model 或 hybrid。")
+        if split is not None and split not in ("", "dev", "val", "blind"):
+            raise ToolError("INVALID_REQUEST", "分組必須是空字串、dev、val 或 blind。")
         if mode == "ocr":
             self.ocr.ensure()
+        vlm = None
+        if mode in ("model", "hybrid"):
+            vlm = readers.LocalVlmReader(self.case_model.get())
+            vlm.ensure()
         with self._replay_lock:
             if self._replay is not None:
                 raise ToolError("REPLAY_BUSY", "已經在重跑評分，等它跑完或先取消。", 409)
@@ -503,7 +517,8 @@ class Service:
 
         def work(cancel):
             try:
-                out = replay.run(self.cases, mode, lambda jpeg: self.ocr.read(jpeg, layout=True), cancel.is_set, progress)
+                out = replay.run(self.cases, mode, lambda jpeg: self.ocr.read(jpeg, layout=True),
+                                 cancel.is_set, progress, vlm=vlm, split=split)
                 return out and {"id": out["id"], "summary": out["summary"]}
             finally:
                 self._replay = None

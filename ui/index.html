@@ -306,9 +306,22 @@
           <span class="tb-small tb-muted" id="case-progress" role="status"></span>
           <button class="tb-btn tb-hidden" id="case-cancel" type="button">取消</button>
           <select class="tb-select ba-w-auto" id="case-mode" aria-label="怎麼重跑">
-            <option value="ocr">重新辨識圖片，再跑規則</option><option value="rules">只重跑規則（不用 OCR）</option><option value="saved">存檔當時的結果</option>
+            <option value="ocr">重新辨識圖片，再跑規則</option><option value="rules">只重跑規則（不用 OCR）</option><option value="saved">存檔當時的結果</option><option value="model">本機視覺模型（Strata）</option><option value="hybrid">OCR 優先＋疑難問模型</option>
           </select>
+          <select class="tb-select ba-w-auto" id="case-split-run" aria-label="要跑哪一組案例">
+            <option value="">不含盲測封存</option><option value="dev">只跑開發</option><option value="val">只跑驗證</option><option value="blind">只跑盲測封存</option>
+          </select>
+          <button class="tb-btn" id="case-model-btn" type="button" aria-expanded="false" aria-controls="case-model-bar"><i data-tb-icon="settings"></i>模型設定</button>
           <button class="tb-btn tb-btn--primary" id="case-run" type="button" title="只讀存下來的檔案，不會動到擷取卡、鍵鼠或設定"><i data-tb-icon="play"></i>重跑評分</button>
+        </div>
+        <div class="tb-card tb-row tb-hidden" id="case-model-bar">
+          <label class="tb-field"><span class="tb-field__label">本機模型網址</span><input class="tb-input" id="cm-url" placeholder="http://127.0.0.1:8080/v1" autocomplete="off"></label>
+          <label class="tb-field"><span class="tb-field__label">模型名稱（可留空自動偵測）</span><input class="tb-input" id="cm-model" placeholder="留空自動抓取" autocomplete="off"></label>
+          <label class="tb-field"><span class="tb-field__label">思考強度</span><select class="tb-select" id="cm-effort"><option value="off">關閉（較快）</option><option value="low">低</option><option value="medium">中</option><option value="">不指定</option></select></label>
+          <label class="tb-field"><span class="tb-field__label">逾時秒數</span><input class="tb-input" id="cm-timeout" type="number" min="1" max="120" value="20"></label>
+          <button class="tb-btn tb-btn--sm tb-btn--primary" id="cm-save" type="button">儲存</button>
+          <button class="tb-btn tb-btn--sm" id="cm-test" type="button">測試連線</button>
+          <span class="tb-small tb-muted" id="cm-status" role="status"></span>
         </div>
         <div class="tb-small tb-muted">畫面可能含機器序號和公司內容，只存在這台電腦，請不要放進公開的地方。位置：<span class="tb-mono" id="case-folder"></span></div>
         <div class="tb-row ba-case-auto"><label class="tb-switch" title="只有你能在這裡打開；AI 不能打開，也讀不到案例"><input type="checkbox" id="case-auto">建 BIOS 地圖時，自動把每頁存成待確認的案例</label>

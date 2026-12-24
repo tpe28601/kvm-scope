@@ -2888,9 +2888,10 @@ const CASE_REASON = { not_setup: "不是 BIOS Setup", boot_menu: "是開機選�
                       hidden: "被遮住或被切掉", missing_group: "看不到群組標題", ambiguous: "分不出是哪一個", other: "其他" };
 const CASE_GOT = { ...CASE_REASON, unsure: "信心太低", no_page: "找不到頁面名稱", page_changed: "幾張畫面不是同一頁",
                    no_focus: "找不到反白", not_found: "找不到這個選項", ambiguous: "有好幾個同名的選項", doubt: "捲動前後對不起來",
-                   extra: "畫面上沒有這一項" };
+                   extra: "畫面上沒有這一項", timeout: "模型判讀逾時", truncated: "模型回覆被截斷", bad_output: "模型回傳格式不符", too_large: "圖片超過單次上限" };
 const CASE_FIELD = { page: "頁面", group: "群組", label: "選項", value: "目前值", focus: "焦點", reason: "拒答原因" };
-const CASE_MODE = { ocr: "重新辨識", rules: "只跑規則", saved: "存檔當時" };
+const CASE_MODE = { ocr: "重新辨識", rules: "只跑規則", saved: "存檔當時", model: "本機模型", hybrid: "OCR＋模型" };
+const CASE_SPLIT = { "": "未分組", dev: "開發", val: "驗證", blind: "盲測封存" };
 const CASE_OUTCOME = { right: "正確", wrong: "答錯", refused: "讀得出卻沒答", overclaimed: "應拒答卻作答", extra: "多讀（畫面沒有）" };
 let caseId = null, caseNow = null, caseFrame = 1, caseEdit = null, runPick = { old: null, new: null };
 const caseErr = (err) => fail(/^ROUTE_NOT_FOUND/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能用測試案例。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
@@ -2912,10 +2913,22 @@ function caseAutoText(last) {       // 上一次建地圖存了多少
   return "上次建地圖：" + [`存了 ${last.saved} 頁`, last.same ? `${last.same} 頁和確認過的一樣，沒有重存` : "",
     last.not_saved ? `${last.not_saved} 頁沒存成（${last.error}），地圖不受影響` : ""].filter(Boolean).join("，");
 }
+function caseModelFill(m) {
+  if (!m) return;
+  $("cm-url").value = m.base_url || "http://127.0.0.1:8080/v1";
+  $("cm-model").value = m.model || "";
+  $("cm-effort").value = m.reasoning_effort === undefined ? "off" : m.reasoning_effort;
+  $("cm-timeout").value = m.timeout_sec || 20;
+}
+function caseModelBody() {
+  return { base_url: $("cm-url").value.trim(), model: $("cm-model").value.trim(),
+           reasoning_effort: $("cm-effort").value, timeout_sec: Number($("cm-timeout").value) || 20 };
+}
 async function casesEnter() {
   try {
     const r = await get("/api/cases");
     $("case-folder").textContent = r.folder;
+    if (r.model && document.activeElement && !$("case-model-bar").contains(document.activeElement)) caseModelFill(r.model);
     $("case-count").textContent = r.cases.length ? `${r.cases.length} 個案例，${r.cases.reduce((n, c) => n + (c.answers || 0), 0)} 題`
       + (r.cases.some((c) => c.pending) ? `，另有 ${r.cases.reduce((n, c) => n + (c.pending || 0), 0)} 題待確認（不計分）` : "") : "";
     $("case-auto").checked = !!(r.auto && r.auto.on);
@@ -2925,8 +2938,9 @@ async function casesEnter() {
       const b = el("button", "tb-list__item ba-case" + (c.id === caseId ? " is-active" : ""));
       b.type = "button";
       const main = el("span", "ba-case__main");
-      main.append(el("b", "", c.name), el("span", "tb-small tb-muted", c.damaged || `${fmtStamp(c.created_utc_ms)} · ${c.frames} 張畫面`));
-      b.append(main, c.damaged ? badge("讀不出來", "danger") : c.pending ? badge(`${c.pending} 題待確認`, "warn")
+      main.append(el("b", "", c.name), el("span", "tb-small tb-muted", c.damaged || `${fmtStamp(c.created_utc_ms)} · ${c.frames} 張畫面` + (c.split ? ` · ${CASE_SPLIT[c.split] || c.split}` : "")));
+      b.append(main, c.damaged ? badge("讀不出來", "danger") : c.split === "blind" ? badge("盲測封存", "warn")
+        : c.pending ? badge(`${c.pending} 題待確認`, "warn")
         : c.answers ? badge(`${c.answers} 題`, "ok") : c.error ? badge("建地圖時停下", "danger") : badge("還沒標", "warn"));
       if (!c.damaged) b.addEventListener("click", () => { caseId = c.id; caseFrame = 1; caseEdit = null; casesEnter(); });
       return b;
@@ -2949,7 +2963,16 @@ async function caseShow() {
 function caseDraw() {
   const c = caseNow, box = $("case-one"), f = c.frames[caseFrame - 1];
   const headRow = el("div", "tb-row");
-  headRow.append(el("b", "", c.name), el("span", "tb-spacer"),
+  const splitSel = el("select", "tb-select ba-w-auto");
+  splitSel.setAttribute("aria-label", "案例分組");
+  for (const [v, t] of Object.entries(CASE_SPLIT)) { const o = el("option", "", t); o.value = v; splitSel.append(o); }
+  splitSel.value = c.split || "";
+  splitSel.addEventListener("change", async () => {
+    const val = splitSel.value;
+    try { caseNow = await post(`/api/cases/${c.id}/update`, { split: val, revision: c.revision }); caseDraw(); casesEnter(); }
+    catch (err) { splitSel.value = c.split || ""; caseErr(err); }
+  });
+  headRow.append(el("b", "", c.name), el("span", "tb-spacer"), splitSel,
     btn("改名", "tb-btn--sm", async () => {
       const name = await tbPrompt({ title: "案例名稱", label: "名稱", value: c.name });
       if (name) { try { await post(`/api/cases/${c.id}/update`, { name, revision: c.revision }); casesEnter(); caseShow(); } catch (err) { caseErr(err); } }
@@ -3154,7 +3177,10 @@ async function runDiff() {
   const f = Object.entries(s.fields).filter(([, n]) => n).map(([k, n]) => `${CASE_FIELD[k]} ${n}`);
   out.push(el("div", "tb-small", [`這次 ${s.questions} 題，來自 ${s.screens} 個案例`, f.length ? `錯在：${f.join("、")}` : "",
     s.missed || s.extra ? `漏讀 ${s.missed || 0} · 多讀 ${s.extra || 0}` : "",
-    s.near ? `${s.near} 題有小錯字但算對` : "", s.ms != null ? `每個案例辨識約 ${s.ms} ms` : ""].filter(Boolean).join(" · ")));
+    s.blind_skipped ? `已跳過 ${s.blind_skipped} 個盲測封存案例` : "",
+    s.hybrid ? `模型呼叫 ${s.hybrid.model_calls} 次 · 救回 ${s.hybrid.helped} 題 · 改錯 ${s.hybrid.hurt} 題` : "",
+    s.near ? `${s.near} 題有小錯字但算對` : "",
+    s.ms != null ? `每個案例耗時 P50 ${s.ms} ms` + (s.p95_ms != null ? ` / P95 ${s.p95_ms} ms` : "") : ""].filter(Boolean).join(" · ")));
   if (now.errors.length) out.push(el("div", "tb-callout tb-callout--warn", `${now.errors.length} 個案例讀不出來，沒有評分：${now.errors.map((x) => x.name).join("、")}`));
   out.push(...runLines("這次答錯的題目", now.results.filter((r) => !r.ok), "warn"));
   box.replaceChildren(...out);
@@ -3167,6 +3193,25 @@ function caseView(view) {
   casesEnter();
 }
 for (const b of $("case-view").querySelectorAll("button")) b.addEventListener("click", () => caseView(b.dataset.view));
+
+$("case-model-btn").addEventListener("click", () => {
+  const bar = $("case-model-bar"), open = bar.classList.toggle("tb-hidden") === false;
+  $("case-model-btn").setAttribute("aria-expanded", open ? "true" : "false");
+});
+$("cm-save").addEventListener("click", async () => {
+  $("cm-status").textContent = "儲存中…";
+  try {
+    caseModelFill(await post("/api/cases/model", caseModelBody()));
+    $("cm-status").textContent = "已儲存";
+  } catch (err) { $("cm-status").textContent = err.message.replace(/^[A-Z_]+: /, ""); }
+});
+$("cm-test").addEventListener("click", async () => {
+  $("cm-status").textContent = "連線測試中…";
+  try {
+    const res = await post("/api/cases/model/test", caseModelBody());
+    $("cm-status").textContent = `連線成功（模型：${res.selected}）`;
+  } catch (err) { $("cm-status").textContent = err.message.replace(/^[A-Z_]+: /, ""); }
+});
 
 $("case-auto").addEventListener("change", async () => {
   const on = $("case-auto").checked;
@@ -3203,7 +3248,8 @@ $("case-run").addEventListener("click", async () => {
   $("case-run").disabled = true;
   try {
     if (!runPick.new) { const runs = await get("/api/cases/runs"); runPick.new = runs[0] ? runs[0].id : null; }
-    caseTask = (await post("/api/cases/replay", { mode: $("case-mode").value })).task_id;
+    const split = $("case-split-run").value;
+    caseTask = (await post("/api/cases/replay", { mode: $("case-mode").value, ...(split ? { split } : {}) })).task_id;
     caseWatch();
   } catch (err) { $("case-run").disabled = false; caseErr(/^OCR_NOT_INSTALLED/.test(err.message) ? new Error("還沒安裝文字辨識（OCR），可以先選「只重跑規則」。") : err); }
 });
