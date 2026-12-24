@@ -176,6 +176,16 @@ class PageCaseTests(Base):
         self.assertTrue([c for c in self.cases().values() if c["error"]])
         self.assertFalse(self.service.page_cases.status()["last"]["running"])
 
+    def test_similar_page_names_do_not_mix_frames(self):
+        fake = FakeSetup([("Processor", [opt("C-States", "Enabled", ["Enabled", "Disabled"])]),
+                          ("Processors", [opt("Core Count", "All", ["All", "1"])])])
+        task, _done = self.build(fake)
+        self.assertEqual(task["state"], "done", task)
+        cases = self.cases()
+        procs = self.service.cases.full(cases["Processors"]["id"])
+        self.assertTrue(all(f["screen"]["page"] == "Processors" for f in procs["frames"]))
+        self.assertGreaterEqual(len(procs["answers"]), 2)
+
 
 class TheMapComesFirstTests(Base):
     def runs(self, make, **kw):

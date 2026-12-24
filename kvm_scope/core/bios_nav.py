@@ -127,6 +127,25 @@ def same(a, b, cutoff=0.86):
     return score(a, b) >= cutoff
 
 
+def page_names(s):
+    """Tab bar or left menu entry names from a parsed screen."""
+    return [t["name"] for t in s.get("tabs") or s.get("menu") or []]
+
+
+def same_page(a, b, names=()):
+    """Are ``a`` and ``b`` the same page title? "Processor" is not "Processors":
+    with the tab bar or menu ``names`` both must mean the same single entry;
+    without it only characters OCR takes for one another are forgiven."""
+    if not a or not b or not same(a, b):
+        return False
+    if _look(squash(a)) == _look(squash(b)):
+        return True
+    if not names:
+        return False
+    meant = find(a, names)
+    return len(meant) == 1 and find(b, names) == meant
+
+
 def find(name, names, cutoff=0.86):
     """Indexes of the entries ``name`` can mean: the equal ones, else the closest.
     More than one: they cannot be told apart, so the caller must not choose."""
@@ -458,9 +477,7 @@ class BiosNav:
         raise Stop("PAGE_CHANGED", f"應該在「{self._on}」，" + (f"畫面卻是「{page}」" if page else "但現在讀不到頁面標題")
                    + "，不確定是不是同一頁，先停下來。請看截圖確認。", s)
 
-    @staticmethod
-    def names_of(s):
-        return [t["name"] for t in s.get("tabs") or s.get("menu") or []]
+    names_of = staticmethod(page_names)
 
     def _look(self):
         if self._cancelled():
@@ -626,18 +643,8 @@ class BiosNav:
 
     # ------------------------------------------------------------------ pages
     def is_on(self, s, name):
-        """Is ``name`` surely the open page? Its title must mean that entry of the tab
-        bar or menu and no other one: "Processor" is not "Processors". A title that is
-        not in there (a sub-page) has nothing to be told apart from, so it must be the
-        same but for characters OCR takes for one another."""
-        page = s.get("page")
-        if not page or not same(page, name):
-            return False
-        if _look(squash(page)) == _look(squash(name)):
-            return True
-        names = self.names_of(s) or self._names
-        meant = find(page, names)
-        return len(meant) == 1 and find(name, names) == meant
+        """Is ``name`` surely the open page? See same_page()."""
+        return same_page(s.get("page"), name, self.names_of(s) or self._names)
 
     def goto(self, page, path=None):
         """Go to a page of the tab bar or the left menu. ``path`` (from the map)

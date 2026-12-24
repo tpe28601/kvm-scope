@@ -101,6 +101,18 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual((got["group"], s["ok"]), ("SATA Port 1", True))
         self.assertEqual(ask(q, first, shot(seq=2, page="Power", options=PORTS[4:]))[0]["reason"], "page_changed")
 
+    def test_similar_page_names_are_told_apart(self):
+        tabs = [{"name": "Processor", "selected": False}, {"name": "Processors", "selected": True}]
+        first = shot(page="Processor", tabs=tabs, options=[row("C-States", "Enabled")])
+        second = shot(seq=2, page="Processors", tabs=tabs, options=[row("Core Count", "All")])
+        q = check_answer({"ask": "page", "decision": "read", "page": "Processor"})
+        self.assertEqual(ask(q, first, second)[0]["reason"], "page_changed")
+        got, s = ask(q, second)
+        self.assertEqual((got["page"], s["ok"], s["outcome"], s["wrong"]), ("Processors", False, "wrong", ["page"]))
+        q_boot = check_answer({"ask": "page", "decision": "read", "page": "Boot Configuration"})
+        _got, s_boot = ask(q_boot, shot(page="B00t Configuration", options=[row("Fast Boot", "On")]))
+        self.assertEqual((s_boot["ok"], s_boot["near"]), (True, ["page"]))
+
     def test_answers_are_checked(self):
         for bad in ({}, {"ask": "option", "decision": "read", "focus": "na"}, {"ask": "page", "decision": "read"},
                     {"ask": "option", "decision": "read", "label": "A", "focus": "maybe"},

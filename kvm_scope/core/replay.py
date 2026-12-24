@@ -22,7 +22,7 @@ import json
 import statistics
 
 from . import screen
-from .bios_nav import PageRows, find, find_option, groups_of, same, squash
+from .bios_nav import PageRows, find, find_option, groups_of, page_names, same, same_page, squash
 from .cases import code_version, new_id
 from .errors import ToolError
 from .storage import now_ms
@@ -48,7 +48,8 @@ def _steady(screens):
     pages = [s.get("page") for s in screens]
     if not all(pages):
         return "no_page"
-    if any(not same(pages[0], p) for p in pages[1:]):
+    names = next((page_names(s) for s in screens if page_names(s)), [])
+    if any(not same_page(pages[0], p, page_names(s) or names) for s, p in zip(screens[1:], pages[1:])):
         return "page_changed"
     return None
 
@@ -116,7 +117,8 @@ def score(right, got):
             continue
         if not want and not have or squash(want) == squash(have):
             continue
-        out["near" if want and have and same(want, have) else "wrong"].append(field)
+        alike = same_page(want, have) if field == "page" else same(want, have)
+        out["near" if want and have and alike else "wrong"].append(field)
     if got["decision"] == "abstain":
         if got.get("seen"):
             out["wrong"].append(got["seen"])

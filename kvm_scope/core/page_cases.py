@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 
 from . import replay
-from .bios_nav import PageRows, groups_of, same, squash
+from .bios_nav import PageRows, groups_of, page_names, same_page, squash
 from .cases import MAX_ANSWERS, MAX_FRAMES, MAX_TEXT, code_version
 from .errors import ToolError
 from .storage import _atomic_write
@@ -73,8 +73,8 @@ def useful(shots, options):
     they are the page as the map has it (``options``). What comes after that is the way
     back up. whole: they are; else only the pictures are worth keeping."""
     def text(some):
-        return [(o["label"], o.get("value")) for o in some]
-    want = text(options)
+        return [(g or None, o.get("kind"), o["label"], o.get("value")) for o, g in zip(some, groups_of(some))]
+    want = [(o.get("group") or None, o.get("kind"), o["label"], o.get("value")) for o in options]
     rows, out = PageRows(), []
     for shot in [s for s in shots if s[0].get("stable", True)] or shots:
         before = text(rows.rows)
@@ -197,8 +197,10 @@ class Keeper:
         whole = True
         if what == "page":
             # Screens passed on the way here show other pages.
+            names = next((page_names(s[0]) for s in reversed(seen) if page_names(s[0])), [])
             first = len(seen)
-            while first and title and seen[first - 1][0].get("page") and same(seen[first - 1][0]["page"], title):
+            while first and title and seen[first - 1][0].get("page") and same_page(
+                    seen[first - 1][0]["page"], title, page_names(seen[first - 1][0]) or names):
                 first -= 1
             shots, whole = useful(seen[first:], more)
         else:
