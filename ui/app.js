@@ -2991,7 +2991,8 @@ function caseDraw() {
     row.append(btn("這一頁全部正確", "tb-btn--sm", () => caseSave(c.answers.map(confirmed)), "list-checks"));
     about.append(el("div", "tb-small", `${pending} 題是 KVM Scope 自己讀的，還沒確認，不計分。請逐題對照圖片：對的按「正確」，錯的按「修改」。`), row);
   }
-  if (auto && auto.left_out) about.append(el("div", "tb-small tb-muted", `有 ${auto.left_out} 個選項沒有帶入（同名分不清楚，或這頁沒接完整），需要的話自己加。`));
+  const notAsked = auto ? auto.not_asked ?? auto.left_out : 0;       // left_out: cases up to 0.8.1
+  if (notAsked) about.append(el("div", "tb-small tb-muted", `另外有 ${notAsked} 個選項讀到了，但沒有做成題目（同名分不清楚，或這頁沒接完整），需要的話自己加。`));
   right.append(el("h3", "ba-case__h", c.answers.length ? `正確答案（${c.answers.length} 題）` : "正確答案"), ...(about.children.length ? [about] : []), list,
     ...(caseEdit ? [caseForm(f)] : [(() => { const r = el("div", "tb-row"); r.append(btn("加一題", "tb-btn--sm tb-btn--primary", () => {
       const s = c.frames[caseFrame - 1].screen;

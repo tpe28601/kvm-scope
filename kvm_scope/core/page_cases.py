@@ -88,9 +88,13 @@ def useful(shots, options):
     return out[:MAX_FRAMES], len(out) <= MAX_FRAMES
 
 
+NOT_ASKED = "not_asked：讀到了、但沒有做成題目的選項數（同名分不清楚、這頁沒接完整或題數已滿），不是漏讀的數量。這頁有沒有讀完看地圖的 complete。"
+
+
 def questions(shots, whole=True):
-    """(answers, left out): the page and every option as the tool reads them now. Left
-    out are options that cannot be asked for (twice under one heading) and too many."""
+    """(answers, not asked): the page and every option as the tool reads them now. Not
+    asked are options that were read but cannot be asked for (twice under one heading),
+    and too many. It says nothing about rows that were not read."""
     screens = [s[0] for s in shots]
     page = replay.answer(screens, {"ask": "page"})
     if page["decision"] != "read":
@@ -214,7 +218,7 @@ class Keeper:
         if shutil.disk_usage(self._store.dir.parent).free < MIN_FREE:
             raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
         answers, left = ([], 0) if error else questions(shots, whole)
-        auto = key | {"signature": sign, "touched": False, "left_out": left, "error": error}
+        auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}
         case_id = self._store.save_page(shots, code_version(), f"{name}（建地圖時停在這裡）" if error else name,
                                         self._sut, auto, answers)
         for old, _a in mine:

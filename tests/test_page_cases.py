@@ -111,6 +111,23 @@ class PageCaseTests(Base):
         self.assertEqual((cases["Storage"]["answers"], cases["Storage"]["pending"]), (0, 9))
         self.assertNotIn("cases", json.dumps(task["result"]))       # the AI is told nothing about them
 
+    def test_options_that_make_no_question_are_not_called_unread(self):
+        twice = [opt("Port", kind="section")] + [opt("Status", v, ["On", "Off"]) for v in ("On", "Off")] + [opt("Speed", "Fast", ["Fast"])]
+        self.build(FakeSetup([("Main", twice)]))
+        store, case_id = self.service.cases, self.cases()["Main"]["id"]
+        case = store.full(case_id)
+        self.assertEqual((case["auto"]["not_asked"], "left_out" in case["auto"]), (2, False))
+        self.assertIn("不是漏讀", case["auto"]["about"])
+        # A case of an earlier version has the old name: it is still read, scored and replaced.
+        path = store.dir / case_id / "case.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw["auto"] = {k: v for k, v in raw["auto"].items() if k not in ("not_asked", "about")} | {"left_out": 2}
+        path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(store.get(case_id)["auto"]["left_out"], 2)
+        self.assertNotIn("damaged", store.list()[0])
+        store.update(case_id, answers=[{k: v for k, v in a.items() if k != "pending"} for a in raw["answers"]])
+        self.assertEqual(replay.run(store, "saved")["summary"]["ok"], 2)
+
     def test_only_confirmed_answers_count(self):
         self.build(text_setup())
         with self.assertRaises(ToolError) as ctx:
