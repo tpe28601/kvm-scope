@@ -150,6 +150,9 @@ def _side_menu(body, bars, switches, width):
     top, bottom = menu[0]["y"], menu[-1]["y"] + menu[-1]["h"]
     right = max(n["x"] + n["w"] for n in menu)
     content = min([n["x"] for n in body if n["x"] > right and top <= _mid(n)[1] <= bottom] or [width * 0.25])
+    # The page's title is large and stands over the content, which starts no further right.
+    tall = sorted(n["h"] for n in menu)[len(menu) // 2] * 1.35
+    content = min([content] + [n["x"] - width * 0.01 for n in body if n["x"] > right and n["h"] >= tall and n["y"] < top])
     side = [n for n in body if n not in menu and n["x"] + n["w"] < content]
     marks = [k for k, n in enumerate(menu) if any(
         b["x"] + b["w"] <= n["x"] + 2 and n["x"] - b["x"] < width * 0.02
@@ -202,7 +205,7 @@ def _pointer_page(found, body, switches, height, out):
     order = [n for r in _rows(content) for n in r["parts"]]
     prose = [n for n in order if len(n["text"].split()) > 8 or n["text"].strip().endswith((".", ":"))]
     names = [n for n in order if n not in prose]
-    values, taken = {}, []
+    values, valued, taken = {}, {}, []
     for s in sorted((s for s in switches if height * HEADER < s["y"] < height * FOOTER), key=lambda s: s["y"]):
         word = next((n for n in names if n["text"].strip().lower() in SWITCH_WORDS
                      and 0 <= n["x"] - s["x"] < s["w"] * 3 and abs(_mid(n)[1] - _mid(s)[1]) < s["h"]), None)
@@ -212,6 +215,15 @@ def _pointer_page(found, body, switches, height, out):
             taken.append(word)
         if above:
             values[id(max(above, key=lambda n: n["y"]))] = ("switch", "ON" if s["on"] else "OFF", s)
+    for word in names:                      # the switch itself was not made out: its word says enough
+        if word in taken or word["text"].strip().lower() not in ("on", "off") or any(
+                n is not word and abs(_mid(n)[1] - _mid(word)[1]) < word["h"] / 2 for n in names):
+            continue
+        above = [n for n in names if id(n) not in values and n not in taken and n["y"] < word["y"]
+                 and word["h"] < word["x"] - n["x"] < word["h"] * 3]
+        if above:
+            taken.append(word)
+            values[id(max(above, key=lambda n: n["y"]))] = ("switch", word["text"].strip().upper(), dict(word, x=word["x"] - word["w"]))
     for n in names:                         # a grey value right under its dark name
         if id(n) in values or n in taken:
             continue
@@ -221,14 +233,22 @@ def _pointer_page(found, body, switches, height, out):
         if under:
             taken.append(under[0])
             values[id(n)] = ("text", under[0]["text"].strip(), n)
-    options = []
+            valued[id(n)] = under[0]
+    options, rows = [], []
     for n in names:
         if n in taken or not _squash(n["text"]):
             continue
         kind, value, at = values.get(id(n), ("section", None, n))
+        rows.append([n["x"], round(_mid(n)[1]), None if value is None else round(_mid(valued.get(id(n), at))[1])])
         options.append({"label": n["text"].strip(), "value": value, "kind": kind, "focused": False,
                         "at": [round(_mid(at)[0]), round(_mid(at)[1])]})
     out["options"] = options
+    # Where everything stands, for joining the screens of a scrolled page (bios_nav.PageRows).
+    down = thumb["down"] if thumb else None
+    out["spots"] = {"top": round(edge if banner else height * HEADER), "line": usual or 20,
+                    "bottom": round(min(height * FOOTER, down[1] + height * 0.01) if down else height * FOOTER),
+                    "thumb": [thumb["top"], thumb["height"]] if thumb else None, "rows": rows,
+                    "lines": [[n["text"].strip(), n["x"], round(_mid(n)[1])] for n in order]}
     out["help"] = [" ".join(n["text"].strip() for n in prose)] if prose else []
     return options
 
@@ -464,6 +484,7 @@ def _finish(out, text, real):
     if out["kind"] != "bios":
         out["tabs"], out["menu"], out["options"], out["focus"], out["page"] = [], [], [], None, None
         out["pointer"], out["side"] = False, []
+        out.pop("spots", None)
     fitted = sum(1 for o in real if o["value"]) + len(out["menu"]) + len(out["tabs"])
     out["confidence"] = round(min(1.0, fitted / 6), 2) if out["kind"] == "bios" else 0.0
     return out

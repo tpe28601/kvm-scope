@@ -227,7 +227,14 @@ class PageRows:
 
     Two screens of a scrolled page overlap. They are lined up by the order of
     their rows, not by name: a page can have a "Status" under every port, and the
-    same row seen twice must still count once."""
+    same row seen twice must still count once.
+
+    Where the screen says where its lines stand (``spots``, a page driven by the
+    mouse) they are put in place by that: how far the page moved is where most
+    lines fall on the same text. Order alone fails there: a row cut off at the
+    top leaves its values behind, and those look like names that repeat."""
+
+    NEAR_X, NEAR_Y = 12, 8      # the same line, read twice
 
     GAP = 0.75                  # a row only one of the two screens has (a misread, a cut-off line)
     WRONG = 1000                # such a row in the middle when names repeat: that is another port
@@ -236,6 +243,10 @@ class PageRows:
         self.rows = []
         self.last = 0           # where the last screen began
         self.doubt = False      # a name came again and the screens did not line up
+        self.lines = None       # every line of the page by position: [text, x, y from the top of the first screen]
+        self.seen = (0, 0)      # from where to where the page was in full sight
+        self.shift, self.thumb = 0, None        # of the last screen
+        self.bottom = float("inf")              # of the view; the pointer hides the arrow that shows it
 
     @staticmethod
     def _alike(a, b):
@@ -277,8 +288,106 @@ class PageRows:
         steps += [("new", None, k) for k in range(j - 1, -1, -1)] + [("old", k, None) for k in range(i - 1, -1, -1)]
         return steps[::-1], end
 
-    def add(self, options):
+    def _fit(self, shift, lines, sight):
+        """How well the lines, moved by ``shift``, fall on those known: (lines that do minus
+        lines that only one side has, moves of those that do). Only where both saw the page."""
+        low, high = max(self.seen[0], sight[0] + shift), min(self.seen[1], sight[1] + shift)
+        here = [n for n in self.lines if low <= n[2] <= high]
+        now = [n for n in lines if low <= n[2] + shift <= high]
+        moves = []
+        for text, x, y in now:
+            hit = next((o for o in here if abs(o[1] - x) <= self.NEAR_X and abs(o[2] - y - shift) <= self.NEAR_Y
+                        and same(o[0], text)), None)
+            if hit:
+                moves.append(hit[2] - y)
+        return 3 * len(moves) - len(here) - len(now), moves
+
+    def _moved(self, lines, sight, thumb):
+        """How far the page was scrolled since the first screen, or None if it cannot be told."""
+        known = {}
+        for text, x, y in self.lines:
+            known.setdefault(squash(text), []).append((x, y))
+        tries = sorted({oy - y for text, x, y in lines for ox, oy in known.get(squash(text), ()) if abs(ox - x) <= self.NEAR_X})
+        found = []
+        for shift in tries:
+            if found and shift - found[-1][1] <= 3:
+                continue                    # the same place
+            points, moves = self._fit(shift, lines, sight)
+            if len(moves) >= 2 and points > 0:
+                found.append((points, shift, sorted(moves)[len(moves) // 2]))
+        if not found:
+            return None
+        best = max(found)
+        rivals = [f for f in found if f[0] >= best[0] * 0.8 and abs(f[2] - best[2]) > 2 * self.NEAR_Y]
+        if not rivals:
+            return best[2]
+        # The page looks alike in more than one place: the scroll bar has to tell.
+        if not thumb or not self.thumb:
+            return None
+        about = self.shift + (thumb[0] - self.thumb[0]) * (sight[1] - sight[0]) / max(thumb[1], 1)
+        order = sorted([best, *rivals], key=lambda f: abs(f[2] - about))
+        near, next_ = (abs(f[2] - about) for f in order[:2])
+        return order[0][2] if near * 2 < next_ else None
+
+    def _place(self, options, spots):
+        """add() by position. A part of the page once in full sight is settled: later
+        screens only add what is beyond it, and replace what was cut off at the edge."""
+        edge = spots["line"] * 1.2
+        self.bottom = min(self.bottom, spots["bottom"])
+        sight = (spots["top"] + edge, self.bottom - edge)
+        shift = 0
+        if self.lines is None:
+            self.lines, self.seen = [], (sight[1], sight[0])        # nothing yet
+        else:
+            shift = self._moved(spots["lines"], sight, spots.get("thumb"))
+            if shift is None:
+                self.doubt = self.doubt or bool(spots["lines"])
+                shift = self.seen[1] + edge - sight[0]              # below all the rest
+        (low, high), now = self.seen, (sight[0] + shift, sight[1] + shift)
+
+        def settled(y):
+            return low <= y <= high
+
+        def clear(y):
+            return now[0] <= y <= now[1]
+        mine = [dict(o, _at=[x, y + shift, None if v is None else v + shift]) for o, (x, y, v) in zip(options, spots["rows"])]
+        rows, at, last = self.rows, [], None
+        for new in mine:
+            x, y, value_y = new["_at"]
+            k = next((k for k, o in enumerate(rows) if abs(o["_at"][0] - x) <= self.NEAR_X
+                      and abs(o["_at"][1] - y) <= self.NEAR_Y and not any(o is p for p in at)), None)
+            if k is not None:
+                old = rows[k]
+                late = (old.get("value") is None and value_y is not None and clear(y)
+                        and not any(o["_at"][2] is not None and abs(o["_at"][2] - value_y) <= self.NEAR_Y
+                                    and abs(o["_at"][0] - x) <= self.NEAR_X for o in rows))
+                was = old["_at"][2]         # its value stood at the edge then, and is in full sight now
+                whole = was is not None and value_y is not None and not settled(was) and clear(value_y)
+                if late or clear(y) and (whole or not settled(y)):
+                    rows[k] = new
+            elif settled(y):
+                # Nothing new is there: a value whose name has gone off the top, or a misread.
+                at.append(None)
+                continue
+            else:
+                k = last + 1 if last is not None else 0 if y < low else len(rows)
+                rows.insert(k, new)
+            last = k
+            at.append(rows[k])
+        kept = {id(o) for o in at if o is not None}
+        self.rows = [o for o in rows if id(o) in kept or settled(o["_at"][1]) or not clear(o["_at"][1])]
+        self.lines = ([n for n in self.lines if settled(n[2]) or not clear(n[2])]
+                      + [[t, x, y + shift] for t, x, y in spots["lines"] if not settled(y + shift)])
+        self.seen, self.shift, self.thumb = (min(low, now[0]), max(high, now[1])), shift, spots.get("thumb")
+        index = {id(o): k for k, o in enumerate(self.rows)}
+        near = [min(range(len(self.rows)), key=lambda i: abs(self.rows[i]["_at"][1] - n["_at"][1]), default=0) for n in mine]
+        return [index[id(o)] if o is not None else k for o, k in zip(at, near)]
+
+    def add(self, options, spots=None):
         """Take in another screen; returns where each of its options is in ``rows``."""
+        if spots and (self.lines is not None or not self.rows):
+            return self._place(options, spots)
+        self.lines = None
         new, m = options, len(options)
         known = {squash(o["label"]) for o in self.rows}
         repeated = len(known) < len(self.rows) or len({squash(o["label"]) for o in new}) < m
@@ -590,7 +699,7 @@ class BiosNav:
         start, page = s, PageRows()
 
         def take(screen):
-            page.add(screen.get("options", []))
+            page.add(screen.get("options", []), screen.get("spots"))
         take(s)
         down = (s.get("scroll") or {}).get("down")     # later the pointer lies on it
         budget, batch, still = MAX_SCROLL, 1, 0

@@ -72,14 +72,16 @@ def useful(shots, options):
     """(screens, whole): those that show rows the ones before do not, until together
     they are the page as the map has it (``options``). What comes after that is the way
     back up. whole: they are; else only the pictures are worth keeping."""
-    want = [o["label"] for o in options]
+    def text(some):
+        return [(o["label"], o.get("value")) for o in some]
+    want = text(options)
     rows, out = PageRows(), []
     for shot in [s for s in shots if s[0].get("stable", True)] or shots:
-        before = len(rows.rows)
-        rows.add(shot[0].get("options") or [])
-        if not out or len(rows.rows) > before:
+        before = text(rows.rows)
+        rows.add(shot[0].get("options") or [], shot[0].get("spots"))
+        if not out or text(rows.rows) != before:
             out.append(shot)
-        if [o["label"] for o in rows.rows] == want:
+        if text(rows.rows) == want:
             break
     else:
         return out[:MAX_FRAMES], False

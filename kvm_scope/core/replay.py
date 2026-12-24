@@ -60,7 +60,7 @@ def _joined(screens):
         return rows, {k for k, o in enumerate(rows) if o.get("focused")}, False
     page, at = PageRows(), []
     for s in screens:
-        at = page.add(s.get("options") or [])
+        at = page.add(s.get("options") or [], s.get("spots"))
     last = screens[-1].get("options") or []
     return page.rows, {at[k] for k, o in enumerate(last) if o.get("focused")}, page.doubt
 

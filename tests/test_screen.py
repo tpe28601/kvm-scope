@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kvm_scope.core.bios_nav import BiosNav  # noqa: E402
+from kvm_scope.core.bios_nav import BiosNav, PageRows  # noqa: E402
 from kvm_scope.core.errors import ToolError  # noqa: E402
 from kvm_scope.core.boot_key import judge  # noqa: E402
 from kvm_scope.core import screen  # noqa: E402
@@ -368,6 +368,108 @@ def mouse_setup(mark=2, title="Storage", shapes=True):
         out["bars"] = [{"x": 0, "y": 235 + 31 * mark, "w": 4, "h": 29}]
         out["thumbs"] = [{"x": 1859, "y": 152, "w": 19, "h": 358, "down": [1867, 960]}]
     return out
+
+
+DARK, GREY = (60, 60, 60), (135, 135, 135)
+
+
+def long_page():
+    """A page of 1700 px: (lines, switches, what it says). Four cells in a row, values that
+    repeat, the same option under every port, and a table of lines that are all alike."""
+    lines, switches, says, y = [], [], [], 20
+    def put(text, x, y, fg=DARK):
+        lines.append({"text": text, "x": x, "y": y, "w": 9 * len(text), "h": 22, "fg": list(fg)})
+    for block in ("System", "Processor", "Memory"):
+        put(block.upper(), 400, y, GREY)
+        says.append((block.upper(), None))
+        for row in range(3):
+            for col in range(4):
+                name, value = f"{block} item {'ABC'[row]}{'KLMN'[col]}", "{None}" if row else f"{block} {'KLMN'[col]}"
+                put(name, 700 + 290 * col, y)
+                put(value, 700 + 290 * col, y + 23, GREY)
+                says.append((name, value))
+            y += 85
+        y += 40
+    for port in range(5):
+        put(f"SATA Port {port}", 400, y)
+        put("Status", 400, y + 40)
+        put("ON" if port % 2 else "OFF", 445, y + 80, GREY)
+        if port != 3:                               # one switch is not made out: only its word
+            switches.append({"x": 408, "y": y + 80, "w": 34, "h": 19, "on": bool(port % 2)})
+        says += [(f"SATA Port {port}", None), ("Status", "ON" if port % 2 else "OFF")]
+        y += 125
+    put("Event Log", 400, y)
+    says.append(("Event Log", None))
+    for k in range(6):
+        put("01/01/2013 00:00:00 the same thing went wrong once again.", 400, y + 40 + 25 * k, GREY)
+    return lines, switches, says, y + 200
+
+
+def look_at(page, top, view=(125, 975)):
+    """What OCR gives of ``page`` scrolled down by ``top``: half a line at the edge is misread."""
+    lines, switches, _says, height = page
+    out = mouse_setup()
+    out["lines"] = [n for n in out["lines"] if n["x"] < 380 or not 125 < n["y"] < 1000]
+    out["switches"] = out["switches"][:2]
+    size = view[1] - view[0]
+    for n in lines:
+        y = n["y"] - top + view[0]
+        cut = max(view[0] - y, y + n["h"] - view[1], 0)
+        if cut < n["h"] * 0.7:
+            text = n["text"] if not cut else n["text"][::-1].replace("e", "c") if cut > 3 else n["text"]
+            out["lines"].append(dict(n, text=text, y=max(y, view[0]), h=n["h"] - cut, score=0.9, bg=[255, 255, 255]))
+    for s in switches:
+        y = s["y"] - top + view[0]
+        if view[0] <= y and y + s["h"] <= view[1]:
+            out["switches"].append(dict(s, y=y))
+    bar = 797
+    out["thumbs"] = [{"x": 1859, "y": 152 + bar * top // height, "w": 19, "h": bar * size // height}]
+    if not top:
+        out["thumbs"][0]["down"] = [1867, 960]          # later the pointer lies on it
+    return screen.parse(out), max(0, height - size)
+
+
+class ScrolledPageTests(unittest.TestCase):
+    def join(self, page, tops):
+        rows = PageRows()
+        for top in tops:
+            s = look_at(page, top)[0]
+            rows.add(s["options"], s["spots"])
+        self.assertEqual(len(rows.add(s["options"], s["spots"])), len(s["options"]))
+        return [(o["label"], o["value"]) for o in rows.rows], rows.doubt
+
+    def test_every_row_once_wherever_the_page_stops(self):
+        page = long_page()
+        end = look_at(page, 0)[1]
+        for step in range(40, 640, 7):
+            tops = [*range(0, end, step), end]
+            got, doubt = self.join(page, tops)
+            self.assertEqual((got, doubt), (page[2], False), step)
+
+    def test_one_stop_anywhere_between_top_and_a_little_further(self):
+        page = long_page()
+        for middle in range(0, 300, 3):         # the row of names is cut off, its values are not
+            got, doubt = self.join(page, [0, middle, 300])
+            self.assertEqual((got, doubt), (page[2][:len(got)], False), middle)
+
+    def test_back_up_and_the_same_screen_add_nothing(self):
+        page = long_page()
+        want = self.join(page, [0, 300, 600])
+        self.assertEqual(self.join(page, [0, 300, 300, 600, 600, 300, 0, 450]), want)
+
+    def test_a_page_all_alike_is_not_guessed_at(self):
+        lines = [{"text": "Status", "x": 400, "y": 20 + 40 * k, "w": 60, "h": 22, "fg": list(DARK)} for k in range(60)]
+        page = (lines, [], [], 2400)
+        got, doubt = self.join(page, [0, 400])
+        self.assertTrue(len(got) == 31 or doubt, (len(got), doubt))
+        rows = PageRows()
+        for top in (0, 400):
+            s = look_at(page, top)[0]
+            rows.add(s["options"], dict(s["spots"], thumb=None))
+        self.assertTrue(rows.doubt)
+
+    def test_a_jump_past_a_whole_screen_is_a_doubt(self):
+        self.assertTrue(self.join(long_page(), [0, 851])[1])
 
 
 class MouseSetupTests(unittest.TestCase):
