@@ -114,6 +114,26 @@ class CaseTests(Base):
         self.assertTrue(updated["whole_page"])
         self.assertTrue(self.store.list()[0]["whole_page"])
 
+    def test_stale_revision_is_rejected(self):
+        import json
+        cid = self.save()["id"]
+        win_a = self.store.get(cid)
+        win_b = self.store.get(cid)
+        self.assertEqual((win_a["revision"], win_b["revision"]), (1, 1))
+        after_a = self.store.update(cid, answers=[{"ask": "page", "decision": "read", "page": "Storage"}],
+                                    revision=win_a["revision"])
+        self.assertEqual(after_a["revision"], 2)
+        self.assertEqual(self.code(self.store.update, cid, name="Stale", answers=win_b["answers"],
+                                   revision=win_b["revision"]), "CASE_CONFLICT")
+        self.assertEqual(len(self.store.get(cid)["answers"]), 1)
+        # Older files without revision still load as revision 1 and update cleanly.
+        path = self.store.dir / cid / "case.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw.pop("revision")
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        self.assertEqual(self.store.get(cid)["revision"], 1)
+        self.assertEqual(self.store.update(cid, name="Legacy", revision=1)["revision"], 2)
+
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):

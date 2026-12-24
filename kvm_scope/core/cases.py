@@ -145,6 +145,10 @@ def _check_case(case, case_id):
             raise ValueError("answer") from exc
     if "whole_page" in case and not isinstance(case["whole_page"], bool):
         raise ValueError("whole_page")
+    if "revision" in case:
+        rev = case["revision"]
+        if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
+            raise ValueError("revision")
     if "auto" in case:
         auto = case["auto"]
         if not isinstance(auto, dict) or (auto.get("error") is not None and not isinstance(auto["error"], dict)):
@@ -173,6 +177,7 @@ class CaseStore:
         try:
             case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
             _check_case(case, folder.name)
+            case.setdefault("revision", 1)
             return case
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ToolError("CASE_DAMAGED", f"測試案例 {folder.name} 讀不出來（{exc}）。", 422) from exc
@@ -208,7 +213,7 @@ class CaseStore:
     @staticmethod
     def _new(name, sut_id):
         return {"format": FORMAT, "id": new_id(), "name": name, "sut_id": sut_id,
-                "created_utc_ms": now_ms(), "whole_page": False, "frames": [], "answers": []}
+                "created_utc_ms": now_ms(), "revision": 1, "whole_page": False, "frames": [], "answers": []}
 
     def _write(self, folder, case, shots, version):
         """Add the pictures, then case.json. A case that was not there before is removed when it fails."""
@@ -222,6 +227,8 @@ class CaseStore:
                 case["frames"].append({k: screen.get(k) for k in STATE} | {
                     "file": file, "sha256": hashlib.sha256(jpeg).hexdigest(), "tool_version": version,
                     "read": read, "screen": screen})
+            if not fresh:
+                case["revision"] = case.get("revision", 1) + 1
             _atomic_write(folder / "case.json", case)
         except OSError as exc:
             if fresh:
@@ -232,6 +239,7 @@ class CaseStore:
     def brief(case):
         first = case["frames"][0]
         return {k: case[k] for k in ("id", "name", "sut_id", "created_utc_ms")} | {
+            "revision": case.get("revision", 1),
             "frames": len(case["frames"]), "kind": first["screen"]["kind"], "page": first["screen"].get("page"),
             "answers": sum(not a.get("pending") for a in case["answers"]),
             "pending": sum(bool(a.get("pending")) for a in case["answers"]),
@@ -299,11 +307,13 @@ class CaseStore:
             raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面和存檔時不同，不能用來評分。", 422)
         return data
 
-    def update(self, case_id, name=None, answers=None, whole_page=None):
+    def update(self, case_id, name=None, answers=None, whole_page=None, revision=None):
         """Rename, or replace the list of questions. An answer keeps its id."""
         with self._lock:
             folder = self._path(case_id)
             case = self._load(folder)
+            if revision is not None and revision != case["revision"]:
+                raise ToolError("CASE_CONFLICT", "這個案例剛才在別的視窗改過了，請重新載入後再存。", 409)
             if name is not None:
                 case["name"] = _text(name, "名稱") or case["name"]
             if answers is not None:
@@ -327,6 +337,7 @@ class CaseStore:
                 case["whole_page"] = whole_page
             if "auto" in case:
                 case["auto"]["touched"] = True          # the operator worked on it: never replaced
+            case["revision"] += 1
             _atomic_write(folder / "case.json", case)
         return self.get(case_id)
 

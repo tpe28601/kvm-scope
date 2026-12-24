@@ -2952,7 +2952,7 @@ function caseDraw() {
   headRow.append(el("b", "", c.name), el("span", "tb-spacer"),
     btn("改名", "tb-btn--sm", async () => {
       const name = await tbPrompt({ title: "案例名稱", label: "名稱", value: c.name });
-      if (name) { try { await post(`/api/cases/${c.id}/update`, { name }); casesEnter(); caseShow(); } catch (err) { caseErr(err); } }
+      if (name) { try { await post(`/api/cases/${c.id}/update`, { name, revision: c.revision }); casesEnter(); caseShow(); } catch (err) { caseErr(err); } }
     }, "pencil"),
     btn("刪除", "tb-btn--sm", async () => {
       if (!await tbConfirm({ title: "刪除這個案例？", message: `「${c.name}」的 ${c.frames.length} 張畫面和 ${c.answers.length} 題答案會從這台電腦刪除，無法復原。`, danger: true, accept: "刪除" })) return;
@@ -2999,7 +2999,7 @@ function caseDraw() {
   wholeChk.title = pending ? "還有待確認的題目，請先確認完並補上漏讀的選項" : "勾選後，重跑評分會把畫面多讀出來的選項也算錯";
   wholeChk.addEventListener("change", async () => {
     const on = wholeChk.checked;
-    try { caseNow = await post(`/api/cases/${c.id}/update`, { whole_page: on }); caseDraw(); casesEnter(); }
+    try { caseNow = await post(`/api/cases/${c.id}/update`, { whole_page: on, revision: c.revision }); caseDraw(); casesEnter(); }
     catch (err) { wholeChk.checked = !on; caseErr(err); }
   });
   wholeWrap.append(wholeChk, "這頁所有選項都已列入（漏讀的已補上；多讀會扣分）");
@@ -3082,7 +3082,7 @@ function caseForm(frame) {
 }
 async function caseSave(answers) {
   try {
-    caseNow = await post(`/api/cases/${caseNow.id}/update`, { answers });
+    caseNow = await post(`/api/cases/${caseNow.id}/update`, { answers, revision: caseNow.revision });
     caseEdit = null;
     caseDraw();
     casesEnter();
