@@ -76,12 +76,29 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(ask(q, shot(options=other))[1]["wrong"], ["group", "value"])
 
     def test_screens_that_cannot_be_answered(self):
-        q = check_answer({"ask": "option", "decision": "abstain", "label": "Hot Plug", "group": "SATA Port 1", "reason": "stalled"})
-        for state, reason in ((dict(stalled=True), "stalled"), (dict(stable=False), "unstable"), (dict(kind="os"), "not_setup"),
-                              (dict(kind="boot_menu"), "boot_menu"), (dict(confidence=.3), "unsure"), (dict(page=None), "no_page")):
+        cases = (
+            (dict(stalled=True), "stalled", "stalled"),
+            (dict(stable=False), "unstable", "unstable"),
+            (dict(kind="os"), "not_setup", "not_setup"),
+            (dict(kind="boot_menu"), "boot_menu", "boot_menu"),
+            (dict(confidence=.3), "hidden", "unsure"),
+            (dict(page=None), "hidden", "no_page"),
+        )
+        for state, right_reason, got_reason in cases:
+            q = check_answer({"ask": "option", "decision": "abstain", "label": "Hot Plug", "group": "SATA Port 1", "reason": right_reason})
             got, s = ask(q, shot(options=PORTS, **state))
-            self.assertEqual((got["decision"], got["reason"], s["outcome"]), ("abstain", reason, "right"))
-        self.assertEqual(ask(q, shot(options=PORTS))[1]["outcome"], "overclaimed")
+            self.assertEqual((got["decision"], got["reason"], s["outcome"]), ("abstain", got_reason, "right"))
+        q_stalled = check_answer({"ask": "option", "decision": "abstain", "label": "Hot Plug", "group": "SATA Port 1", "reason": "stalled"})
+        self.assertEqual(ask(q_stalled, shot(options=PORTS))[1]["outcome"], "overclaimed")
+        # Right says stalled, but the screen is live and the option simply is not there.
+        q_wrong_reason = check_answer({"ask": "option", "decision": "abstain", "label": "Missing", "reason": "stalled"})
+        got, s = ask(q_wrong_reason, shot(options=PORTS))
+        self.assertEqual((got["reason"], s["ok"], s["outcome"], s["wrong"]), ("not_found", False, "wrong", ["reason"]))
+        # missing_group requires seeing the option under another heading, not missing the label completely.
+        q_missing_group = check_answer({"ask": "option", "decision": "abstain", "label": "Status", "group": "SATA Port 9", "reason": "missing_group"})
+        self.assertEqual(ask(q_missing_group, shot(options=PORTS))[1]["ok"], True)
+        q_missing_label = check_answer({"ask": "option", "decision": "abstain", "label": "NoSuchOpt", "group": "SATA Port 9", "reason": "missing_group"})
+        self.assertEqual(ask(q_missing_label, shot(options=PORTS))[1]["wrong"], ["reason"])
 
     def test_an_answer_without_its_heading_is_an_overclaim(self):
         q = check_answer({"ask": "option", "decision": "abstain", "label": "Status", "reason": "missing_group"})
@@ -140,7 +157,7 @@ class RunTests(Base):
         s = replay.run(self.store, "saved")["summary"]
         self.assertEqual((s["questions"], s["ok"], s["screens"]), (6, 3, 3))
         self.assertEqual(s["readable"], {"total": 4, "ok": 2, "refused": 1, "wrong": 1})
-        self.assertEqual(s["unreadable"], {"total": 2, "ok": 1, "overclaimed": 1})
+        self.assertEqual(s["unreadable"], {"total": 2, "ok": 1, "overclaimed": 1, "wrong_reason": 0})
         self.assertEqual((s["fields"]["value"], s["fields"]["label"]), (1, 1))
         self.assertEqual((s["single"]["questions"], s["scrolled"]["questions"], s["scrolled"]["ok"]), (5, 1, 1))
 
@@ -157,7 +174,8 @@ class RunTests(Base):
     def test_a_stopped_picture_stays_stopped_when_read_again(self):
         read = json.loads((FIXTURES / "screen_text.json").read_text(encoding="utf-8"))
         self.case(read=read, stalled=True, answers=[dict(ask="page", decision="abstain", reason="stalled")])
-        self.assertEqual(replay.run(self.store, "rules")["summary"]["unreadable"], {"total": 1, "ok": 1, "overclaimed": 0})
+        self.assertEqual(replay.run(self.store, "rules")["summary"]["unreadable"],
+                         {"total": 1, "ok": 1, "overclaimed": 0, "wrong_reason": 0})
 
     def test_damaged_cases_are_listed_not_scored(self):
         a, b = (self.case(answers=[dict(label="Hot Plug", group="SATA Port 1", value="On")]) for _ in range(2))
@@ -233,6 +251,11 @@ class RunTests(Base):
         new = replay.run(self.store, "saved")
         got = replay.compare(old, new)
         self.assertEqual((got["same_questions"], got["skipped"]["edited"]), (0, 1))
+
+    def test_wrong_abstain_reason_is_counted_apart_from_overclaim(self):
+        self.case(answers=[dict(label="Missing", decision="abstain", reason="stalled")])
+        s = replay.run(self.store, "saved")["summary"]
+        self.assertEqual(s["unreadable"], {"total": 1, "ok": 0, "overclaimed": 0, "wrong_reason": 1})
 
 
 class ServiceReplayTests(Base):

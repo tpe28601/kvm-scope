@@ -98,15 +98,33 @@ def answer(screens, question):
             "value": rows[k].get("value"), "focus": "yes" if k in focused else "no"}
 
 
+def _reason_ok(want, got):
+    """Does an abstain reason match the right answer's reason?"""
+    have = got.get("reason")
+    if not have or have in ("timeout", "bad_output", "too_large"):
+        return False
+    if want == "other":
+        return True
+    if want == "missing_group":
+        return have in ("missing_group", "doubt") or (have == "not_found" and got.get("seen") == "group")
+    if want == "hidden":
+        return have in ("hidden", "not_found", "no_focus", "no_page", "unsure", "doubt")
+    return have == want
+
+
 def score(right, got):
     """{"ok", "outcome", "wrong": [fields], "near": [fields read with a small slip]}
 
-    outcome: right / wrong (another answer) / refused (it could be read, but
-    no answer was given) / overclaimed (an answer where none can be known)."""
+    outcome: right / wrong (another answer or wrong abstain reason) / refused
+    (it could be read, but no answer was given) / overclaimed (an answer where
+    none can be known)."""
     out = {"ok": False, "outcome": "wrong", "wrong": [], "near": []}
     if right["decision"] == "abstain":
-        ok = got["decision"] == "abstain"
-        return dict(out, ok=ok, outcome="right" if ok else "overclaimed")
+        if got["decision"] != "abstain":
+            return dict(out, outcome="overclaimed")
+        if not _reason_ok(right.get("reason"), got):
+            return dict(out, outcome="wrong", wrong=["reason"])
+        return dict(out, ok=True, outcome="right")
     for field in FIELDS:
         if field not in right or field == "focus" and right[field] == "na":
             continue
@@ -173,7 +191,8 @@ def _count(results):
                          "refused": sum(r["outcome"] == "refused" for r in read),
                          "wrong": sum(r["outcome"] == "wrong" for r in read)},
             "unreadable": {"total": len(stop), "ok": sum(r["ok"] for r in stop),
-                           "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop)},
+                           "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop),
+                           "wrong_reason": sum(r["outcome"] == "wrong" for r in stop)},
             "fields": {f: sum(f in r["wrong"] for r in read) for f in FIELDS},
             "missed": sum(r["outcome"] == "refused" and r["got"].get("reason") == "not_found" for r in read),
             "extra": sum(r["outcome"] == "extra" for r in results),

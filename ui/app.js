@@ -2889,7 +2889,7 @@ const CASE_REASON = { not_setup: "不是 BIOS Setup", boot_menu: "是開機選�
 const CASE_GOT = { ...CASE_REASON, unsure: "信心太低", no_page: "找不到頁面名稱", page_changed: "幾張畫面不是同一頁",
                    no_focus: "找不到反白", not_found: "找不到這個選項", ambiguous: "有好幾個同名的選項", doubt: "捲動前後對不起來",
                    extra: "畫面上沒有這一項" };
-const CASE_FIELD = { page: "頁面", group: "群組", label: "選項", value: "目前值", focus: "焦點" };
+const CASE_FIELD = { page: "頁面", group: "群組", label: "選項", value: "目前值", focus: "焦點", reason: "拒答原因" };
 const CASE_MODE = { ocr: "重新辨識", rules: "只跑規則", saved: "存檔當時" };
 const CASE_OUTCOME = { right: "正確", wrong: "答錯", refused: "讀得出卻沒答", overclaimed: "應拒答卻作答", extra: "多讀（畫面沒有）" };
 let caseId = null, caseNow = null, caseFrame = 1, caseEdit = null, runPick = { old: null, new: null };
