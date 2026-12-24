@@ -138,7 +138,6 @@ class Keeper:
         self._queue = queue.Queue()
         self.saved = self.same = self.not_saved = 0
         self.error = None
-        self._known = None
         self._thread = threading.Thread(target=self._write_all, daemon=True, name="page-cases")
         self._thread.start()
 
@@ -207,29 +206,28 @@ class Keeper:
             shots = seen
         if not shots:
             raise ToolError("CASE_NOT_SAVED", f"「{name}」沒有可以存的畫面。")
-        if self._known is None:
-            self._known = self._store.auto_cases()
         key = {"sut_id": self._sut, "platform": self._platform, "page": name, "failed": what == "failed"}
         sign = signature(shots)
-        # The operator may have worked on a case since it was listed.
-        mine = []
-        for i, a in self._known:
-            if all(a.get(k) == v for k, v in key.items()) and (self._store.dir / i / "case.json").is_file():
-                full = self._store.full(i)
-                mine.append((i, {"sut_id": full.get("sut_id", "")} | full["auto"]))
-        if any(a.get("touched") and a["signature"] == sign for _i, a in mine):
-            self.same += 1
-            return
-        probe = self._store.dir
-        while not probe.exists() and probe != probe.parent:
-            probe = probe.parent
-        if shutil.disk_usage(probe).free < MIN_FREE:
-            raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
-        answers, left = ([], 0) if error else questions(shots, whole)
-        auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}
-        case_id = self._store.save_page(shots, code_version(), f"{name}（建地圖時停在這裡）" if error else name,
-                                        self._sut, auto, answers)
-        for old, _a in mine:
-            self._store.drop_untouched(old)
-        self._known.append((case_id, auto))
-        self.saved += 1
+        with self._store.auto_lock:
+            # Read fresh under the lock so overlapping map builds never leave duplicates.
+            known = self._store.auto_cases()
+            mine = []
+            for i, a in known:
+                if all(a.get(k) == v for k, v in key.items()) and (self._store.dir / i / "case.json").is_file():
+                    full = self._store.full(i)
+                    mine.append((i, {"sut_id": full.get("sut_id", "")} | full["auto"]))
+            if any(a.get("touched") and a["signature"] == sign for _i, a in mine):
+                self.same += 1
+                return
+            probe = self._store.dir
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            if shutil.disk_usage(probe).free < MIN_FREE:
+                raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
+            answers, left = ([], 0) if error else questions(shots, whole)
+            auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}
+            self._store.save_page(shots, code_version(), f"{name}（建地圖時停在這裡）" if error else name,
+                                  self._sut, auto, answers)
+            for old, _a in mine:
+                self._store.drop_untouched(old)
+            self.saved += 1

@@ -216,6 +216,29 @@ class PageCaseTests(Base):
         self.assertEqual((keeper.saved, keeper.same), (1, 0))
         self.assertEqual(sorted(c["sut_id"] for c in self.service.cases.list()), ["sut-a", "sut-b"])
 
+    def test_overlapping_keepers_leave_one_untouched_case(self):
+        import threading
+        real_save = self.service.cases.save_page
+
+        def slow_save(*args):
+            time.sleep(0.05)
+            return real_save(*args)
+
+        def make_screen(val, seq):
+            return dict(FakeSetup([("Main", [opt("BIOS Version", val, kind="text")])]).read(),
+                        seq=seq, stable=True, stalled=False, frame_age_ms=5, captured_utc_ms=1,
+                        width=1920, height=1080, ocr_mode="full", confidence=1.0)
+
+        k1 = page_cases.Keeper(self.service.cases, "PlatformA", "sut-a", lambda _s: None)
+        k2 = page_cases.Keeper(self.service.cases, "PlatformA", "sut-a", lambda _s: None)
+        k1.close(); k2.close(); k1.wait(5); k2.wait(5)
+        with mock.patch.object(self.service.cases, "save_page", side_effect=slow_save):
+            t1 = threading.Thread(target=k1._write, args=("page", "Main", "Main", [(make_screen("1.0", 1), {"lines": []}, b"1")], [opt("BIOS Version", "1.0", kind="text")]))
+            t2 = threading.Thread(target=k2._write, args=("page", "Main", "Main", [(make_screen("1.1", 2), {"lines": []}, b"2")], [opt("BIOS Version", "1.1", kind="text")]))
+            t1.start(); t2.start()
+            t1.join(5); t2.join(5)
+        self.assertEqual(len(self.service.cases.list()), 1)
+
 
 class TheMapComesFirstTests(Base):
     def runs(self, make, **kw):

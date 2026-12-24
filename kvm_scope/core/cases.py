@@ -160,6 +160,7 @@ class CaseStore:
         self.dir = Path(root) / FOLDER
         self.runs_dir = self.dir / "runs"
         self._lock = threading.RLock()
+        self.auto_lock = threading.Lock()
 
     def _folder(self):
         """Made at the first save, with the warning in it."""
