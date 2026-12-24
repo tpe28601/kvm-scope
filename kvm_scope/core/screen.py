@@ -176,7 +176,46 @@ def _squash(text):
     return re.sub(r"\W+", "", text or "").lower()
 
 
-def _pointer_page(found, body, switches, height, out):
+def _choices(names, left, circles, switches):
+    """Several circles, one of them filled: [(the name they stand under or None, their
+    texts, the chosen ones, lines that only explain a circle)]. ``left``: every line of
+    the page, to see where the explanations end."""
+    def text_of(c):
+        beside = [n for n in names if abs(_mid(n)[1] - _mid(c)[1]) < n["h"] * 0.6 and 0 < n["x"] - c["x"] - c["w"] < n["h"] * 1.5]
+        return min(beside, key=lambda n: n["x"], default=None)
+    marked = {}
+    for c in sorted(circles, key=lambda c: c["on"]):
+        n = text_of(c)
+        if n is not None:
+            marked[id(n)] = (n, c)
+    if not marked:
+        return []
+    out = {}
+    for row in _rows([n for n, _c in marked.values()]):
+        parts, edge = list(row["parts"]), min(marked[id(n)][1]["x"] for n in row["parts"]) + 5
+        parts += [n for n in names if id(n) not in marked and n["x"] > edge and abs(_mid(n)[1] - row["cy"]) < n["h"] / 2]
+        if len(parts) < 2:
+            continue                        # one alone is no choice: the knob of a pale switch
+        above = [n for n in names if id(n) not in marked and n["x"] <= edge and n["y"] < parts[0]["y"] - 5]
+        name = max(above, key=lambda n: n["y"], default=None)
+        if name is not None and any(name["y"] < s["y"] < parts[0]["y"] and s["x"] <= edge + 5 for s in switches):
+            name = None                     # that one belongs to a switch in between
+        end = min((n["y"] for n in left if n["x"] <= edge and n["y"] > parts[0]["y"] + 5), default=float("inf"))
+        about = [n for n in names if parts[0]["y"] + 5 < n["y"] < end and any(abs(n["x"] - p["x"]) <= 12 for p in parts)
+                 and id(n) not in marked]
+        group = out.setdefault(id(name) if name is not None else id(row), (name, [], [], []))
+        group[1].extend(sorted(parts, key=lambda n: n["x"]))
+        group[2].extend(n for n in parts if id(n) in marked and marked[id(n)][1]["on"])
+        group[3].extend(about)
+    return list(out.values())
+
+
+def _greyed(n):
+    """Drawn so pale that it cannot be changed now."""
+    return bool(n.get("fg") and n.get("bg")) and abs(_bright(n["bg"]) - _bright(n["fg"])) < 230
+
+
+def _pointer_page(found, body, switches, circles, height, out):
     """Fill in page, menu and options of a setup driven by the mouse."""
     menu = found["menu"]
     content = [n for n in body if n not in menu and n not in found["side"]]
@@ -205,11 +244,20 @@ def _pointer_page(found, body, switches, height, out):
     order = [n for r in _rows(content) for n in r["parts"]]
     prose = [n for n in order if len(n["text"].split()) > 8 or n["text"].strip().endswith((".", ":"))]
     names = [n for n in order if n not in prose]
-    values, valued, taken = {}, {}, []
-    for s in sorted((s for s in switches if height * HEADER < s["y"] < height * FOOTER), key=lambda s: s["y"]):
+    values, valued, taken, choices = {}, {}, [], {}
+    within = [s for s in switches if height * HEADER < s["y"] < height * FOOTER]
+    for name, texts, chosen, about in _choices(names, order, circles, within):
+        taken += about
+        if name is not None:
+            taken += texts
+            # Two dots or none: which one is chosen is not known.
+            sure = chosen[0] if len(chosen) == 1 else None
+            values[id(name)] = ("choice", sure["text"].strip() if sure else None, sure or texts[0])
+            choices[id(name)] = [n["text"].strip() for n in texts]
+    for s in sorted(within, key=lambda s: s["y"]):
         word = next((n for n in names if n["text"].strip().lower() in SWITCH_WORDS
                      and 0 <= n["x"] - s["x"] < s["w"] * 3 and abs(_mid(n)[1] - _mid(s)[1]) < s["h"]), None)
-        above = [n for n in names if n is not word and id(n) not in values and abs(n["x"] - s["x"]) < 15
+        above = [n for n in names if n is not word and id(n) not in values and n not in taken and abs(n["x"] - s["x"]) < 15
                  and 0 < s["y"] - n["y"] and not n["text"].strip().startswith("-")]
         if word is not None:
             taken.append(word)
@@ -241,7 +289,9 @@ def _pointer_page(found, body, switches, height, out):
         kind, value, at = values.get(id(n), ("section", None, n))
         rows.append([n["x"], round(_mid(n)[1]), None if value is None else round(_mid(valued.get(id(n), at))[1])])
         options.append({"label": n["text"].strip(), "value": value, "kind": kind, "focused": False,
-                        "at": [round(_mid(at)[0]), round(_mid(at)[1])]})
+                        "at": [round(_mid(at)[0]), round(_mid(at)[1])]}
+                       | ({"choices": choices[id(n)]} if id(n) in choices else {})
+                       | ({"disabled": True} if _greyed(n) else {}))
     out["options"] = options
     # Where everything stands, for joining the screens of a scrolled page (bios_nav.PageRows).
     down = thumb["down"] if thumb else None
@@ -370,7 +420,7 @@ def parse(read):
     menu_in_frame = any(f["x"] < width * 0.1 and f["w"] < width * 0.3 for f in frames)
     found = None if menu_in_frame or out["tabs"] else _side_menu(body, bars, switches, width)
     if found:
-        real = [o for o in _pointer_page(found, body, switches, height, out) if o["kind"] != "section"]
+        real = [o for o in _pointer_page(found, body, switches, read.get("circles") or [], height, out) if o["kind"] != "section"]
         out["style"] = "graphical"
         out["focus"] = next((m["name"] for m in out["menu"] if m["selected"]), None)
         return _finish(out, text, real)

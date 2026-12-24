@@ -270,7 +270,8 @@ def reread(image, lines, again):
 def shapes(image, top, left):
     """Outlined boxes in an accent colour (the focus frame of a graphical setup),
     pill switches with whether each is on, thin accent bars (they mark the open
-    page in a left menu) and scroll bar thumbs at the right edge."""
+    page in a left menu), scroll bar thumbs at the right edge, and dots in an
+    accent colour (the chosen one of several circles)."""
     import cv2
     import numpy as np
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -294,7 +295,7 @@ def shapes(image, top, left):
     frames = [f for f in frames if not any(
         o is not f and o["x"] <= f["x"] and o["y"] <= f["y"] and o["x"] + o["w"] >= f["x"] + f["w"]
         and o["y"] + o["h"] >= f["y"] + f["h"] and o["w"] - f["w"] < 16 for o in frames)]
-    bars, thumbs = [], []
+    bars, thumbs, circles = [], [], []
     grey = ((sat < 50) & (val > 80) & (val < 225)).astype(np.uint8)
     white = (sat < 60) & (val > 225)
     for mask, on in ((accent, True), (grey, False)):
@@ -307,6 +308,9 @@ def shapes(image, top, left):
             x, y, w, h = cv2.boundingRect(c)
             if on and 2 <= w <= 10 and 14 <= h <= 70 and h >= 3 * w and mask[y:y + h, x:x + w].mean() > 0.6:
                 bars.append({"x": x + left, "y": y + top, "w": w, "h": h})
+            if on and 7 <= w <= 18 and abs(w - h) <= 3 and cv2.contourArea(c) > 0.6 * (w - 1) * (h - 1) \
+                    and mask[y:y + h, x:x + w].mean() > 0.65:
+                circles.append({"x": x + left, "y": y + top, "w": w, "h": h, "on": True})
             if not on and 8 <= w <= 30 and h >= 60 and h >= 4 * w and x > image.shape[1] * 0.9:
                 thumbs.append({"x": x + left, "y": y + top, "w": w, "h": h})
             if any(abs(x - o["x"] + left) < 6 and abs(y - o["y"] + top) < 6 for o in switches):
@@ -332,7 +336,41 @@ def shapes(image, top, left):
         if below:
             y, x, w, h = min(below)
             t["down"] = [x + left + w // 2, y + top + h // 2]
-    return {"frames": frames, "switches": switches, "bars": bars, "thumbs": thumbs}
+    return {"frames": frames, "switches": switches, "bars": bars, "thumbs": thumbs, "circles": circles}
+
+
+def rings(image, lines):
+    """The empty circles of a choice, each just left of its text. They are hardly darker
+    than the page (245 on 255), so the shape is measured where one could be: a ring that
+    is a little darker all round, and even inside."""
+    import cv2
+    import numpy as np
+    scale = image.shape[0] / 1080
+    size = int(round(11 * scale))
+    if size < 7:
+        return []
+    ys, xs = np.mgrid[-size:size + 1, -size:size + 1]
+    far, turn = np.hypot(ys, xs) / scale, np.arctan2(ys, xs)
+    band, inner = (far >= 7.8) & (far <= 10.8), far <= 5.5
+    parts = [band & (turn >= a) & (turn < a + np.pi / 4) for a in np.arange(-np.pi, np.pi - 0.01, np.pi / 4)]
+    parts = [p.astype(np.float32) / p.sum() for p in parts]
+    inner = inner.astype(np.float32) / inner.sum()
+    grey, out = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32), []
+    for n in lines:
+        y0, x0 = n["y"] + n["h"] // 2 - 4 - size, n["x"] - int(32 * scale) - size
+        y1, x1 = y0 + 9 + 2 * size, n["x"] - int(12 * scale) + size
+        if y0 < 0 or x0 < 0 or y1 > grey.shape[0] or x1 > grey.shape[1]:
+            continue
+        near = grey[y0:y1, x0:x1]
+        def mean(pixels, where):
+            return cv2.filter2D(pixels, -1, where)[size:-size, size:-size]
+        page = mean(near, inner)
+        darker = np.stack([page - mean(near, p) for p in parts])
+        least = np.where((mean(near * near, inner) - page * page < 6) & (darker.max(axis=0) < 60), darker.min(axis=0), 0)
+        y, x = np.unravel_index(np.argmax(least), least.shape)
+        if least[y, x] > 1.2:
+            out.append({"x": int(x0 + x), "y": int(y0 + y), "w": 2 * size, "h": 2 * size, "on": False})
+    return out
 
 
 def layout(engine, jpeg, region):
@@ -359,6 +397,8 @@ def layout(engine, jpeg, region):
         if probe.get("reread"):
             line.update(text=probe["text"], score=probe["score"], reread=True)
     out.update(shapes(image, top, left))
+    out["circles"] += [dict(c, x=c["x"] + left, y=c["y"] + top) for c in rings(
+        image, [dict(n, x=n["x"] - left, y=n["y"] - top) for n in out["lines"]])]
     return out
 
 

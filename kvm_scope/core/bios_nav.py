@@ -424,7 +424,7 @@ class PageRows:
         return at
 
     def options(self):
-        return [{k: o[k] for k in ("label", "value", "kind")} | ({"group": g} if g else {})
+        return [{k: o[k] for k in ("label", "value", "kind", "choices", "disabled") if k in o} | ({"group": g} if g else {})
                 for o, g in zip(self.rows, groups_of(self.rows))]
 
 

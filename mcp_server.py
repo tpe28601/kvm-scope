@@ -181,7 +181,9 @@ TOOLS = {
         "(bios / boot_menu / unclear / uefi_shell / post / os / unknown; unclear = BIOS Setup or a boot menu, "
         "bios_* refuse it: ask the operator to look at a screenshot); for BIOS Setup also the page, the left menu or "
         "the tab bar with the selected entry, every option with its current value (switches read "
-        "ON/OFF from the picture), which option has the focus, the 'N changes were made' "
+        "ON/OFF from the picture; of several circles the filled one is the value and choices lists them all, "
+        "value null = could not tell; disabled: true = greyed out, cannot be changed now; no such mark is "
+        "given in a text-mode setup), which option has the focus, the 'N changes were made' "
         "counter, footer buttons and the key legend. Use this first in BIOS Setup instead of "
         "capture_frame: it is cheaper and already lined up. It is a reading of pixels: when "
         "confidence is low, focus is null where you expect one, a value looks wrong, or before "
@@ -190,8 +192,9 @@ TOOLS = {
         "reads the whole screen, for when the result looks stale or wrong.",
         {"settle_ms": integer(0, 5000), "full": boolean()}),
     "bios_read_page": tool(
-        "BIOS Setup: every option of the current page with its value, scrolling down a long page "
-        "and putting the focus back. Changes nothing. Runs as a task; returns its result when it "
+        "BIOS Setup: every option of the current page with its value (choices and disabled as in "
+        "read_screen), scrolling down a long page and putting the focus back. complete: false says "
+        "that rows may be missing or doubled, note says why. Changes nothing. Runs as a task; returns its result when it "
         "finishes within about 50 s, otherwise poll get_task.",
         {"sut_id": ID}, ["sut_id"]),
     "bios_goto": tool(

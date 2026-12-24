@@ -491,6 +491,43 @@ class MouseSetupTests(unittest.TestCase):
         o = screen.parse(mouse_setup(mark=4))
         self.assertEqual(o["page"], "Storage")
 
+    def choice(self, dots=((774, True),), rings=((410, False),), extra=(), pale=False):
+        read = mouse_setup()
+        read["lines"] = [n for n in read["lines"] if n["x"] < 380 or not 125 < n["y"] < 1000]
+        read["switches"] = read["switches"][:2]
+        white, black, grey = [255, 255, 255], [20, 20, 20], [100, 100, 100]
+        rows = [("Security Chip", 400, 200, black), ("Security Chip", 400, 245, [192] * 3 if pale else [66] * 3),
+                ("The chip keeps the keys of the operating system, among others.", 400, 285, grey),
+                ("Disabled", 440, 330, grey), ("Enabled", 803, 330, grey),
+                ("When disabled, the chip", 440, 356, grey), ("When enabled, the chip", 803, 356, grey),
+                ("is not there for the system", 441, 381, grey), ("Next Heading", 400, 460, black), *extra]
+        read["lines"] += [{"text": t, "x": x, "y": y, "w": 9 * len(t), "h": 24, "score": .99, "fg": fg, "bg": white}
+                          for t, x, y, fg in rows]
+        read["circles"] = [{"x": x, "y": 332, "w": 20, "h": 20, "on": on} for x, on in (*dots, *rings)]
+        return screen.parse(read)["options"]
+
+    def test_the_chosen_circle_is_the_value(self):
+        got = self.choice()
+        self.assertEqual([(o["label"], o["value"], o["kind"]) for o in got],
+                         [("Security Chip", None, "section"), ("Security Chip", "Enabled", "choice"), ("Next Heading", None, "section")])
+        self.assertEqual((got[1]["choices"], "disabled" in got[1]), (["Disabled", "Enabled"], False))
+        self.assertEqual(self.choice(dots=((411, True),), rings=())[1]["value"], "Disabled")     # the empty ones were not made out
+        rows = PageRows()
+        rows.add(got)
+        self.assertEqual(rows.options()[1], {"label": "Security Chip", "value": "Enabled", "kind": "choice",
+                                             "choices": ["Disabled", "Enabled"], "group": "Security Chip"})
+
+    def test_a_choice_that_cannot_be_made_out_has_no_value(self):
+        for dots, rings in (((), ((410, False), (774, False))), (((410, True), (774, True)), ())):
+            got = self.choice(dots, rings)[1]
+            self.assertEqual((got["kind"], got["value"], got["choices"]), ("choice", None, ["Disabled", "Enabled"]))
+
+    def test_what_is_greyed_out_says_so(self):
+        got = self.choice(pale=True, extra=[("Fast Start", 400, 520, [192] * 3), ("OFF", 445, 560, [203] * 3), ("Slow Start", 400, 620, [60] * 3),
+                                            ("ON", 445, 660, [120] * 3)])
+        self.assertEqual([(o["label"], o["value"], o.get("disabled", False)) for o in got if o["kind"] != "section"],
+                         [("Security Chip", "Enabled", True), ("Fast Start", "OFF", True), ("Slow Start", "ON", False)])
+
     def test_still_a_mouse_setup_without_bar_and_switches(self):
         o = screen.parse(mouse_setup(shapes=False))      # greyed out behind a dialog
         self.assertTrue(o["pointer"])
@@ -522,6 +559,20 @@ class ShapeTests(unittest.TestCase):
         cv2.fillPoly(im, [np.array([[1861, 956], [1873, 956], [1867, 963]])], (184, 184, 184))
         im[1005:1033, 871:930] = (0, 200, 255)                      # a yellow counter is no switch
         return im
+
+    def test_circles_of_a_choice(self):
+        from kvm_scope.core import ocr_worker
+        im = self.draw()
+        cv2.circle(im, (784, 300), 5, (230, 160, 0), -1)
+        for x in (421, 1147):
+            cv2.circle(im, (x, 300), 9, (245, 245, 245), 1, cv2.LINE_AA)
+        cv2.putText(im, "o", (440, 700), cv2.FONT_HERSHEY_SIMPLEX, 1, (60, 60, 60), 2)
+        lines = [{"x": x, "y": 288, "w": 80, "h": 25} for x in (440, 803, 1166)] + [{"x": 470, "y": 680, "w": 80, "h": 25}]
+        for quality in (95, 80):
+            seen = cv2.imdecode(cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, quality])[1], cv2.IMREAD_COLOR)
+            dots = [c for c in ocr_worker.shapes(seen, 0, 0)["circles"] if c["y"] < 400]
+            self.assertEqual([(round(c["x"] + c["w"] / 2, -1), c["on"]) for c in dots], [(780, True)])
+            self.assertEqual([round(c["x"] + c["w"] / 2, -1) for c in ocr_worker.rings(seen, lines)], [420, 1150])
 
     def test_shapes(self):
         from kvm_scope.core import ocr_worker

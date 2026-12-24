@@ -102,7 +102,7 @@ class PartialReader:
             return dict(base["read"], ocr_mode="same", regions=[], ms=0)
         lines = [dict(n) for n in base["read"]["lines"] if not any(_hit(n, r) for r in plan)]
         shapes = {k: [s for s in base["read"].get(k) or [] if not any(_hit(s, r) for r in plan)]
-                  for k in ("frames", "switches", "bars", "thumbs")}
+                  for k in ("frames", "switches", "bars", "thumbs", "circles")}
         ms = 0
         for r in plan:
             part = self._read(jpeg, r)

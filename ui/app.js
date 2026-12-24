@@ -506,7 +506,8 @@ function scrShow(r) {
   const rows = (r.options || []).map((o) => {
     const tr = el("tr", o.kind === "section" ? "is-section" : o.focused ? "is-focus" : "");
     if (o.kind === "section") { const td = el("td", "", o.label); td.colSpan = 2; tr.append(td); }
-    else tr.append(el("td", "", (o.focused ? "▶ " : "") + o.label), el("td", "", o.value == null ? "—" : o.value));
+    else tr.append(el("td", "", (o.focused ? "▶ " : "") + o.label), el("td", "", (o.value != null ? o.value : o.choices ? "看不出選了哪個" : "—") + (o.disabled ? "（灰色，不能改）" : "")));
+    if (o.choices) tr.title = "可選：" + o.choices.join("、");
     return tr;
   });
   $("scr-opts").replaceChildren(...rows);
