@@ -71,6 +71,33 @@ class CaseTests(Base):
         self.store.delete(bad)
         self.assertEqual([c["id"] for c in self.store.list()], [good])
 
+    def test_structurally_damaged_cases_do_not_break_list(self):
+        import json
+        good = self.save()["id"]
+        base = self.store.full(good)
+        broken = [
+            [],
+            dict(base, frames=[]),
+            dict(base, answers=None),
+            dict(base, answers=[123]),
+            dict(base, answers=[{"id": "a", "ask": "bad"}]),
+            dict(base, auto=None),
+            dict(base, frames=[dict(base["frames"][0], screen=None)]),
+        ]
+        bad_ids = []
+        for idx, data in enumerate(broken):
+            bad_id = f"20261224T00000{idx}Z-bad00{idx}"
+            folder = self.store.dir / bad_id
+            folder.mkdir(parents=True)
+            if isinstance(data, dict):
+                data = dict(data, id=bad_id)
+            (folder / "case.json").write_text(json.dumps(data), encoding="utf-8")
+            bad_ids.append(bad_id)
+        listed = {c["id"]: "damaged" in c for c in self.store.list()}
+        self.assertFalse(listed[good])
+        for bad_id in bad_ids:
+            self.assertTrue(listed[bad_id], bad_id)
+
     def test_the_folder_warns_and_is_ignored_by_git(self):
         self.assertEqual(self.store.list(), [])
         self.assertFalse(self.store.dir.exists())           # nothing is made before the first save

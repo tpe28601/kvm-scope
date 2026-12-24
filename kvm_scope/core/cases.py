@@ -107,6 +107,48 @@ def check_answer(raw):
     return out
 
 
+def _check_case(case, case_id):
+    """Ensure a parsed case.json has the shape brief(), get() and replay expect."""
+    if not isinstance(case, dict) or case.get("format") != FORMAT or case.get("id") != case_id:
+        raise ValueError("header")
+    if not isinstance(case.get("name"), str) or not isinstance(case.get("sut_id"), str):
+        raise ValueError("meta")
+    created = case.get("created_utc_ms")
+    if isinstance(created, bool) or not isinstance(created, (int, float)):
+        raise ValueError("created_utc_ms")
+    frames = case.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise ValueError("frames")
+    for frame in frames:
+        if not isinstance(frame, dict):
+            raise ValueError("frame")
+        if not isinstance(frame.get("sha256"), str) or not frame["sha256"]:
+            raise ValueError("sha256")
+        if not isinstance(frame.get("stalled"), bool) or not isinstance(frame.get("stable"), bool):
+            raise ValueError("state")
+        if not isinstance(frame.get("read"), dict):
+            raise ValueError("read")
+        screen = frame.get("screen")
+        if not isinstance(screen, dict) or not isinstance(screen.get("kind"), str):
+            raise ValueError("screen")
+    answers = case.get("answers")
+    if not isinstance(answers, list):
+        raise ValueError("answers")
+    for answer in answers:
+        if not isinstance(answer, dict) or not isinstance(answer.get("id"), str) or not answer["id"]:
+            raise ValueError("answer")
+        if "pending" in answer and not isinstance(answer["pending"], bool):
+            raise ValueError("pending")
+        try:
+            check_answer(answer)
+        except ToolError as exc:
+            raise ValueError("answer") from exc
+    if "auto" in case:
+        auto = case["auto"]
+        if not isinstance(auto, dict) or (auto.get("error") is not None and not isinstance(auto["error"], dict)):
+            raise ValueError("auto")
+
+
 class CaseStore:
     def __init__(self, root):
         self.dir = Path(root) / FOLDER
@@ -128,8 +170,7 @@ class CaseStore:
     def _load(self, folder):
         try:
             case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
-            if case["format"] != FORMAT:
-                raise ValueError("format")
+            _check_case(case, folder.name)
             return case
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ToolError("CASE_DAMAGED", f"測試案例 {folder.name} 讀不出來（{exc}）。", 422) from exc
@@ -296,7 +337,10 @@ class CaseStore:
 
     def run(self, run_id):
         try:
-            return json.loads(self._run_path(run_id).read_text(encoding="utf-8"))
+            data = json.loads(self._run_path(run_id).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("run")
+            return data
         except (OSError, ValueError) as exc:
             raise ToolError("RUN_DAMAGED", f"評分結果讀不出來：{exc}", 422) from exc
 

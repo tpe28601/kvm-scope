@@ -162,9 +162,14 @@ class RunTests(Base):
     def test_damaged_cases_are_listed_not_scored(self):
         a, b = (self.case(answers=[dict(label="Hot Plug", group="SATA Port 1", value="On")]) for _ in range(2))
         (self.store.dir / b / "frame-1.jpg").write_bytes(b"changed")
+        c = self.case(answers=[dict(label="Hot Plug", group="SATA Port 1", value="On")])
+        raw = json.loads((self.store.dir / c / "case.json").read_text(encoding="utf-8"))
+        raw["frames"], raw["answers"] = [], None
+        (self.store.dir / c / "case.json").write_text(json.dumps(raw), encoding="utf-8")
         out = replay.run(self.store, "saved")
-        self.assertEqual(([r["case_id"] for r in out["results"]], [e["case_id"] for e in out["errors"]]), ([a], [b]))
-        self.assertEqual(out["summary"]["errors"], 1)
+        self.assertEqual(([r["case_id"] for r in out["results"]], sorted(e["case_id"] for e in out["errors"])),
+                         ([a], sorted([b, c])))
+        self.assertEqual(out["summary"]["errors"], 2)
 
     def test_no_result_when_ocr_fails_or_it_is_cancelled(self):
         self.case(answers=[dict(label="Hot Plug", group="SATA Port 1", value="On")])
