@@ -2887,10 +2887,11 @@ const CASE_FOCUS = { na: "不適用（用滑鼠操作的畫面）", yes: "有反
 const CASE_REASON = { not_setup: "不是 BIOS Setup", boot_menu: "是開機選單", stalled: "畫面停住，是舊畫面", unstable: "畫面正在切換",
                       hidden: "被遮住或被切掉", missing_group: "看不到群組標題", ambiguous: "分不出是哪一個", other: "其他" };
 const CASE_GOT = { ...CASE_REASON, unsure: "信心太低", no_page: "找不到頁面名稱", page_changed: "幾張畫面不是同一頁",
-                   no_focus: "找不到反白", not_found: "找不到這個選項", ambiguous: "有好幾個同名的選項", doubt: "捲動前後對不起來" };
+                   no_focus: "找不到反白", not_found: "找不到這個選項", ambiguous: "有好幾個同名的選項", doubt: "捲動前後對不起來",
+                   extra: "畫面上沒有這一項" };
 const CASE_FIELD = { page: "頁面", group: "群組", label: "選項", value: "目前值", focus: "焦點" };
 const CASE_MODE = { ocr: "重新辨識", rules: "只跑規則", saved: "存檔當時" };
-const CASE_OUTCOME = { right: "正確", wrong: "答錯", refused: "讀得出卻沒答", overclaimed: "應拒答卻作答" };
+const CASE_OUTCOME = { right: "正確", wrong: "答錯", refused: "讀得出卻沒答", overclaimed: "應拒答卻作答", extra: "多讀（畫面沒有）" };
 let caseId = null, caseNow = null, caseFrame = 1, caseEdit = null, runPick = { old: null, new: null };
 const caseErr = (err) => fail(/^ROUTE_NOT_FOUND/.test(err.message) ? new Error("服務還是舊版，重新啟動 KVM Scope 後才能用測試案例。") : new Error(err.message.replace(/^[A-Z_]+: /, "")));
 
@@ -2989,10 +2990,20 @@ function caseDraw() {
   if (pending) {
     const row = el("div", "tb-row");
     row.append(btn("這一頁全部正確", "tb-btn--sm", () => caseSave(c.answers.map(confirmed)), "list-checks"));
-    about.append(el("div", "tb-small", `${pending} 題是 KVM Scope 自己讀的，還沒確認，不計分。請逐題對照圖片：對的按「正確」，錯的按「修改」。`), row);
+    about.append(el("div", "tb-small", `${pending} 題是 KVM Scope 自己讀的，還沒確認，不計分。請逐題對照圖片：對的按「正確」，錯的按「修改」。確認完若畫面上沒有漏掉的選項，可以勾選下方「整頁已補齊」。`), row);
   }
   const notAsked = auto ? auto.not_asked ?? auto.left_out : 0;       // left_out: cases up to 0.8.1
   if (notAsked) about.append(el("div", "tb-small tb-muted", `另外有 ${notAsked} 個選項讀到了，但沒有做成題目（同名分不清楚，或這頁沒接完整），需要的話自己加。`));
+  const wholeWrap = el("label", "tb-switch"), wholeChk = el("input");
+  wholeChk.type = "checkbox"; wholeChk.checked = !!c.whole_page; wholeChk.disabled = pending > 0;
+  wholeChk.title = pending ? "還有待確認的題目，請先確認完並補上漏讀的選項" : "勾選後，重跑評分會把畫面多讀出來的選項也算錯";
+  wholeChk.addEventListener("change", async () => {
+    const on = wholeChk.checked;
+    try { caseNow = await post(`/api/cases/${c.id}/update`, { whole_page: on }); caseDraw(); casesEnter(); }
+    catch (err) { wholeChk.checked = !on; caseErr(err); }
+  });
+  wholeWrap.append(wholeChk, "這頁所有選項都已列入（漏讀的已補上；多讀會扣分）");
+  about.append(wholeWrap);
   right.append(el("h3", "ba-case__h", c.answers.length ? `正確答案（${c.answers.length} 題）` : "正確答案"), ...(about.children.length ? [about] : []), list,
     ...(caseEdit ? [caseForm(f)] : [(() => { const r = el("div", "tb-row"); r.append(btn("加一題", "tb-btn--sm tb-btn--primary", () => {
       const s = c.frames[caseFrame - 1].screen;
@@ -3136,11 +3147,13 @@ async function runDiff() {
     const verdict = d.worse.length ? `有 ${d.worse.length} 題退步` : d.same_questions ? "沒有退步" : "沒有可以比的題目";
     const card = el("div", "tb-callout" + (d.worse.length ? " tb-callout--warn" : ""));
     card.append(icon(d.worse.length ? "triangle-alert" : "info"), el("div", "", `和舊的結果比：${verdict}，${d.better.length} 題變好。兩次都有的 ${d.same_questions} 題，答對 ${d.old_ok} → ${d.new_ok}。`
+      + (d.old_extra || d.new_extra ? `多讀 ${d.old_extra || 0} → ${d.new_extra || 0}。` : "")
       + (skip ? `另外 ${skip} 題沒有比（答案改過，或只有一次有）。` : "")));
     out.push(card, ...runLines("退步：原本對，現在錯", d.worse, "danger"), ...runLines("變好：原本錯，現在對", d.better, "ok"));
   }
   const f = Object.entries(s.fields).filter(([, n]) => n).map(([k, n]) => `${CASE_FIELD[k]} ${n}`);
   out.push(el("div", "tb-small", [`這次 ${s.questions} 題，來自 ${s.screens} 個案例`, f.length ? `錯在：${f.join("、")}` : "",
+    s.missed || s.extra ? `漏讀 ${s.missed || 0} · 多讀 ${s.extra || 0}` : "",
     s.near ? `${s.near} 題有小錯字但算對` : "", s.ms != null ? `每個案例辨識約 ${s.ms} ms` : ""].filter(Boolean).join(" · ")));
   if (now.errors.length) out.push(el("div", "tb-callout tb-callout--warn", `${now.errors.length} 個案例讀不出來，沒有評分：${now.errors.map((x) => x.name).join("、")}`));
   out.push(...runLines("這次答錯的題目", now.results.filter((r) => !r.ok), "warn"));

@@ -105,6 +105,15 @@ class CaseTests(Base):
         self.assertEqual((self.store.dir / ".gitignore").read_text(encoding="utf-8"), "*\n")
         self.assertIn("序號", (self.store.dir / "README.txt").read_text(encoding="utf-8"))
 
+    def test_whole_page_requires_confirmed_answers(self):
+        cid = self.store.save_page([(shot(), {"lines": []}, JPEG)], "0.0+test", "Storage", "sut-a",
+                                   {"touched": False}, [{"ask": "page", "decision": "read", "page": "Storage"}])
+        self.assertEqual(self.code(self.store.update, cid, whole_page=True), "INVALID_REQUEST")
+        confirmed = [{k: v for k, v in a.items() if k != "pending"} for a in self.store.get(cid)["answers"]]
+        updated = self.store.update(cid, answers=confirmed, whole_page=True)
+        self.assertTrue(updated["whole_page"])
+        self.assertTrue(self.store.list()[0]["whole_page"])
+
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):

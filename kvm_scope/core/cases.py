@@ -143,6 +143,8 @@ def _check_case(case, case_id):
             check_answer(answer)
         except ToolError as exc:
             raise ValueError("answer") from exc
+    if "whole_page" in case and not isinstance(case["whole_page"], bool):
+        raise ValueError("whole_page")
     if "auto" in case:
         auto = case["auto"]
         if not isinstance(auto, dict) or (auto.get("error") is not None and not isinstance(auto["error"], dict)):
@@ -206,7 +208,7 @@ class CaseStore:
     @staticmethod
     def _new(name, sut_id):
         return {"format": FORMAT, "id": new_id(), "name": name, "sut_id": sut_id,
-                "created_utc_ms": now_ms(), "frames": [], "answers": []}
+                "created_utc_ms": now_ms(), "whole_page": False, "frames": [], "answers": []}
 
     def _write(self, folder, case, shots, version):
         """Add the pictures, then case.json. A case that was not there before is removed when it fails."""
@@ -233,6 +235,7 @@ class CaseStore:
             "frames": len(case["frames"]), "kind": first["screen"]["kind"], "page": first["screen"].get("page"),
             "answers": sum(not a.get("pending") for a in case["answers"]),
             "pending": sum(bool(a.get("pending")) for a in case["answers"]),
+            "whole_page": bool(case.get("whole_page", False)),
             "auto": "auto" in case, "error": case.get("auto", {}).get("error"),
             "not_steady": any(f["stalled"] or not f["stable"] for f in case["frames"])}
 
@@ -296,7 +299,7 @@ class CaseStore:
             raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面和存檔時不同，不能用來評分。", 422)
         return data
 
-    def update(self, case_id, name=None, answers=None):
+    def update(self, case_id, name=None, answers=None, whole_page=None):
         """Rename, or replace the list of questions. An answer keeps its id."""
         with self._lock:
             folder = self._path(case_id)
@@ -314,6 +317,14 @@ class CaseStore:
                         answer["pending"] = True        # read by the tool, not looked at yet
                     new.append(dict(answer, id=raw["id"] if keep else uuid.uuid4().hex[:8]))
                 case["answers"] = new
+                if any(a.get("pending") for a in new):
+                    case["whole_page"] = False
+            if whole_page is not None:
+                if not isinstance(whole_page, bool):
+                    raise _bad("whole_page 必須是布林值。")
+                if whole_page and any(a.get("pending") for a in case["answers"]):
+                    raise _bad("還有待確認的題目，請先逐題確認並補上漏讀的選項。")
+                case["whole_page"] = whole_page
             if "auto" in case:
                 case["auto"]["touched"] = True          # the operator worked on it: never replaced
             _atomic_write(folder / "case.json", case)

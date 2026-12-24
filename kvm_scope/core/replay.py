@@ -127,9 +127,47 @@ def score(right, got):
     return dict(out, ok=ok, outcome="right" if ok else "wrong")
 
 
+def extra_rows(screens, rights, rows_override=None):
+    """For a case marked whole_page, return penalty records for read option rows
+    that match no confirmed option answer."""
+    if _steady(screens) is not None:
+        return []
+    if rows_override is not None:
+        rows = list(rows_override)
+        groups = [o.get("group") or None for o in rows]
+        focused = {k for k, o in enumerate(rows) if o.get("focused") or o.get("focus") == "yes"}
+    else:
+        rows, focused, doubt = _joined(screens)
+        if doubt:
+            return []
+        groups = groups_of(rows)
+    used = {k for k, o in enumerate(rows) if o.get("kind") == "section"}
+    known = [a for a in rights if not a.get("pending") and a["ask"] == "option" and a["decision"] == "read"]
+    for right in known:
+        label, group = right["label"], right.get("group")
+        hits = [k for k in find_option(f"{group} > {label}" if group else label, rows, groups) if k not in used]
+        if hits:
+            used.add(hits[0])
+    page = screens[-1].get("page") or ""
+    out = []
+    for k, row in enumerate(rows):
+        if k in used:
+            continue
+        group = groups[k] or ""
+        idx = len(out) + 1
+        out.append({
+            "answer_id": f"extra:{idx}",
+            "right": {"ask": "option", "decision": "abstain", "label": row["label"], "group": group, "reason": "extra"},
+            "got": {"decision": "read", "page": page, "group": group, "label": row["label"],
+                    "value": row.get("value") or "", "focus": "yes" if k in focused else "no"},
+            "ok": False, "outcome": "extra", "wrong": ["label"], "near": [],
+        })
+    return out
+
+
 def _count(results):
     read = [r for r in results if r["right"]["decision"] == "read"]
-    stop = [r for r in results if r["right"]["decision"] == "abstain"]
+    stop = [r for r in results if r["right"]["decision"] == "abstain" and r["outcome"] != "extra"]
     return {"questions": len(results), "ok": sum(r["ok"] for r in results),
             "readable": {"total": len(read), "ok": sum(r["ok"] for r in read),
                          "refused": sum(r["outcome"] == "refused" for r in read),
@@ -137,6 +175,8 @@ def _count(results):
             "unreadable": {"total": len(stop), "ok": sum(r["ok"] for r in stop),
                            "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop)},
             "fields": {f: sum(f in r["wrong"] for r in read) for f in FIELDS},
+            "missed": sum(r["outcome"] == "refused" and r["got"].get("reason") == "not_found" for r in read),
+            "extra": sum(r["outcome"] == "extra" for r in results),
             "near": sum(bool(r["near"]) for r in results)}
 
 
@@ -200,6 +240,10 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
             got = answer(screens, right)
             results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
                             "right": right, "fingerprint": fingerprint(right), "got": got, "ms": ms} | score(right, got))
+        if case.get("whole_page"):
+            for item in extra_rows(screens, case["answers"]):
+                results.append({"case_id": case_id, "name": case["name"], "frames": len(screens),
+                                "fingerprint": "", "ms": ms} | item)
     if cancelled():
         return None
     out = {"format": 1, "id": new_id(), "created_utc_ms": now_ms(),
@@ -213,7 +257,8 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
 def compare(old, new):
     """What changed between two results. Only questions both have with the same right
     answer count; ``skipped`` says how many do not."""
-    a, b = ({(r["case_id"], r["answer_id"]): r for r in run["results"]} for run in (old, new))
+    a, b = ({(r["case_id"], r["answer_id"]): r for r in run["results"] if r.get("outcome") != "extra"}
+            for run in (old, new))
     both = [k for k in b if k in a and a[k]["fingerprint"] == b[k]["fingerprint"]]
 
     def item(k):
@@ -221,6 +266,8 @@ def compare(old, new):
                 "old": a[k]["got"], "new": b[k]["got"], "old_outcome": a[k]["outcome"], "outcome": b[k]["outcome"]}
     return {"old": old["id"], "new": new["id"], "same_questions": len(both),
             "old_ok": sum(a[k]["ok"] for k in both), "new_ok": sum(b[k]["ok"] for k in both),
+            "old_extra": sum(r.get("outcome") == "extra" for r in old["results"]),
+            "new_extra": sum(r.get("outcome") == "extra" for r in new["results"]),
             "worse": [item(k) for k in both if a[k]["ok"] and not b[k]["ok"]],
             "better": [item(k) for k in both if b[k]["ok"] and not a[k]["ok"]],
             "still_wrong": [item(k) for k in both if not a[k]["ok"] and not b[k]["ok"]],

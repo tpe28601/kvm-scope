@@ -508,7 +508,9 @@ class Api:
         if match and not match[2] and method == "GET":
             return ok(self.service.cases.get(match[1]))
         if match and match[2] == "update" and method == "POST":
-            return ok(self.service.cases.update(match[1], body_opt_str(body, "name"), body.get("answers")))
+            whole_page = body_bool(body, "whole_page") if "whole_page" in body else None
+            return ok(self.service.cases.update(match[1], body_opt_str(body, "name"), body.get("answers"),
+                                                whole_page=whole_page))
         if match and match[2] == "delete" and method == "POST":
             return ok(self.service.cases.delete(match[1]))
         if method == "POST" and path.startswith("/api/bios/") and path[10:] in self.service.BIOS_ACTIONS:

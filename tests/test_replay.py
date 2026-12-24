@@ -200,6 +200,25 @@ class RunTests(Base):
         got = replay.compare(old, replay.run(self.store, "saved"))
         self.assertEqual((got["same_questions"], got["skipped"]), (1, {"edited": 1, "only_old": 1, "only_new": 0}))
 
+    def test_whole_page_penalizes_extra_and_counts_missed(self):
+        opts = [row("Fast Boot", "Enabled"), row("Fake Option 1", "On"), row("Fake Option 2", "Off")]
+        cid = self.case(options=opts, answers=[dict(label="Fast Boot", value="Enabled")])
+        plain = replay.run(self.store, "saved")["summary"]
+        self.assertEqual((plain["questions"], plain["ok"], plain["extra"]), (1, 1, 0))
+        self.store.update(cid, whole_page=True)
+        out = replay.run(self.store, "saved")
+        s = out["summary"]
+        self.assertEqual((s["questions"], s["ok"], s["extra"], s["missed"]), (3, 1, 2, 0))
+        self.assertEqual(s["unreadable"]["total"], 0)
+        cmp_res = replay.compare(replay.run(self.store, "saved"), out)
+        self.assertEqual((cmp_res["same_questions"], cmp_res["old_extra"], cmp_res["new_extra"]), (1, 2, 2))
+        self.store.update(cid, answers=[dict(ask="option", page="Storage", decision="read", focus="na",
+                                             label="Fast Boot", value="Enabled"),
+                                        dict(ask="option", page="Storage", decision="read", focus="na",
+                                             label="Missing Row", value="On")])
+        missed = replay.run(self.store, "saved")["summary"]
+        self.assertEqual((missed["missed"], missed["extra"]), (1, 2))
+
 
 class ServiceReplayTests(Base):
     def test_a_replay_touches_no_hardware_and_only_one_runs(self):
