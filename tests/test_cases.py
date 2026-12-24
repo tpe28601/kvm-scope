@@ -134,6 +134,15 @@ class CaseTests(Base):
         self.assertEqual(self.store.get(cid)["revision"], 1)
         self.assertEqual(self.store.update(cid, name="Legacy", revision=1)["revision"], 2)
 
+    def test_failed_append_removes_orphan_picture(self):
+        from unittest import mock
+        cid = self.save(shot(seq=1))["id"]
+        with mock.patch("kvm_scope.core.cases._atomic_write", side_effect=OSError(28, "disk full")):
+            self.assertEqual(self.code(self.save, shot(seq=2), jpeg=b"orphan", case_id=cid), "CASE_NOT_SAVED")
+        on_disk = sorted(p.name for p in (self.store.dir / cid).glob("frame-*.jpg"))
+        self.assertEqual(on_disk, ["frame-1.jpg"])
+        self.assertEqual(len(self.store.full(cid)["frames"]), 1)
+
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):

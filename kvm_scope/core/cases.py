@@ -216,14 +216,18 @@ class CaseStore:
                 "created_utc_ms": now_ms(), "revision": 1, "whole_page": False, "frames": [], "answers": []}
 
     def _write(self, folder, case, shots, version):
-        """Add the pictures, then case.json. A case that was not there before is removed when it fails."""
+        """Add the pictures, then case.json. On failure remove files written in this call."""
         fresh = not folder.exists()
+        before = len(case["frames"])
+        written = []
         try:
             self._folder()
             folder.mkdir(exist_ok=True)
             for screen, read, jpeg in shots:
                 file = f"frame-{len(case['frames']) + 1}.jpg"
-                (folder / file).write_bytes(jpeg)
+                target = folder / file
+                target.write_bytes(jpeg)
+                written.append(target)
                 case["frames"].append({k: screen.get(k) for k in STATE} | {
                     "file": file, "sha256": hashlib.sha256(jpeg).hexdigest(), "tool_version": version,
                     "read": read, "screen": screen})
@@ -231,8 +235,12 @@ class CaseStore:
                 case["revision"] = case.get("revision", 1) + 1
             _atomic_write(folder / "case.json", case)
         except OSError as exc:
+            del case["frames"][before:]
             if fresh:
                 shutil.rmtree(folder, ignore_errors=True)
+            else:
+                for path in written:
+                    path.unlink(missing_ok=True)
             raise ToolError("CASE_NOT_SAVED", f"測試案例沒有存成：{exc}", 500) from exc
 
     @staticmethod
