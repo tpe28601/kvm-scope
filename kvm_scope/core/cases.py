@@ -260,7 +260,8 @@ class CaseStore:
         for c in self.list():
             if c.get("auto"):
                 try:
-                    out.append((c["id"], self.full(c["id"])["auto"]))
+                    full = self.full(c["id"])
+                    out.append((c["id"], {"sut_id": full.get("sut_id", "")} | full["auto"]))
                 except ToolError:
                     continue
         return out

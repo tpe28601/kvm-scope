@@ -209,15 +209,21 @@ class Keeper:
             raise ToolError("CASE_NOT_SAVED", f"「{name}」沒有可以存的畫面。")
         if self._known is None:
             self._known = self._store.auto_cases()
-        key = {"platform": self._platform, "page": name, "failed": what == "failed"}
+        key = {"sut_id": self._sut, "platform": self._platform, "page": name, "failed": what == "failed"}
         sign = signature(shots)
         # The operator may have worked on a case since it was listed.
-        mine = [(i, self._store.full(i)["auto"]) for i, a in self._known if all(a.get(k) == v for k, v in key.items())
-                and (self._store.dir / i / "case.json").is_file()]
+        mine = []
+        for i, a in self._known:
+            if all(a.get(k) == v for k, v in key.items()) and (self._store.dir / i / "case.json").is_file():
+                full = self._store.full(i)
+                mine.append((i, {"sut_id": full.get("sut_id", "")} | full["auto"]))
         if any(a.get("touched") and a["signature"] == sign for _i, a in mine):
             self.same += 1
             return
-        if shutil.disk_usage(self._store.dir.parent).free < MIN_FREE:
+        probe = self._store.dir
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if shutil.disk_usage(probe).free < MIN_FREE:
             raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
         answers, left = ([], 0) if error else questions(shots, whole)
         auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}

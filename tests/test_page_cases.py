@@ -186,6 +186,36 @@ class PageCaseTests(Base):
         self.assertTrue(all(f["screen"]["page"] == "Processors" for f in procs["frames"]))
         self.assertGreaterEqual(len(procs["answers"]), 2)
 
+    def test_same_platform_different_suts_do_not_overwrite(self):
+        self.service.register_sut("sut-b", "A", "kvm_only", {})
+        self.service.set_permission("sut-b", "console_hid")
+        for sut_id in ("sut-a", "sut-b"):
+            keeper = page_cases.Keeper(self.service.cases, "PlatformA", sut_id, lambda _s: None)
+            keeper.close()
+            keeper.wait(5)
+            screen = dict(FakeSetup([("Main", [opt("BIOS Version", "1.4.2", kind="text")])]).read(),
+                          seq=1, stable=True, stalled=False, frame_age_ms=5, captured_utc_ms=1,
+                          width=1920, height=1080, ocr_mode="full", confidence=1.0)
+            keeper._write("page", "Main", "Main", [(screen, {"lines": []}, sut_id.encode())], screen["options"])
+        got = sorted(c["sut_id"] for c in self.service.cases.list())
+        self.assertEqual(got, ["sut-a", "sut-b"])
+        # Confirming sut-a must not skip saving sut-b even when the page reads identically.
+        first = next(c for c in self.service.cases.list() if c["sut_id"] == "sut-a")
+        answers = [{k: v for k, v in a.items() if k != "pending"} for a in self.service.cases.get(first["id"])["answers"]]
+        self.service.cases.update(first["id"], answers=answers)
+        # Drop sut-b and re-save it; sut-a stays untouched and sut-b is saved again.
+        second = next(c for c in self.service.cases.list() if c["sut_id"] == "sut-b")
+        self.service.cases.delete(second["id"])
+        keeper = page_cases.Keeper(self.service.cases, "PlatformA", "sut-b", lambda _s: None)
+        keeper.close()
+        keeper.wait(5)
+        screen = dict(FakeSetup([("Main", [opt("BIOS Version", "1.4.2", kind="text")])]).read(),
+                      seq=1, stable=True, stalled=False, frame_age_ms=5, captured_utc_ms=1,
+                      width=1920, height=1080, ocr_mode="full", confidence=1.0)
+        keeper._write("page", "Main", "Main", [(screen, {"lines": []}, b"sut-b-2")], screen["options"])
+        self.assertEqual((keeper.saved, keeper.same), (1, 0))
+        self.assertEqual(sorted(c["sut_id"] for c in self.service.cases.list()), ["sut-a", "sut-b"])
+
 
 class TheMapComesFirstTests(Base):
     def runs(self, make, **kw):
