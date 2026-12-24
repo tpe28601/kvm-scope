@@ -107,11 +107,60 @@ def check_answer(raw):
     return out
 
 
+def _check_case(case, case_id):
+    """Ensure a parsed case.json has the shape brief(), get() and replay expect."""
+    if not isinstance(case, dict) or case.get("format") != FORMAT or case.get("id") != case_id:
+        raise ValueError("header")
+    if not isinstance(case.get("name"), str) or not isinstance(case.get("sut_id"), str):
+        raise ValueError("meta")
+    created = case.get("created_utc_ms")
+    if isinstance(created, bool) or not isinstance(created, (int, float)):
+        raise ValueError("created_utc_ms")
+    frames = case.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise ValueError("frames")
+    for frame in frames:
+        if not isinstance(frame, dict):
+            raise ValueError("frame")
+        if not isinstance(frame.get("sha256"), str) or not frame["sha256"]:
+            raise ValueError("sha256")
+        if not isinstance(frame.get("stalled"), bool) or not isinstance(frame.get("stable"), bool):
+            raise ValueError("state")
+        if not isinstance(frame.get("read"), dict):
+            raise ValueError("read")
+        screen = frame.get("screen")
+        if not isinstance(screen, dict) or not isinstance(screen.get("kind"), str):
+            raise ValueError("screen")
+    answers = case.get("answers")
+    if not isinstance(answers, list):
+        raise ValueError("answers")
+    for answer in answers:
+        if not isinstance(answer, dict) or not isinstance(answer.get("id"), str) or not answer["id"]:
+            raise ValueError("answer")
+        if "pending" in answer and not isinstance(answer["pending"], bool):
+            raise ValueError("pending")
+        try:
+            check_answer(answer)
+        except ToolError as exc:
+            raise ValueError("answer") from exc
+    if "whole_page" in case and not isinstance(case["whole_page"], bool):
+        raise ValueError("whole_page")
+    if "revision" in case:
+        rev = case["revision"]
+        if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
+            raise ValueError("revision")
+    if "auto" in case:
+        auto = case["auto"]
+        if not isinstance(auto, dict) or (auto.get("error") is not None and not isinstance(auto["error"], dict)):
+            raise ValueError("auto")
+
+
 class CaseStore:
     def __init__(self, root):
         self.dir = Path(root) / FOLDER
         self.runs_dir = self.dir / "runs"
         self._lock = threading.RLock()
+        self.auto_lock = threading.Lock()
 
     def _folder(self):
         """Made at the first save, with the warning in it."""
@@ -128,8 +177,8 @@ class CaseStore:
     def _load(self, folder):
         try:
             case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
-            if case["format"] != FORMAT:
-                raise ValueError("format")
+            _check_case(case, folder.name)
+            case.setdefault("revision", 1)
             return case
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ToolError("CASE_DAMAGED", f"測試案例 {folder.name} 讀不出來（{exc}）。", 422) from exc
@@ -165,33 +214,45 @@ class CaseStore:
     @staticmethod
     def _new(name, sut_id):
         return {"format": FORMAT, "id": new_id(), "name": name, "sut_id": sut_id,
-                "created_utc_ms": now_ms(), "frames": [], "answers": []}
+                "created_utc_ms": now_ms(), "revision": 1, "whole_page": False, "frames": [], "answers": []}
 
     def _write(self, folder, case, shots, version):
-        """Add the pictures, then case.json. A case that was not there before is removed when it fails."""
+        """Add the pictures, then case.json. On failure remove files written in this call."""
         fresh = not folder.exists()
+        before = len(case["frames"])
+        written = []
         try:
             self._folder()
             folder.mkdir(exist_ok=True)
             for screen, read, jpeg in shots:
                 file = f"frame-{len(case['frames']) + 1}.jpg"
-                (folder / file).write_bytes(jpeg)
+                target = folder / file
+                target.write_bytes(jpeg)
+                written.append(target)
                 case["frames"].append({k: screen.get(k) for k in STATE} | {
                     "file": file, "sha256": hashlib.sha256(jpeg).hexdigest(), "tool_version": version,
                     "read": read, "screen": screen})
+            if not fresh:
+                case["revision"] = case.get("revision", 1) + 1
             _atomic_write(folder / "case.json", case)
         except OSError as exc:
+            del case["frames"][before:]
             if fresh:
                 shutil.rmtree(folder, ignore_errors=True)
+            else:
+                for path in written:
+                    path.unlink(missing_ok=True)
             raise ToolError("CASE_NOT_SAVED", f"測試案例沒有存成：{exc}", 500) from exc
 
     @staticmethod
     def brief(case):
         first = case["frames"][0]
         return {k: case[k] for k in ("id", "name", "sut_id", "created_utc_ms")} | {
+            "revision": case.get("revision", 1),
             "frames": len(case["frames"]), "kind": first["screen"]["kind"], "page": first["screen"].get("page"),
             "answers": sum(not a.get("pending") for a in case["answers"]),
             "pending": sum(bool(a.get("pending")) for a in case["answers"]),
+            "whole_page": bool(case.get("whole_page", False)),
             "auto": "auto" in case, "error": case.get("auto", {}).get("error"),
             "not_steady": any(f["stalled"] or not f["stable"] for f in case["frames"])}
 
@@ -219,7 +280,8 @@ class CaseStore:
         for c in self.list():
             if c.get("auto"):
                 try:
-                    out.append((c["id"], self.full(c["id"])["auto"]))
+                    full = self.full(c["id"])
+                    out.append((c["id"], {"sut_id": full.get("sut_id", "")} | full["auto"]))
                 except ToolError:
                     continue
         return out
@@ -254,11 +316,13 @@ class CaseStore:
             raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面和存檔時不同，不能用來評分。", 422)
         return data
 
-    def update(self, case_id, name=None, answers=None):
+    def update(self, case_id, name=None, answers=None, whole_page=None, revision=None):
         """Rename, or replace the list of questions. An answer keeps its id."""
         with self._lock:
             folder = self._path(case_id)
             case = self._load(folder)
+            if revision is not None and revision != case["revision"]:
+                raise ToolError("CASE_CONFLICT", "這個案例剛才在別的視窗改過了，請重新載入後再存。", 409)
             if name is not None:
                 case["name"] = _text(name, "名稱") or case["name"]
             if answers is not None:
@@ -272,8 +336,17 @@ class CaseStore:
                         answer["pending"] = True        # read by the tool, not looked at yet
                     new.append(dict(answer, id=raw["id"] if keep else uuid.uuid4().hex[:8]))
                 case["answers"] = new
+                if any(a.get("pending") for a in new):
+                    case["whole_page"] = False
+            if whole_page is not None:
+                if not isinstance(whole_page, bool):
+                    raise _bad("whole_page 必須是布林值。")
+                if whole_page and any(a.get("pending") for a in case["answers"]):
+                    raise _bad("還有待確認的題目，請先逐題確認並補上漏讀的選項。")
+                case["whole_page"] = whole_page
             if "auto" in case:
                 case["auto"]["touched"] = True          # the operator worked on it: never replaced
+            case["revision"] += 1
             _atomic_write(folder / "case.json", case)
         return self.get(case_id)
 
@@ -296,7 +369,10 @@ class CaseStore:
 
     def run(self, run_id):
         try:
-            return json.loads(self._run_path(run_id).read_text(encoding="utf-8"))
+            data = json.loads(self._run_path(run_id).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("run")
+            return data
         except (OSError, ValueError) as exc:
             raise ToolError("RUN_DAMAGED", f"評分結果讀不出來：{exc}", 422) from exc
 

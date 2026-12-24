@@ -71,12 +71,77 @@ class CaseTests(Base):
         self.store.delete(bad)
         self.assertEqual([c["id"] for c in self.store.list()], [good])
 
+    def test_structurally_damaged_cases_do_not_break_list(self):
+        import json
+        good = self.save()["id"]
+        base = self.store.full(good)
+        broken = [
+            [],
+            dict(base, frames=[]),
+            dict(base, answers=None),
+            dict(base, answers=[123]),
+            dict(base, answers=[{"id": "a", "ask": "bad"}]),
+            dict(base, auto=None),
+            dict(base, frames=[dict(base["frames"][0], screen=None)]),
+        ]
+        bad_ids = []
+        for idx, data in enumerate(broken):
+            bad_id = f"20261224T00000{idx}Z-bad00{idx}"
+            folder = self.store.dir / bad_id
+            folder.mkdir(parents=True)
+            if isinstance(data, dict):
+                data = dict(data, id=bad_id)
+            (folder / "case.json").write_text(json.dumps(data), encoding="utf-8")
+            bad_ids.append(bad_id)
+        listed = {c["id"]: "damaged" in c for c in self.store.list()}
+        self.assertFalse(listed[good])
+        for bad_id in bad_ids:
+            self.assertTrue(listed[bad_id], bad_id)
+
     def test_the_folder_warns_and_is_ignored_by_git(self):
         self.assertEqual(self.store.list(), [])
         self.assertFalse(self.store.dir.exists())           # nothing is made before the first save
         self.save()
         self.assertEqual((self.store.dir / ".gitignore").read_text(encoding="utf-8"), "*\n")
         self.assertIn("序號", (self.store.dir / "README.txt").read_text(encoding="utf-8"))
+
+    def test_whole_page_requires_confirmed_answers(self):
+        cid = self.store.save_page([(shot(), {"lines": []}, JPEG)], "0.0+test", "Storage", "sut-a",
+                                   {"touched": False}, [{"ask": "page", "decision": "read", "page": "Storage"}])
+        self.assertEqual(self.code(self.store.update, cid, whole_page=True), "INVALID_REQUEST")
+        confirmed = [{k: v for k, v in a.items() if k != "pending"} for a in self.store.get(cid)["answers"]]
+        updated = self.store.update(cid, answers=confirmed, whole_page=True)
+        self.assertTrue(updated["whole_page"])
+        self.assertTrue(self.store.list()[0]["whole_page"])
+
+    def test_stale_revision_is_rejected(self):
+        import json
+        cid = self.save()["id"]
+        win_a = self.store.get(cid)
+        win_b = self.store.get(cid)
+        self.assertEqual((win_a["revision"], win_b["revision"]), (1, 1))
+        after_a = self.store.update(cid, answers=[{"ask": "page", "decision": "read", "page": "Storage"}],
+                                    revision=win_a["revision"])
+        self.assertEqual(after_a["revision"], 2)
+        self.assertEqual(self.code(self.store.update, cid, name="Stale", answers=win_b["answers"],
+                                   revision=win_b["revision"]), "CASE_CONFLICT")
+        self.assertEqual(len(self.store.get(cid)["answers"]), 1)
+        # Older files without revision still load as revision 1 and update cleanly.
+        path = self.store.dir / cid / "case.json"
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw.pop("revision")
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        self.assertEqual(self.store.get(cid)["revision"], 1)
+        self.assertEqual(self.store.update(cid, name="Legacy", revision=1)["revision"], 2)
+
+    def test_failed_append_removes_orphan_picture(self):
+        from unittest import mock
+        cid = self.save(shot(seq=1))["id"]
+        with mock.patch("kvm_scope.core.cases._atomic_write", side_effect=OSError(28, "disk full")):
+            self.assertEqual(self.code(self.save, shot(seq=2), jpeg=b"orphan", case_id=cid), "CASE_NOT_SAVED")
+        on_disk = sorted(p.name for p in (self.store.dir / cid).glob("frame-*.jpg"))
+        self.assertEqual(on_disk, ["frame-1.jpg"])
+        self.assertEqual(len(self.store.full(cid)["frames"]), 1)
 
 
 class ServiceTests(unittest.TestCase):

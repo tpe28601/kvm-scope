@@ -22,7 +22,7 @@ import json
 import statistics
 
 from . import screen
-from .bios_nav import PageRows, find, find_option, groups_of, same, squash
+from .bios_nav import PageRows, find, find_option, groups_of, page_names, same, same_page, squash
 from .cases import code_version, new_id
 from .errors import ToolError
 from .storage import now_ms
@@ -48,7 +48,8 @@ def _steady(screens):
     pages = [s.get("page") for s in screens]
     if not all(pages):
         return "no_page"
-    if any(not same(pages[0], p) for p in pages[1:]):
+    names = next((page_names(s) for s in screens if page_names(s)), [])
+    if any(not same_page(pages[0], p, page_names(s) or names) for s, p in zip(screens[1:], pages[1:])):
         return "page_changed"
     return None
 
@@ -97,15 +98,33 @@ def answer(screens, question):
             "value": rows[k].get("value"), "focus": "yes" if k in focused else "no"}
 
 
+def _reason_ok(want, got):
+    """Does an abstain reason match the right answer's reason?"""
+    have = got.get("reason")
+    if not have or have in ("timeout", "bad_output", "too_large"):
+        return False
+    if want == "other":
+        return True
+    if want == "missing_group":
+        return have in ("missing_group", "doubt") or (have == "not_found" and got.get("seen") == "group")
+    if want == "hidden":
+        return have in ("hidden", "not_found", "no_focus", "no_page", "unsure", "doubt")
+    return have == want
+
+
 def score(right, got):
     """{"ok", "outcome", "wrong": [fields], "near": [fields read with a small slip]}
 
-    outcome: right / wrong (another answer) / refused (it could be read, but
-    no answer was given) / overclaimed (an answer where none can be known)."""
+    outcome: right / wrong (another answer or wrong abstain reason) / refused
+    (it could be read, but no answer was given) / overclaimed (an answer where
+    none can be known)."""
     out = {"ok": False, "outcome": "wrong", "wrong": [], "near": []}
     if right["decision"] == "abstain":
-        ok = got["decision"] == "abstain"
-        return dict(out, ok=ok, outcome="right" if ok else "overclaimed")
+        if got["decision"] != "abstain":
+            return dict(out, outcome="overclaimed")
+        if not _reason_ok(right.get("reason"), got):
+            return dict(out, outcome="wrong", wrong=["reason"])
+        return dict(out, ok=True, outcome="right")
     for field in FIELDS:
         if field not in right or field == "focus" and right[field] == "na":
             continue
@@ -116,7 +135,8 @@ def score(right, got):
             continue
         if not want and not have or squash(want) == squash(have):
             continue
-        out["near" if want and have and same(want, have) else "wrong"].append(field)
+        alike = same_page(want, have) if field == "page" else same(want, have)
+        out["near" if want and have and alike else "wrong"].append(field)
     if got["decision"] == "abstain":
         if got.get("seen"):
             out["wrong"].append(got["seen"])
@@ -125,16 +145,57 @@ def score(right, got):
     return dict(out, ok=ok, outcome="right" if ok else "wrong")
 
 
+def extra_rows(screens, rights, rows_override=None):
+    """For a case marked whole_page, return penalty records for read option rows
+    that match no confirmed option answer."""
+    if _steady(screens) is not None:
+        return []
+    if rows_override is not None:
+        rows = list(rows_override)
+        groups = [o.get("group") or None for o in rows]
+        focused = {k for k, o in enumerate(rows) if o.get("focused") or o.get("focus") == "yes"}
+    else:
+        rows, focused, doubt = _joined(screens)
+        if doubt:
+            return []
+        groups = groups_of(rows)
+    used = {k for k, o in enumerate(rows) if o.get("kind") == "section"}
+    known = [a for a in rights if not a.get("pending") and a["ask"] == "option" and a["decision"] == "read"]
+    for right in known:
+        label, group = right["label"], right.get("group")
+        hits = [k for k in find_option(f"{group} > {label}" if group else label, rows, groups) if k not in used]
+        if hits:
+            used.add(hits[0])
+    page = screens[-1].get("page") or ""
+    out = []
+    for k, row in enumerate(rows):
+        if k in used:
+            continue
+        group = groups[k] or ""
+        idx = len(out) + 1
+        out.append({
+            "answer_id": f"extra:{idx}",
+            "right": {"ask": "option", "decision": "abstain", "label": row["label"], "group": group, "reason": "extra"},
+            "got": {"decision": "read", "page": page, "group": group, "label": row["label"],
+                    "value": row.get("value") or "", "focus": "yes" if k in focused else "no"},
+            "ok": False, "outcome": "extra", "wrong": ["label"], "near": [],
+        })
+    return out
+
+
 def _count(results):
     read = [r for r in results if r["right"]["decision"] == "read"]
-    stop = [r for r in results if r["right"]["decision"] == "abstain"]
+    stop = [r for r in results if r["right"]["decision"] == "abstain" and r["outcome"] != "extra"]
     return {"questions": len(results), "ok": sum(r["ok"] for r in results),
             "readable": {"total": len(read), "ok": sum(r["ok"] for r in read),
                          "refused": sum(r["outcome"] == "refused" for r in read),
                          "wrong": sum(r["outcome"] == "wrong" for r in read)},
             "unreadable": {"total": len(stop), "ok": sum(r["ok"] for r in stop),
-                           "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop)},
+                           "overclaimed": sum(r["outcome"] == "overclaimed" for r in stop),
+                           "wrong_reason": sum(r["outcome"] == "wrong" for r in stop)},
             "fields": {f: sum(f in r["wrong"] for r in read) for f in FIELDS},
+            "missed": sum(r["outcome"] == "refused" and r["got"].get("reason") == "not_found" for r in read),
+            "extra": sum(r["outcome"] == "extra" for r in results),
             "near": sum(bool(r["near"]) for r in results)}
 
 
@@ -147,10 +208,13 @@ def summary(results, errors):
                               "errors": len(errors), "ms": round(statistics.median(times)) if times else None}
 
 
-def fingerprint(right):
-    """Changes when the question or its right answer was edited (not the note)."""
-    return hashlib.sha256(json.dumps({k: v for k, v in right.items() if k not in ("id", "note")}, sort_keys=True,
-                                     ensure_ascii=False).encode()).hexdigest()[:12]
+def fingerprint(right, frames=()):
+    """Changes when the question, its right answer or the input frames changed (not the note)."""
+    payload = {
+        "answer": {k: v for k, v in right.items() if k not in ("id", "note")},
+        "frames": [[f["sha256"], bool(f.get("stalled")), bool(f.get("stable", True))] for f in frames],
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
 def _screens(store, case, mode, read):
@@ -192,12 +256,18 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
                 raise                               # OCR does not work: no result is better than half of one
             errors.append({"case_id": case_id, "name": case_id, "error": exc.message})
             continue
+        frame_hashes = [f["sha256"] for f in case["frames"]]
         for right in case["answers"]:
             if right.get("pending"):
                 continue                            # the tool's own reading, not confirmed by anyone
             got = answer(screens, right)
             results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
-                            "right": right, "fingerprint": fingerprint(right), "got": got, "ms": ms} | score(right, got))
+                            "frames_sha256": frame_hashes, "right": right, "fingerprint": fingerprint(right, case["frames"]),
+                            "got": got, "ms": ms} | score(right, got))
+        if case.get("whole_page"):
+            for item in extra_rows(screens, case["answers"]):
+                results.append({"case_id": case_id, "name": case["name"], "frames": len(screens),
+                                "frames_sha256": frame_hashes, "fingerprint": "", "ms": ms} | item)
     if cancelled():
         return None
     out = {"format": 1, "id": new_id(), "created_utc_ms": now_ms(),
@@ -211,7 +281,8 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
 def compare(old, new):
     """What changed between two results. Only questions both have with the same right
     answer count; ``skipped`` says how many do not."""
-    a, b = ({(r["case_id"], r["answer_id"]): r for r in run["results"]} for run in (old, new))
+    a, b = ({(r["case_id"], r["answer_id"]): r for r in run["results"] if r.get("outcome") != "extra"}
+            for run in (old, new))
     both = [k for k in b if k in a and a[k]["fingerprint"] == b[k]["fingerprint"]]
 
     def item(k):
@@ -219,6 +290,8 @@ def compare(old, new):
                 "old": a[k]["got"], "new": b[k]["got"], "old_outcome": a[k]["outcome"], "outcome": b[k]["outcome"]}
     return {"old": old["id"], "new": new["id"], "same_questions": len(both),
             "old_ok": sum(a[k]["ok"] for k in both), "new_ok": sum(b[k]["ok"] for k in both),
+            "old_extra": sum(r.get("outcome") == "extra" for r in old["results"]),
+            "new_extra": sum(r.get("outcome") == "extra" for r in new["results"]),
             "worse": [item(k) for k in both if a[k]["ok"] and not b[k]["ok"]],
             "better": [item(k) for k in both if b[k]["ok"] and not a[k]["ok"]],
             "still_wrong": [item(k) for k in both if not a[k]["ok"] and not b[k]["ok"]],

@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 
 from . import replay
-from .bios_nav import PageRows, groups_of, same, squash
+from .bios_nav import PageRows, groups_of, page_names, same_page, squash
 from .cases import MAX_ANSWERS, MAX_FRAMES, MAX_TEXT, code_version
 from .errors import ToolError
 from .storage import _atomic_write
@@ -73,8 +73,8 @@ def useful(shots, options):
     they are the page as the map has it (``options``). What comes after that is the way
     back up. whole: they are; else only the pictures are worth keeping."""
     def text(some):
-        return [(o["label"], o.get("value")) for o in some]
-    want = text(options)
+        return [(g or None, o.get("kind"), o["label"], o.get("value")) for o, g in zip(some, groups_of(some))]
+    want = [(o.get("group") or None, o.get("kind"), o["label"], o.get("value")) for o in options]
     rows, out = PageRows(), []
     for shot in [s for s in shots if s[0].get("stable", True)] or shots:
         before = text(rows.rows)
@@ -138,7 +138,6 @@ class Keeper:
         self._queue = queue.Queue()
         self.saved = self.same = self.not_saved = 0
         self.error = None
-        self._known = None
         self._thread = threading.Thread(target=self._write_all, daemon=True, name="page-cases")
         self._thread.start()
 
@@ -197,31 +196,38 @@ class Keeper:
         whole = True
         if what == "page":
             # Screens passed on the way here show other pages.
+            names = next((page_names(s[0]) for s in reversed(seen) if page_names(s[0])), [])
             first = len(seen)
-            while first and title and seen[first - 1][0].get("page") and same(seen[first - 1][0]["page"], title):
+            while first and title and seen[first - 1][0].get("page") and same_page(
+                    seen[first - 1][0]["page"], title, page_names(seen[first - 1][0]) or names):
                 first -= 1
             shots, whole = useful(seen[first:], more)
         else:
             shots = seen
         if not shots:
             raise ToolError("CASE_NOT_SAVED", f"「{name}」沒有可以存的畫面。")
-        if self._known is None:
-            self._known = self._store.auto_cases()
-        key = {"platform": self._platform, "page": name, "failed": what == "failed"}
+        key = {"sut_id": self._sut, "platform": self._platform, "page": name, "failed": what == "failed"}
         sign = signature(shots)
-        # The operator may have worked on a case since it was listed.
-        mine = [(i, self._store.full(i)["auto"]) for i, a in self._known if all(a.get(k) == v for k, v in key.items())
-                and (self._store.dir / i / "case.json").is_file()]
-        if any(a.get("touched") and a["signature"] == sign for _i, a in mine):
-            self.same += 1
-            return
-        if shutil.disk_usage(self._store.dir.parent).free < MIN_FREE:
-            raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
-        answers, left = ([], 0) if error else questions(shots, whole)
-        auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}
-        case_id = self._store.save_page(shots, code_version(), f"{name}（建地圖時停在這裡）" if error else name,
-                                        self._sut, auto, answers)
-        for old, _a in mine:
-            self._store.drop_untouched(old)
-        self._known.append((case_id, auto))
-        self.saved += 1
+        with self._store.auto_lock:
+            # Read fresh under the lock so overlapping map builds never leave duplicates.
+            known = self._store.auto_cases()
+            mine = []
+            for i, a in known:
+                if all(a.get(k) == v for k, v in key.items()) and (self._store.dir / i / "case.json").is_file():
+                    full = self._store.full(i)
+                    mine.append((i, {"sut_id": full.get("sut_id", "")} | full["auto"]))
+            if any(a.get("touched") and a["signature"] == sign for _i, a in mine):
+                self.same += 1
+                return
+            probe = self._store.dir
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            if shutil.disk_usage(probe).free < MIN_FREE:
+                raise ToolError("CASE_NOT_SAVED", "磁碟剩不到 1 GB，沒有存測試案例。")
+            answers, left = ([], 0) if error else questions(shots, whole)
+            auto = key | {"signature": sign, "touched": False, "not_asked": left, "about": NOT_ASKED, "error": error}
+            self._store.save_page(shots, code_version(), f"{name}（建地圖時停在這裡）" if error else name,
+                                  self._sut, auto, answers)
+            for old, _a in mine:
+                self._store.drop_untouched(old)
+            self.saved += 1
