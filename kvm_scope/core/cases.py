@@ -32,7 +32,7 @@ from .storage import _atomic_write, now_ms
 FOLDER = "cases"
 FORMAT = 1
 MAX_FRAMES = 20
-MAX_ANSWERS = 50
+MAX_ANSWERS = 200
 MAX_TEXT = 200
 ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
 README = ("這裡是 KVM Scope 的測試案例，畫面可能含機器序號和公司內容。\n"
@@ -41,7 +41,10 @@ README = ("這裡是 KVM Scope 的測試案例，畫面可能含機器序號和�
 ASKS = ("option", "focus", "page")
 REASONS = ("not_setup", "boot_menu", "stalled", "unstable", "hidden", "missing_group", "ambiguous", "other")
 FOCUS = ("yes", "no", "na")          # na: this kind of screen marks no focus (driven by the mouse)
-READING = ("ocr.py", "ocr_worker.py", "screen.py", "bios_guard.py", "bios_nav.py", "replay.py")
+SPLITS = ("", "dev", "val", "blind")
+EVIDENCE_KINDS = ("group", "row", "page")
+MAX_EVIDENCE = 8
+READING = ("ocr.py", "ocr_worker.py", "screen.py", "bios_guard.py", "bios_nav.py", "replay.py", "readers.py")
 STATE = ("seq", "captured_utc_ms", "frame_age_ms", "stalled", "stable", "width", "height", "ocr_mode")
 
 
@@ -72,6 +75,27 @@ def _text(value, field, limit=MAX_TEXT):
     return value.strip()
 
 
+def _check_evidence(raw):
+    if not isinstance(raw, list) or len(raw) > MAX_EVIDENCE:
+        raise _bad(f"evidence 必須是最多 {MAX_EVIDENCE} 筆的清單。")
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or item.get("kind") not in EVIDENCE_KINDS:
+            raise _bad("evidence 的 kind 必須是 group、row 或 page。")
+        frame = item.get("frame")
+        box = item.get("box")
+        if isinstance(frame, bool) or not isinstance(frame, int) or frame < 1:
+            raise _bad("evidence 的 frame 必須是正整數。")
+        if (not isinstance(box, list) or len(box) != 4
+                or any(isinstance(v, bool) or not isinstance(v, int) for v in box)):
+            raise _bad("evidence 的 box 必須是 4 個整數 [x, y, w, h]。")
+        x, y, w, h = box
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise _bad("evidence 的 box 座標與寬高不合法。")
+        out.append({"kind": item["kind"], "frame": frame, "box": [x, y, w, h]})
+    return out
+
+
 def check_answer(raw):
     """One question with its right answer, only the fields that belong to it."""
     if not isinstance(raw, dict):
@@ -82,6 +106,8 @@ def check_answer(raw):
     if decision not in ("read", "abstain"):
         raise _bad("答案必須是 read 或 abstain。")
     out = {"ask": ask, "decision": decision, "note": _text(raw.get("note"), "備註")}
+    if raw.get("evidence") is not None:
+        out["evidence"] = _check_evidence(raw["evidence"])
     if ask == "option":
         out["label"] = _text(raw.get("label"), "選項")
         out["group"] = _text(raw.get("group"), "群組")
@@ -145,6 +171,8 @@ def _check_case(case, case_id):
             raise ValueError("answer") from exc
     if "whole_page" in case and not isinstance(case["whole_page"], bool):
         raise ValueError("whole_page")
+    if "split" in case and case["split"] not in SPLITS:
+        raise ValueError("split")
     if "revision" in case:
         rev = case["revision"]
         if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
@@ -179,6 +207,7 @@ class CaseStore:
             case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
             _check_case(case, folder.name)
             case.setdefault("revision", 1)
+            case.setdefault("split", "")
             return case
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ToolError("CASE_DAMAGED", f"測試案例 {folder.name} 讀不出來（{exc}）。", 422) from exc
@@ -214,7 +243,8 @@ class CaseStore:
     @staticmethod
     def _new(name, sut_id):
         return {"format": FORMAT, "id": new_id(), "name": name, "sut_id": sut_id,
-                "created_utc_ms": now_ms(), "revision": 1, "whole_page": False, "frames": [], "answers": []}
+                "created_utc_ms": now_ms(), "revision": 1, "whole_page": False, "split": "",
+                "frames": [], "answers": []}
 
     def _write(self, folder, case, shots, version):
         """Add the pictures, then case.json. On failure remove files written in this call."""
@@ -253,6 +283,7 @@ class CaseStore:
             "answers": sum(not a.get("pending") for a in case["answers"]),
             "pending": sum(bool(a.get("pending")) for a in case["answers"]),
             "whole_page": bool(case.get("whole_page", False)),
+            "split": case.get("split", ""),
             "auto": "auto" in case, "error": case.get("auto", {}).get("error"),
             "not_steady": any(f["stalled"] or not f["stable"] for f in case["frames"])}
 
@@ -316,7 +347,7 @@ class CaseStore:
             raise ToolError("CASE_DAMAGED", f"第 {number} 張畫面和存檔時不同，不能用來評分。", 422)
         return data
 
-    def update(self, case_id, name=None, answers=None, whole_page=None, revision=None):
+    def update(self, case_id, name=None, answers=None, whole_page=None, revision=None, split=None):
         """Rename, or replace the list of questions. An answer keeps its id."""
         with self._lock:
             folder = self._path(case_id)
@@ -344,6 +375,10 @@ class CaseStore:
                 if whole_page and any(a.get("pending") for a in case["answers"]):
                     raise _bad("還有待確認的題目，請先逐題確認並補上漏讀的選項。")
                 case["whole_page"] = whole_page
+            if split is not None:
+                if split not in SPLITS:
+                    raise _bad("split 必須是空字串、dev、val 或 blind。")
+                case["split"] = split
             if "auto" in case:
                 case["auto"]["touched"] = True          # the operator worked on it: never replaced
             case["revision"] += 1

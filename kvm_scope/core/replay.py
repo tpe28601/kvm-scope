@@ -19,15 +19,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import statistics
 
 from . import screen
 from .bios_nav import PageRows, find, find_option, groups_of, page_names, same, same_page, squash
-from .cases import code_version, new_id
+from .cases import SPLITS, code_version, new_id
 from .errors import ToolError
+from .readers import HYBRID_REASONS
 from .storage import now_ms
 
-MODES = ("ocr", "rules", "saved")
+MODES = ("ocr", "rules", "saved", "model", "hybrid")
 FIELDS = ("page", "group", "label", "value", "focus")
 SURE = 0.5                   # below this confidence read_screen's caller is told to look for itself
 
@@ -101,7 +103,7 @@ def answer(screens, question):
 def _reason_ok(want, got):
     """Does an abstain reason match the right answer's reason?"""
     have = got.get("reason")
-    if not have or have in ("timeout", "bad_output", "too_large"):
+    if not have or have in ("timeout", "truncated", "bad_output", "too_large"):
         return False
     if want == "other":
         return True
@@ -148,13 +150,15 @@ def score(right, got):
 def extra_rows(screens, rights, rows_override=None):
     """For a case marked whole_page, return penalty records for read option rows
     that match no confirmed option answer."""
-    if _steady(screens) is not None:
-        return []
     if rows_override is not None:
+        if any(s.get("stalled") or not s.get("stable", True) for s in screens):
+            return []
         rows = list(rows_override)
         groups = [o.get("group") or None for o in rows]
         focused = {k for k, o in enumerate(rows) if o.get("focused") or o.get("focus") == "yes"}
     else:
+        if _steady(screens) is not None:
+            return []
         rows, focused, doubt = _joined(screens)
         if doubt:
             return []
@@ -199,13 +203,25 @@ def _count(results):
             "near": sum(bool(r["near"]) for r in results)}
 
 
-def summary(results, errors):
+def _p95(times):
+    ordered = sorted(times)
+    idx = min(len(ordered) - 1, max(0, math.ceil(0.95 * len(ordered)) - 1))
+    return round(ordered[idx])
+
+
+def summary(results, errors, blind_skipped=0, hybrid=None):
     """Whole answers right, over all, and single pictures apart from scrolled pages."""
     times = [r["ms"] for r in {r["case_id"]: r for r in results}.values() if r.get("ms") is not None]
-    return _count(results) | {"screens": len({r["case_id"] for r in results}),
-                              "single": _count([r for r in results if r["frames"] == 1]),
-                              "scrolled": _count([r for r in results if r["frames"] > 1]),
-                              "errors": len(errors), "ms": round(statistics.median(times)) if times else None}
+    out = _count(results) | {"screens": len({r["case_id"] for r in results}),
+                             "single": _count([r for r in results if r["frames"] == 1]),
+                             "scrolled": _count([r for r in results if r["frames"] > 1]),
+                             "errors": len(errors),
+                             "blind_skipped": blind_skipped,
+                             "ms": round(statistics.median(times)) if times else None,
+                             "p95_ms": _p95(times) if times else None}
+    if hybrid is not None:
+        out["hybrid"] = hybrid
+    return out
 
 
 def fingerprint(right, frames=()):
@@ -232,23 +248,119 @@ def _screens(store, case, mode, read):
     return out, spent if mode == "ocr" else None
 
 
-def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, total: None):
-    """Score every case that has questions and keep the result. None when cancelled."""
+def _vlm_frames(store, case):
+    """Validated JPEG bytes and capture state for a VLM reader."""
+    out = []
+    for number, frame in enumerate(case["frames"], 1):
+        jpeg = store.frame(case["id"], number, case)       # verifies sha256 matches saved picture
+        scr = frame["screen"]
+        out.append({
+            "jpeg": jpeg,
+            "sha256": frame["sha256"],
+            "stalled": frame["stalled"],
+            "stable": frame["stable"],
+            "width": frame.get("width") or scr.get("width") or 0,
+            "height": frame.get("height") or scr.get("height") or 0,
+            "pointer": bool(scr.get("pointer")),
+        })
+    return out
+
+
+def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, total: None, vlm=None, split=None):
+    """Score every matching case that has confirmed questions and keep the result. None when cancelled."""
     if mode not in MODES:
-        raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules 或 saved。")
+        raise ToolError("INVALID_REQUEST", "評分方式必須是 ocr、rules、saved、model 或 hybrid。")
+    if mode in ("model", "hybrid") and vlm is None:
+        raise ToolError("INVALID_REQUEST", "缺少本機視覺模型讀取器。")
+    if split is not None and split not in SPLITS:
+        raise ToolError("INVALID_REQUEST", "分組必須是空字串、dev、val 或 blind。")
+    if mode in ("model", "hybrid") and hasattr(vlm, "ensure"):
+        vlm.ensure()
     listed = store.list()
-    ids = [c["id"] for c in listed if c.get("answers")]
     errors = [{"case_id": c["id"], "name": c["name"], "error": c["damaged"]} for c in listed if "damaged" in c]
+    blind_skipped = 0
+    ids = []
+    for c in listed:
+        if not c.get("answers"):
+            continue
+        c_split = c.get("split") or ""
+        if split in (None, ""):
+            if c_split == "blind":
+                blind_skipped += 1
+                continue
+        elif c_split != split:
+            continue
+        ids.append(c["id"])
     if not ids:
-        raise ToolError("NO_ANSWERS", "還沒有確認過答案的案例，先在「測試案例」標好或確認答案。", 409)
+        msg = ("目前的案例都是盲測封存，預設不跑；請選「盲測封存」分組再執行。"
+               if blind_skipped else "還沒有符合條件且確認過答案的案例，先在「測試案例」標好或確認答案。")
+        raise ToolError("NO_ANSWERS", msg, 409)
     results = []
+    hybrid_stats = {"model_calls": 0, "helped": 0, "hurt": 0} if mode == "hybrid" else None
     for done, case_id in enumerate(ids):
         if cancelled():
             return None
         progress(done, len(ids))
         try:
             case = store.full(case_id)
-            screens, ms = _screens(store, case, mode, read)
+            confirmed = [r for r in case["answers"] if not r.get("pending")]
+            frame_hashes = [f["sha256"] for f in case["frames"]]
+            if mode == "model":
+                vframes = _vlm_frames(store, case)
+                vlm_out = vlm.answer_case(vframes, confirmed, whole_page=bool(case.get("whole_page")))
+                ms = vlm_out["ms"]
+                for right in confirmed:
+                    got = vlm_out["answers"][right["id"]]
+                    results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"],
+                                    "frames": len(vframes), "frames_sha256": frame_hashes, "right": right,
+                                    "fingerprint": fingerprint(right, case["frames"]), "got": got,
+                                    "ms": ms, "model_used": vlm_out["model_used"]} | score(right, got))
+                if case.get("whole_page") and vlm_out["options"] is not None:
+                    state_screens = [{"kind": "bios", "page": vlm_out["page"], "stalled": f["stalled"],
+                                      "stable": f["stable"]} for f in case["frames"]]
+                    for item in extra_rows(state_screens, case["answers"], rows_override=vlm_out["options"]):
+                        results.append({"case_id": case_id, "name": case["name"], "frames": len(vframes),
+                                        "frames_sha256": frame_hashes, "fingerprint": "", "ms": ms} | item)
+                continue
+            screens, ms = _screens(store, case, "rules" if mode == "hybrid" else mode, read)
+            if mode == "hybrid":
+                base_answers = {r["id"]: answer(screens, r) for r in confirmed}
+                hard = [r for r in confirmed
+                        if base_answers[r["id"]]["decision"] == "abstain"
+                        and base_answers[r["id"]].get("reason") in HYBRID_REASONS]
+                vlm_out = None
+                if hard:
+                    vframes = _vlm_frames(store, case)
+                    need_whole = bool(case.get("whole_page") and _steady(screens) is not None)
+                    vlm_out = vlm.answer_case(vframes, hard, whole_page=need_whole)
+                    if vlm_out["model_used"]:
+                        hybrid_stats["model_calls"] += 1
+                    ms = vlm_out["ms"]
+                for right in confirmed:
+                    base_got = base_answers[right["id"]]
+                    base_sc = score(right, base_got)
+                    used = False
+                    if vlm_out is not None and right["id"] in vlm_out["answers"]:
+                        got = vlm_out["answers"][right["id"]]
+                        used = bool(vlm_out["model_used"])
+                    else:
+                        got = base_got
+                    final_sc = score(right, got)
+                    if used:
+                        if not base_sc["ok"] and final_sc["ok"]:
+                            hybrid_stats["helped"] += 1
+                        elif base_sc["ok"] and not final_sc["ok"]:
+                            hybrid_stats["hurt"] += 1
+                    results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"],
+                                    "frames": len(screens), "frames_sha256": frame_hashes, "right": right,
+                                    "fingerprint": fingerprint(right, case["frames"]), "got": got,
+                                    "baseline_got": base_got, "model_used": used, "ms": ms} | final_sc)
+                if case.get("whole_page"):
+                    override = vlm_out["options"] if vlm_out is not None else None
+                    for item in extra_rows(screens, case["answers"], rows_override=override):
+                        results.append({"case_id": case_id, "name": case["name"], "frames": len(screens),
+                                        "frames_sha256": frame_hashes, "fingerprint": "", "ms": ms} | item)
+                continue
         except ToolError as exc:
             if exc.code == "CASE_NOT_FOUND":
                 continue                            # deleted meanwhile
@@ -256,10 +368,7 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
                 raise                               # OCR does not work: no result is better than half of one
             errors.append({"case_id": case_id, "name": case_id, "error": exc.message})
             continue
-        frame_hashes = [f["sha256"] for f in case["frames"]]
-        for right in case["answers"]:
-            if right.get("pending"):
-                continue                            # the tool's own reading, not confirmed by anyone
+        for right in confirmed:
             got = answer(screens, right)
             results.append({"case_id": case_id, "answer_id": right["id"], "name": case["name"], "frames": len(screens),
                             "frames_sha256": frame_hashes, "right": right, "fingerprint": fingerprint(right, case["frames"]),
@@ -270,9 +379,13 @@ def run(store, mode, read=None, cancelled=lambda: False, progress=lambda done, t
                                 "frames_sha256": frame_hashes, "fingerprint": "", "ms": ms} | item)
     if cancelled():
         return None
+    reader_info = (dict(vlm.info(), mode=mode) if mode in ("model", "hybrid")
+                   else {"name": "kvm-scope", "mode": mode, "version": code_version()})
     out = {"format": 1, "id": new_id(), "created_utc_ms": now_ms(),
-           "reader": {"name": "kvm-scope", "mode": mode, "version": code_version()},
-           "summary": summary(results, errors), "results": results, "errors": errors}
+           "reader": reader_info,
+           "split": split or "",
+           "summary": summary(results, errors, blind_skipped=blind_skipped, hybrid=hybrid_stats),
+           "results": results, "errors": errors}
     store.save_run(out)
     progress(len(ids), len(ids))
     return out
